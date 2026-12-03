@@ -1,0 +1,7 @@
+node_modules/
+lib/
+build/
+.dart_tool/
+.firebase/
+*.log
+.env*

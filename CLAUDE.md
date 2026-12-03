@@ -3,6 +3,12 @@
 App Flutter/Dart de pilotage multi-comptes Leek Wars : déploiement des IA, équipement, combats, statistiques,
 recommandations par IA. Pas de rejeu graphique des combats. Réponses en français.
 
+## Plateformes et pile
+
+Mobile et web (pas de desktop). Firebase : Firestore, Auth Google, Functions (TypeScript), Hosting.
+Les scripts garden et les appels Claude tournent côté serveur. Détail : `docs/decisions/ADR-001-infrastructure.md`.
+Secrets : jamais dans l'app ni dans Git ; jamais demandés dans le chat.
+
 ## Séparation des dépôts
 
 - Ici : uniquement le code de l'app.
@@ -30,7 +36,8 @@ Les sous-agents ne lancent pas d'autres agents : la session principale enchaîne
 
 ```
 lib/
-  core/       client API Leek Wars, accès aux scripts garden, journalisation des erreurs
+  core/       accès aux Functions, journalisation des erreurs
+functions/    Cloud Functions : Leek Wars, GitHub Actions, Claude
   features/   un dossier par fonctionnalité (equipe, equipement, combats, stats, optimisation)
 ```
 

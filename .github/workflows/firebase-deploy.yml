@@ -58,7 +58,7 @@ jobs:
           set -o pipefail
           if err=$(gcloud secrets describe ACCOUNTS_KEY --project "$PROJECT_ID" --format='value(name)' 2>&1 >/dev/null); then
             echo "ACCOUNTS_KEY existe."
-          elif echo "$err" | grep -q NOT_FOUND; then
+          elif echo "$err" | grep -qE "NOT_FOUND: Secret \[[^]]*ACCOUNTS_KEY\] not found"; then
             openssl rand -base64 32 | tr -d '\n' | gcloud secrets create ACCOUNTS_KEY --project "$PROJECT_ID" --replication-policy=automatic --data-file=- >/dev/null
             echo "ACCOUNTS_KEY créée."
           else

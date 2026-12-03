@@ -75,13 +75,20 @@ class _HomePageState extends State<HomePage> {
   Future<void> _ping() async {
     _status.value = 'Appel en cours…';
     try {
+      // Force un jeton neuf : un claim posé côté serveur n'apparaît qu'au rafraîchissement du jeton.
+      final token = await FirebaseAuth.instance.currentUser?.getIdTokenResult(
+        true,
+      );
+      final isAdmin = token?.claims?['admin'] == true;
       final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
           .httpsCallable('ping')
           .call();
-      _status.value = 'Serveur : ${res.data}';
+      _status.value = 'Serveur : ${res.data} (admin : $isAdmin)';
     } on FirebaseFunctionsException catch (e) {
       debugPrint('ping échoué : ${e.code} ${e.message}');
-      _status.value = 'Erreur : ${e.code} — ${e.message}';
+      final token = await FirebaseAuth.instance.currentUser?.getIdTokenResult();
+      _status.value =
+          'Erreur : ${e.code} — ${e.message} (admin dans le jeton : ${token?.claims?['admin'] == true})';
     }
   }
 

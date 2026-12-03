@@ -25,5 +25,7 @@
 - J2/J4 : une Function TypeScript appelle l'API Leek Wars (session par login) ; mots de passe copiés dans Secret
   Manager. Pas de nouveau workflow dans `leekwars-ais`.
 - `fight.json` ne contient pas les puces : J2/J4 gardent un instantané de l'équipement au moment du combat.
-- Assets du front officiel : licence vérifiée en début de J1, seuls les fichiers utiles copiés, avec attribution.
+- Images des items : chargées depuis `leekwars.com/image/...` (aucune copie des assets, pas de question de licence).
+- J1 : l'API publique (`farmer/get`, `leek/get`, `weapon/get-all`, `chip/get-all`) donne équipe, caractéristiques,
+  armes et puces sans mot de passe. Les comptes suivis s'ajoutent par identifiant de fermier.
 - Écritures Firestore par les Functions, sauf préférences d'affichage.

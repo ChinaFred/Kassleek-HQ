@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/server.dart';
 import '../combats/combats_page.dart';
 import '../deploiement/deploiement_page.dart';
+import '../reglages/cle_claude_dialog.dart';
 import '../stats/stats_page.dart';
 import 'poireau_page.dart';
 
@@ -138,6 +139,11 @@ class _ComptesPageState extends State<ComptesPage> {
                 MaterialPageRoute(builder: (_) => page),
               ),
             ),
+          IconButton(
+            tooltip: 'Ma clé API Claude',
+            icon: const Icon(Icons.key),
+            onPressed: () => showCleClaudeDialog(context),
+          ),
           IconButton(
             tooltip: 'Se déconnecter',
             icon: const Icon(Icons.logout),

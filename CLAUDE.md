@@ -7,7 +7,8 @@ recommandations par IA. Pas de rejeu graphique des combats. Réponses en frança
 
 Mobile et web (pas de desktop). Firebase : Firestore, Auth Google, Functions (TypeScript), Hosting.
 Les scripts garden et les appels Claude tournent côté serveur. Détail : `docs/decisions/ADR-001-infrastructure.md`.
-Secrets : jamais dans l'app ni dans Git ; jamais demandés dans le chat.
+Secrets : jamais dans l'app ni dans Git ; jamais demandés dans le chat. Exception : chaque utilisateur saisit sa clé
+API Claude dans l'app, qui l'envoie au serveur sans la garder ; elle est chiffrée côté serveur et jamais renvoyée.
 
 ## Séparation des dépôts
 

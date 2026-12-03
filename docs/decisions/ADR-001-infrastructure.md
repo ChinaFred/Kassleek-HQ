@@ -48,4 +48,5 @@ déploie Functions, règles Firestore et Hosting, puis pose le claim `admin` sur
 4. Variable GitHub (même page, onglet Variables) `ADMIN_EMAIL` = ton adresse Google.
 5. J3 : secret GitHub `LEEKWARS_GITHUB_TOKEN` dans Kassleek-HQ (jeton fine-grained limité à `Leekwars-AIs` : Actions
    lecture/écriture, Contents lecture, Issues lecture/écriture). Le workflow le recopie dans Secret Manager.
-6. J6 : `ANTHROPIC_API_KEY`, même mécanisme.
+6. J6 : aucune clé Claude partagée. Chaque utilisateur saisit la sienne dans l'app ; elle est chiffrée avec
+   `ACCOUNTS_KEY` dans `userSecrets/{uid}`, que les règles ferment à tout client.

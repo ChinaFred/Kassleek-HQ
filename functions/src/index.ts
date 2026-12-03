@@ -12,4 +12,4 @@ export const ping = onCall((req) => {
   if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
   return { ok: true };
 });
-export { explainStats } from "./claude";
+export { explainStats, setClaudeKey } from "./claude";

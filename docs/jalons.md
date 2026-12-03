@@ -7,7 +7,7 @@
 | J3 | Redéploiement des IA | Lancer `deploy-leek.yml` et suivre le run | `LEEKWARS_GITHUB_TOKEN` (secret GitHub de Kassleek-HQ) | validé le 2026-12-03 |
 | J4 | Combats et résultats | Lancer des combats solo (choisi ou au hasard ×N), voir les résultats | session du compte | validé le 2026-12-03 |
 | J5 | Statistiques | % victoire, stats par version pondérées par le talent, multi-critères | aucun | validé le 2026-12-03 |
-| J6 | Décryptage Claude | Expliquer les résultats | `ANTHROPIC_API_KEY` (secret GitHub de Kassleek-HQ) | livré, clé à poser |
+| J6 | Décryptage Claude | Expliquer les résultats | clé Claude de chaque utilisateur (saisie dans l'app) | livré, clé à saisir |
 | J7 | Recommandations et issues | Équipement, profil, config, speechs → issues dans `leekwars-ais` | `GITHUB_TOKEN` (Issues) | à faire |
 
 ## Critères clés
@@ -41,5 +41,7 @@
 
 - `explainStats` : un clic, après confirmation, envoie les tableaux de l'écran Statistiques (tous critères, 25 groupes
   au plus chacun) à `claude-opus-5-5`. Réponse en trois sections : Faits, Hypothèses, À vérifier.
-- Plafond : 20 appels par jour (UTC), compteur `usage/claude-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
+- Chaque utilisateur saisit sa clé API Claude (icône 🔑) et paie ses appels. Clé vérifiée, chiffrée dans
+  `userSecrets/{uid}` (fermé à tout client), jamais renvoyée ; `users/{uid}` garde ses 4 derniers caractères.
+- Plafond : 20 appels par jour (UTC) et par utilisateur, compteur `usage/claude-{uid}-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
   `decryptage-stats` et jetons consommés rangés avec chaque analyse (`analyses`), relue sans nouvel appel.

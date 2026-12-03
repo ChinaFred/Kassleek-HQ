@@ -317,7 +317,7 @@ class _DecryptageState extends State<_Decryptage> {
         title: const Text('Décrypter avec Claude ?'),
         content: Text(
           'Envoie les tableaux de « ${widget.scope} » (tous critères) à Claude. '
-          'Un appel facturé (quelques centimes), plafonné à 20 par jour.',
+          'Un appel facturé sur ta clé Claude (quelques centimes), plafonné à 20 par jour.',
         ),
         actions: [
           TextButton(

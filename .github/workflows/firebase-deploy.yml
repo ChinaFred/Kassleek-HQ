@@ -66,15 +66,15 @@ jobs:
             exit 1
           fi
 
-      - name: Reporter les secrets GitHub (jeton Leekwars-AIs, clé Claude) dans Secret Manager
-        # Source : secrets GitHub de ce dépôt. Absent : valeur « absent » (les Functions le disent).
+      - name: Reporter le jeton GitHub de Leekwars-AIs dans Secret Manager
+        # Source : secret GitHub de ce dépôt. Les clés Claude, elles, sont propres à chaque utilisateur (saisies dans l'app).
+        # Absent : valeur « absent » (les Functions le disent).
         # Une nouvelle version n'est ajoutée que si la valeur change. Rien n'est affiché.
         env:
           LEEKWARS_GITHUB_TOKEN: ${{ secrets.LEEKWARS_GITHUB_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           set -o pipefail
-          for NAME in LEEKWARS_GITHUB_TOKEN ANTHROPIC_API_KEY; do
+          for NAME in LEEKWARS_GITHUB_TOKEN; do
             VALUE="${!NAME:-absent}"
             VALUE="${VALUE%$'\n'}" # un retour à la ligne collé avec le secret casserait l'en-tête
             if ! err=$(gcloud secrets describe "$NAME" --project "$PROJECT_ID" 2>&1 >/dev/null); then

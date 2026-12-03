@@ -3,6 +3,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/items.dart';
 import '../../core/server.dart';
 import '../combats/combats_page.dart';
 import '../deploiement/deploiement_page.dart';
@@ -286,6 +287,7 @@ class _AccountTile extends StatelessWidget {
                 ),
               ),
             ),
+          _Inventaire(account: account),
         ],
       ),
     );
@@ -293,4 +295,90 @@ class _AccountTile extends StatelessWidget {
 
   static String _fmt(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} à ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// Inventaire du compte : armes et puces non équipées, avec quantité et niveau requis.
+class _Inventaire extends StatelessWidget {
+  const _Inventaire({required this.account});
+  final Map<String, dynamic> account;
+
+  @override
+  Widget build(BuildContext context) {
+    final inv = account['inventory'] as Map?;
+    final error = account['inventoryError'] as String?;
+    final weapons = (inv?['weapons'] as List?) ?? [];
+    final chips = (inv?['chips'] as List?) ?? [];
+    return ExpansionTile(
+      leading: const Icon(Icons.inventory_2_outlined),
+      title: Text(
+        inv == null
+            ? 'Inventaire'
+            : 'Inventaire · ${weapons.length} arme(s), ${chips.length} puce(s)',
+      ),
+      subtitle: error == null ? null : Text('Indisponible : $error'),
+      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        StreamBuilder(
+          stream: catalogStream,
+          builder: (context, snap) {
+            final cat = snap.data ?? {};
+            Widget group(String kind, List items) {
+              if (items.isEmpty) {
+                return Text(
+                  kind == 'weapon'
+                      ? 'Aucune arme libre.'
+                      : 'Aucune puce libre.',
+                );
+              }
+              final sorted = [...items.cast<Map>()]
+                ..sort(
+                  (a, b) =>
+                      ((cat['${kind}_${a['template']}'] as Map?)?['level'] ?? 0)
+                          .compareTo(
+                            (cat['${kind}_${b['template']}']
+                                    as Map?)?['level'] ??
+                                0,
+                          ),
+                );
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final it in sorted)
+                    Builder(
+                      builder: (_) {
+                        final c = cat['${kind}_${it['template']}'] as Map?;
+                        final name =
+                            c?['name'] as String? ?? '#${it['template']}';
+                        final q = it['quantity'] as int? ?? 1;
+                        return Chip(
+                          avatar: ItemImage(kind: kind, name: name, size: 24),
+                          label: Text(
+                            '$name${q > 1 ? ' ×$q' : ''}${c?['level'] == null ? '' : ' · niv ${c!['level']}'}',
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Armes', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                group('weapon', weapons),
+                const SizedBox(height: 12),
+                Text('Puces', style: Theme.of(context).textTheme.titleSmall),
+                const SizedBox(height: 4),
+                group('chip', chips),
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
 }

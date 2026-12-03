@@ -1,0 +1,29 @@
+# Jalons
+
+| # | Jalon | Problème résolu | Secrets | Statut |
+|---|---|---|---|---|
+| J1 | Socle et lecture des équipes | Voir ses poireaux par compte et équipe (niveau, talent, équipement) | aucun (si fiches publiques lisibles) | en cours |
+| J2 | Inventaire et équipement | Équiper un poireau sans ouvrir le site | `LEEKWARS_ACCOUNTS` | à faire |
+| J3 | Redéploiement des IA | Lancer `deploy-leek.yml` et suivre le run | `GITHUB_TOKEN` (Actions) | à faire |
+| J4 | Combats et résultats | Lancer des combats, voir résultats et synthèses | J2 + `GITHUB_TOKEN` | à faire |
+| J5 | Statistiques | % victoire, stats par version pondérées par le talent, multi-critères | — | à faire |
+| J6 | Décryptage Claude | Expliquer les résultats | `ANTHROPIC_API_KEY` | à faire |
+| J7 | Recommandations et issues | Équipement, profil, config, speechs → issues dans `leekwars-ais` | `GITHUB_TOKEN` (Issues) | à faire |
+
+## Critères clés
+
+- J1 : non-admin refusé ; données identiques au site ; une synchro en échec s'affiche (pas de données périmées muettes).
+- J2 : item absent ou hors niveau refusé avec message ; l'échec d'un compte n'arrête pas les autres.
+- J3 : un clic = un run ; statut final, tag `leek-*` et compte en échec affichés.
+- J4 : quota de combats affiché avant lancement ; import idempotent (clé : id du combat).
+- J5 : chaque chiffre porte son échantillon (« fragile » sous 20) ; comparaison de versions sur le score pondéré.
+- J6 : aucun appel sans clic ; plafond journalier ; faits séparés des hypothèses.
+- J7 : aucune issue sans validation ; une issue par recommandation.
+
+## Décisions par défaut
+
+- J2/J4 : une Function TypeScript appelle l'API Leek Wars (session par login) ; mots de passe copiés dans Secret
+  Manager. Pas de nouveau workflow dans `leekwars-ais`.
+- `fight.json` ne contient pas les puces : J2/J4 gardent un instantané de l'équipement au moment du combat.
+- Assets du front officiel : licence vérifiée en début de J1, seuls les fichiers utiles copiés, avec attribution.
+- Écritures Firestore par les Functions, sauf préférences d'affichage.

@@ -1,6 +1,7 @@
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { lwGet } from "./leekwars";
+import { lwGet, lwLogin } from "./leekwars";
+import { ACCOUNTS_KEY, encrypt } from "./crypto";
 
 function requireAdmin(req: CallableRequest) {
   if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
@@ -8,16 +9,28 @@ function requireAdmin(req: CallableRequest) {
 
 const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science", "magic", "frequency", "tp", "mp", "cores", "ram"];
 
-/** Ajoute un compte (fermier) à suivre, par son identifiant Leek Wars. */
-export const addAccount = onCall(async (req) => {
+/**
+ * Ajoute un compte par identifiant et mot de passe Leek Wars. Le mot de passe est vérifié auprès de Leek Wars,
+ * chiffré (AES-256-GCM) et rangé dans `accountSecrets`, que les règles Firestore ferment à tout client.
+ * Il n'est jamais journalisé ni renvoyé.
+ */
+export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   requireAdmin(req);
-  const farmerId = Number(req.data?.farmerId);
-  if (!Number.isInteger(farmerId) || farmerId <= 0) throw new HttpsError("invalid-argument", "Numéro de fermier invalide : copie l'adresse de sa page sur leekwars.com (…/farmer/12345).");
-  const { farmer } = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`).catch((e) => {
-    throw new HttpsError("not-found", `Fermier ${farmerId} introuvable : ${e.message}`);
+  const login = String(req.data?.login ?? "").trim();
+  const password = String(req.data?.password ?? "");
+  if (!login || !password) throw new HttpsError("invalid-argument", "Identifiant et mot de passe requis.");
+  const session = await lwLogin(login, password).catch((e) => {
+    throw new HttpsError("unavailable", e.message);
   });
-  await getFirestore().doc(`accounts/${farmerId}`).set({ farmerId, name: farmer.name, addedAt: FieldValue.serverTimestamp() }, { merge: true });
-  return { name: farmer.name };
+  if (!session) throw new HttpsError("unauthenticated", "Leek Wars refuse cet identifiant ou ce mot de passe.");
+  const farmerId = session.farmer.id;
+  if (!Number.isInteger(farmerId) || farmerId <= 0) throw new HttpsError("internal", "Réponse inattendue de Leek Wars.");
+  const db = getFirestore();
+  const batch = db.batch();
+  batch.set(db.doc(`accounts/${farmerId}`), { farmerId, name: session.farmer.name, login, addedAt: FieldValue.serverTimestamp() }, { merge: true });
+  batch.set(db.doc(`accountSecrets/${farmerId}`), { password: encrypt(password, `account:${farmerId}`), updatedAt: FieldValue.serverTimestamp() });
+  await batch.commit();
+  return { name: session.farmer.name };
 });
 
 /** Synchronise catalogue d'items, comptes, équipes et poireaux. L'échec d'un compte n'arrête pas les autres. */

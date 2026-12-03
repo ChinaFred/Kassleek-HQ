@@ -46,6 +46,26 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Activer Secret Manager
+        run: gcloud services enable secretmanager.googleapis.com --project "$PROJECT_ID"
+
+      - name: Créer la clé de chiffrement des comptes si absente
+        # Ne crée la clé que si Secret Manager répond NOT_FOUND. Tout autre échec arrête le job :
+        # une nouvelle version rendrait illisibles les mots de passe déjà chiffrés.
+        run: |
+          set -o pipefail
+          if err=$(gcloud secrets describe ACCOUNTS_KEY --project "$PROJECT_ID" --format='value(name)' 2>&1 >/dev/null); then
+            echo "ACCOUNTS_KEY existe."
+          elif echo "$err" | grep -q NOT_FOUND; then
+            openssl rand -base64 32 | tr -d '\n' | gcloud secrets create ACCOUNTS_KEY --project "$PROJECT_ID" --replication-policy=automatic --data-file=- >/dev/null
+            echo "ACCOUNTS_KEY créée."
+          else
+            echo "::error::Lecture de ACCOUNTS_KEY impossible : $err"
+            exit 1
+          fi
+
       - name: Déployer (Functions, règles Firestore, Hosting)
         run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting --project "$PROJECT_ID" --non-interactive --force
 

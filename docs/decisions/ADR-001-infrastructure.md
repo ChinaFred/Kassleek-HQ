@@ -20,6 +20,12 @@ jamais depuis le client. Un seul projet couvre base, connexion, serveur et hébe
 `accounts` (compte Leek Wars, sans mot de passe) · `teams` · `leeks` · `fights` · `aiVersions` ·
 `recommendations` (état : proposée, validée, injectée) · `costs` (un poste par type d'appel Claude).
 
+## Comptes Leek Wars
+
+Ajoutés dans l'app par identifiant et mot de passe. La Function `addAccount` vérifie auprès de Leek Wars, chiffre
+le mot de passe (AES-256-GCM, clé `ACCOUNTS_KEY` dans Secret Manager, créée par le workflow) et le range dans
+`accountSecrets`, fermé à tout client par `firestore.rules`. Jamais journalisé, jamais renvoyé.
+
 ## Règles
 
 - Accès : un seul administrateur (claim `admin`). Tout le reste est refusé (`firestore.rules`).
@@ -37,7 +43,7 @@ déploie Functions, règles Firestore et Hosting, puis pose le claim `admin` sur
 2. Activer Auth Google (Authentication > Sign-in method) et créer l'app Web (fait).
 3. Compte de service pour le déploiement : Google Cloud > IAM > Comptes de service > créer, rôles
    « Administrateur Firebase », « Administrateur Cloud Functions », « Utilisateur du compte de service »,
-   « Administrateur Firebase Authentication ». Créer une clé JSON et la poser dans GitHub (Kassleek-HQ >
+   « Administrateur Firebase Authentication », « Administrateur Secret Manager ». Créer une clé JSON et la poser dans GitHub (Kassleek-HQ >
    Settings > Secrets and variables > Actions) sous `FIREBASE_SERVICE_ACCOUNT`.
 4. Variable GitHub (même page, onglet Variables) `ADMIN_EMAIL` = ton adresse Google.
 5. Plus tard (J2, J3, J6) : `firebase functions:secrets:set LEEKWARS_ACCOUNTS`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`

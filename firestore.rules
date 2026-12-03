@@ -1,9 +1,13 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Un seul administrateur (claim "admin"). Tout le reste est refusé.
-    match /{document=**} {
-      allow read, write: if request.auth != null && request.auth.token.admin == true;
+    // Un seul administrateur (claim "admin").
+    // accountSecrets (mots de passe chiffrés) : aucun client, même admin ; seules les Functions y accèdent.
+    // Une règle qui autorise l'emporte sur une qui refuse : l'exclusion se fait donc ici, pas dans une règle à part.
+    match /{collection}/{document=**} {
+      allow read, write: if request.auth != null
+        && request.auth.token.admin == true
+        && collection != 'accountSecrets';
     }
   }
 }

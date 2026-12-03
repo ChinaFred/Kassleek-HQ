@@ -41,45 +41,57 @@ class _ComptesPageState extends State<ComptesPage> {
   });
 
   Future<void> _addAccount() async {
-    final ctrl = TextEditingController();
-    final id = await showDialog<String>(
+    final login = TextEditingController();
+    final password = TextEditingController();
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Ajouter un compte'),
-        content: TextField(
-          controller: ctrl,
-          keyboardType: TextInputType.url,
-          decoration: const InputDecoration(
-            labelText: 'Identifiant du fermier',
-            helperText: 'Le nombre dans leekwars.com/farmer/…',
+        title: const Text('Ajouter un compte Leek Wars'),
+        content: AutofillGroup(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: login,
+                autofillHints: const [AutofillHints.username],
+                decoration: const InputDecoration(
+                  labelText: 'Identifiant ou e-mail',
+                ),
+              ),
+              TextField(
+                controller: password,
+                obscureText: true,
+                autofillHints: const [AutofillHints.password],
+                decoration: const InputDecoration(
+                  labelText: 'Mot de passe',
+                  helperText: 'Vérifié par Leek Wars, puis stocké chiffré côté serveur.',
+                ),
+                onSubmitted: (_) => Navigator.pop(ctx, true),
+              ),
+            ],
           ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Annuler'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Ajouter'),
           ),
         ],
       ),
     );
-    if (id == null || id.isEmpty) return;
-    // Accepte l'adresse de la page du fermier ou son numéro seul.
-    final farmerId = int.tryParse(
-      RegExp(r'(\d+)\D*$').firstMatch(id)?.group(1) ?? '',
-    );
-    if (farmerId == null) {
-      _snack(
-        '« $id » ne contient pas de numéro de fermier. Copie l\'adresse de sa page sur leekwars.com.',
-      );
+    if (ok != true) return;
+    if (login.text.trim().isEmpty || password.text.isEmpty) {
+      _snack('Identifiant et mot de passe requis.');
       return;
     }
     await _run(() async {
       final r = await callServer('addAccount', {
-        'farmerId': int.tryParse(id) ?? -1,
+        'login': login.text.trim(),
+        'password': password.text,
       }) as Map;
       return 'Compte ${r['name']} ajouté. Lance une synchro pour charger ses poireaux.';
     });

@@ -1,0 +1,46 @@
+# Kass'leek HQ
+
+App Flutter/Dart de pilotage multi-comptes Leek Wars : déploiement des IA, équipement, combats, statistiques,
+recommandations par IA. Pas de rejeu graphique des combats. Réponses en français.
+
+## Séparation des dépôts
+
+- Ici : uniquement le code de l'app.
+- Hors de ce dépôt : sources des IA (`leekwars-ais`) et scripts garden (Python), appelés par l'app.
+
+## Orchestration (la session principale)
+
+Les sous-agents ne lancent pas d'autres agents : la session principale enchaîne, le plus court circuit d'abord.
+
+| Besoin | Agent |
+|---|---|
+| Cadrer une demande ambiguë ou analyser des combats | `analyste` |
+| Décider des recommandations (équipement, profil, config, speechs) ou juger une IA, puis ouvrir les issues | `stratege` |
+| Concevoir un écran (avant) ou relire un écran (après) | `ux-designer` |
+| Écrire ou corriger le code | `developpeur` |
+| Revue avant commit si secrets, scripts, entrées externes, appels facturés | `securite` |
+
+- Petit changement clair : `developpeur` seul. Fonctionnalité nouvelle : `analyste`, validation, `ux-designer` si un écran change, `developpeur`.
+- Le `stratege` ne modifie aucun fichier : il propose une issue par recommandation (3 au plus), puis la crée dans `ChinaFred/leekwars-ais` après ton « oui ».
+  L'implémentation se fait là-bas, pas ici.
+- `securite` ne passe que si le diff touche son périmètre. Aucun agent ne commite ni ne pousse.
+- Une question appelle une réponse, pas une modification de fichier.
+
+## Architecture légère
+
+```
+lib/
+  core/       client API Leek Wars, accès aux scripts garden, journalisation des erreurs
+  features/   un dossier par fonctionnalité (equipe, equipement, combats, stats, optimisation)
+```
+
+Pas de couche supplémentaire sans besoin établi. Gestionnaire d'état : à choisir au démarrage, un seul.
+
+## Commandes
+
+- `dart format .` · `flutter analyze` · `flutter test`
+
+## Règles
+
+- Tests minimaux : seulement la logique de calcul (stats, analyse, injection de code).
+- Commit et push uniquement sur demande.

@@ -33,6 +33,13 @@ class _CleClaudeDialogState extends State<_CleClaudeDialog> {
     try {
       await callServer('setClaudeKey', {'key': key});
       _key.clear();
+      if (key.isNotEmpty && mounted) {
+        final messenger = ScaffoldMessenger.of(context);
+        Navigator.pop(context);
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Clé Claude enregistrée.')),
+        );
+      }
     } on ServerException catch (e) {
       _error.value = e.message;
     } finally {

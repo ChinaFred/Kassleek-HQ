@@ -37,8 +37,8 @@ Les sous-agents ne lancent pas d'autres agents : la session principale enchaîne
 ```
 lib/
   core/       accès aux Functions, journalisation des erreurs
-functions/    Cloud Functions : Leek Wars, GitHub Actions, Claude
   features/   un dossier par fonctionnalité (equipe, equipement, combats, stats, optimisation)
+functions/    Cloud Functions : Leek Wars, GitHub Actions, Claude
 ```
 
 Pas de couche supplémentaire sans besoin établi. Gestionnaire d'état : à choisir au démarrage, un seul.

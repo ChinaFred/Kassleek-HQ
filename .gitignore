@@ -1,7 +1,22 @@
-node_modules/
-lib/
-build/
+# Flutter / Dart
 .dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+/build/
+.metadata
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Firebase / Functions
 .firebase/
+functions/node_modules/
+functions/lib/
+
+# Divers
 *.log
 .env*

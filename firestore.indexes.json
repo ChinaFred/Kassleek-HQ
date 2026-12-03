@@ -4,6 +4,7 @@
       "collectionGroup": "fights",
       "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "ownerUid", "order": "ASCENDING" },
         { "fieldPath": "source", "order": "ASCENDING" },
         { "fieldPath": "launchedAt", "order": "DESCENDING" }
       ]

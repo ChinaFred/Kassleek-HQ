@@ -1,7 +1,8 @@
-import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
+import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import Anthropic from "@anthropic-ai/sdk";
 import { ACCOUNTS_KEY, encrypt, decrypt } from "./crypto";
+import { requireMember } from "./access";
 
 const MODEL = "claude-opus-5-5";
 /** Plafond d'appels facturés par jour (UTC) et par utilisateur, tous écrans confondus. */
@@ -25,12 +26,6 @@ const api = (key: string) => {
   return client.api;
 };
 
-/** Accès : pour l'instant, l'administrateur seul. Rend l'uid. */
-function requireUser(req: CallableRequest): string {
-  if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
-  return req.auth.uid;
-}
-
 const aad = (uid: string) => `claude:${uid}`;
 
 /**
@@ -39,7 +34,7 @@ const aad = (uid: string) => `claude:${uid}`;
  * `users/{uid}` ne garde que ses 4 derniers caractères. `key` vide : supprime la clé.
  */
 export const setClaudeKey = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const key = String(req.data?.key ?? "").trim();
   const db = getFirestore();
   if (!key) {
@@ -81,7 +76,7 @@ export const setClaudeKey = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
  * `analyses` avec son poste de coût et sa consommation, pour être relu sans nouvel appel.
  */
 export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
-  const uid = requireUser(req);
+  const uid = await requireMember(req);
   const scope = String(req.data?.scope ?? "").slice(0, 100);
   const tables = req.data?.tables;
   if (!scope || typeof tables !== "object" || tables === null || Array.isArray(tables)) {
@@ -126,7 +121,7 @@ export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 30
   const usage = { input: msg.usage.input_tokens, output: msg.usage.output_tokens };
   const ref = await db.collection("analyses").add({
     kind: "stats", scope, text, model: msg.model, truncated: msg.stop_reason === "max_tokens",
-    costItem: "decryptage-stats", usage, createdAt: FieldValue.serverTimestamp(), uid,
+    costItem: "decryptage-stats", usage, createdAt: FieldValue.serverTimestamp(), ownerUid: uid,
   });
   await counter.set({ inputTokens: FieldValue.increment(usage.input), outputTokens: FieldValue.increment(usage.output) }, { merge: true });
   return { id: ref.id, text };

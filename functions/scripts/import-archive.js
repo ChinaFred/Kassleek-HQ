@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
+const { getAuth } = require("firebase-admin/auth");
 const { summarizeFight } = require("../lib/fights.js");
 
 async function main() {
@@ -13,7 +14,10 @@ async function main() {
   initializeApp({ projectId: process.env.PROJECT_ID });
   const db = getFirestore();
 
-  const accounts = (await db.collection("accounts").get()).docs.map((d) => d.data());
+  // L'archive Garden vient des comptes de l'administrateur : seuls ses fermiers comptent comme « nous ».
+  const admin = await getAuth().getUserByEmail(process.env.ADMIN_EMAIL);
+  if (admin.customClaims?.admin !== true) throw new Error("ADMIN_EMAIL ne porte pas le claim admin.");
+  const accounts = (await db.collection("accounts").where("ownerUid", "==", admin.uid).get()).docs.map((d) => d.data());
   const ourFarmers = new Set(accounts.map((a) => a.farmerId));
   const nameOf = new Map(accounts.map((a) => [a.farmerId, a.name]));
   if (!ourFarmers.size) throw new Error("Aucun compte dans Firestore : ajoute les comptes dans l'app d'abord.");
@@ -51,6 +55,7 @@ async function main() {
       const farmerId = s.us[0].farmerId;
       const doc = { ...s, status: "done", farmerId, archived: true, aiVersion: versionAt(nameOf.get(farmerId), f.date) };
       if (!existing[k].exists) doc.source = "archive";
+      if (!existing[k].get("ownerUid")) doc.ownerUid = admin.uid; // un combat déjà attribué garde son propriétaire
       batch.set(refs[k], doc, { merge: true });
       written++;
     });

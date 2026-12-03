@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:material_ui/material_ui.dart';
@@ -26,7 +27,8 @@ class KassleekApp extends StatelessWidget {
               body: Center(child: CircularProgressIndicator()),
             );
           }
-          return snap.data == null ? const LoginPage() : const ComptesPage();
+          final user = snap.data;
+          return user == null ? const LoginPage() : AccessGate(user: user);
         },
       ),
     );
@@ -56,6 +58,82 @@ class LoginPage extends StatelessWidget {
         child: FilledButton(
           onPressed: () => _signIn(context),
           child: const Text('Se connecter avec Google'),
+        ),
+      ),
+    );
+  }
+}
+
+/// Ouvre l'app à l'administrateur et aux membres invités ; les autres voient un refus explicite.
+class AccessGate extends StatelessWidget {
+  const AccessGate({super.key, required this.user});
+
+  final User user;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder(
+      key: ValueKey(user.uid),
+      future: user.getIdTokenResult(true),
+      builder: (context, tokenSnap) {
+        if (tokenSnap.hasError) {
+          return _Message('Connexion impossible : ${tokenSnap.error}');
+        }
+        if (!tokenSnap.hasData) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (tokenSnap.data!.claims?['admin'] == true) {
+          return const ComptesPage(isAdmin: true);
+        }
+        final email = (user.email ?? '').toLowerCase();
+        return StreamBuilder(
+          stream: FirebaseFirestore.instance.doc('members/$email').snapshots(),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return _Message('Accès non vérifiable : ${snap.error}');
+            }
+            if (!snap.hasData) {
+              return const Scaffold(
+                body: Center(child: CircularProgressIndicator()),
+              );
+            }
+            if (snap.data!.exists && user.emailVerified) {
+              return const ComptesPage(isAdmin: false);
+            }
+            return _Message(
+              'Accès non autorisé pour $email. Demande à l\'administrateur de t\'inviter.',
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class _Message extends StatelessWidget {
+  const _Message(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(text, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              OutlinedButton(
+                onPressed: () => FirebaseAuth.instance.signOut(),
+                child: const Text('Changer de compte'),
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -17,6 +17,8 @@ jamais depuis le client. Un seul projet couvre base, connexion, serveur et hébe
 
 ## Données (Firestore, premier jet)
 
+Espaces par utilisateur (`ownerUid`) depuis le 2026-12-03 ; voir « Règles ».
+
 `accounts` (compte Leek Wars, sans mot de passe) · `teams` · `leeks` · `fights` · `aiVersions` ·
 `recommendations` (état : proposée, validée, injectée) · `costs` (un poste par type d'appel Claude).
 
@@ -28,7 +30,10 @@ le mot de passe (AES-256-GCM, clé `ACCOUNTS_KEY` dans Secret Manager, créée p
 
 ## Règles
 
-- Accès : un seul administrateur (claim `admin`). Tout le reste est refusé (`firestore.rules`).
+- Accès : l'administrateur (claim `admin`) et les membres qu'il invite par adresse Google (`members/{email}`).
+  Chaque membre a son espace : `accounts`, `leeks`, `fights` et `analyses` portent `ownerUid`, et un membre ne lit
+  que les siens. Un compte Leek Wars n'a qu'un propriétaire. Aucun client n'écrit : tout passe par les Functions.
+- Redéploiement des IA et gestion des membres : administrateur seul. Clé Claude : une par utilisateur.
 - Tout appel Claude : un poste de coût, un plafond journalier, confirmation avant un lot.
 - Aucune IA n'écrit dans le code des IA sans validation de l'utilisateur.
 

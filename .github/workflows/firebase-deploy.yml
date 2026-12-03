@@ -101,3 +101,9 @@ jobs:
         env:
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
         run: node functions/scripts/set-admin.js
+
+      - name: Rattacher les données existantes à l'administrateur (documents sans propriétaire)
+        if: vars.ADMIN_EMAIL != ''
+        env:
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+        run: node functions/scripts/migrate-owner.js

@@ -40,4 +40,6 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
       - name: Importer
+        env:
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
         run: node functions/scripts/import-archive.js leekwars-ais/LWGarden/Data

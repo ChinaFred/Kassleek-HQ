@@ -1,12 +1,10 @@
-import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
+import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { requireMember, ownedDoc } from "./access";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet, lwLogin } from "./leekwars";
 import { lwAuth, LwError, NoCredentials } from "./session";
 import { ACCOUNTS_KEY, encrypt } from "./crypto";
 
-function requireAdmin(req: CallableRequest) {
-  if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
-}
 
 const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science", "magic", "frequency", "tp", "mp", "cores", "ram"];
 
@@ -16,7 +14,7 @@ const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science",
  * Il n'est jamais journalisé ni renvoyé.
  */
 export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
-  requireAdmin(req);
+  const uid = await requireMember(req);
   const login = String(req.data?.login ?? "").trim();
   const password = String(req.data?.password ?? "");
   if (!login || !password) throw new HttpsError("invalid-argument", "Identifiant et mot de passe requis.");
@@ -27,10 +25,13 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   const farmerId = session.farmer.id;
   if (!Number.isInteger(farmerId) || farmerId <= 0) throw new HttpsError("internal", "Réponse inattendue de Leek Wars.");
   const db = getFirestore();
-  const batch = db.batch();
-  batch.set(db.doc(`accounts/${farmerId}`), { farmerId, name: session.farmer.name, login, addedAt: FieldValue.serverTimestamp() }, { merge: true });
-  batch.set(db.doc(`accountSecrets/${farmerId}`), { password: encrypt(password, `account:${farmerId}`), updatedAt: FieldValue.serverTimestamp() });
-  await batch.commit();
+  // Transaction : deux membres qui ajoutent le même compte en même temps ne peuvent pas se le voler.
+  await db.runTransaction(async (t) => {
+    const current = (await t.get(db.doc(`accounts/${farmerId}`))).get("ownerUid");
+    if (current && current !== uid) throw new HttpsError("already-exists", "Ce compte Leek Wars est déjà suivi par un autre utilisateur.");
+    t.set(db.doc(`accounts/${farmerId}`), { farmerId, ownerUid: uid, name: session.farmer.name, login, addedAt: FieldValue.serverTimestamp() }, { merge: true });
+    t.set(db.doc(`accountSecrets/${farmerId}`), { password: encrypt(password, `account:${farmerId}`), updatedAt: FieldValue.serverTimestamp() });
+  });
   return { name: session.farmer.name };
 });
 
@@ -54,6 +55,7 @@ const stock = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x
 async function syncOne(farmerId: number) {
   const db = getFirestore();
   const ref = db.doc(`accounts/${farmerId}`);
+  const ownerUid = (await ref.get()).get("ownerUid") ?? null;
   const { farmer } = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`);
   const team = farmer.team ? { id: farmer.team.id, name: farmer.team.name } : null;
   const batch = db.batch();
@@ -64,7 +66,7 @@ async function syncOne(farmerId: number) {
     for (const s of STATS) stats[s] = leek[`total_${s}`] ?? leek[s] ?? 0;
     batch.set(db.doc(`leeks/${leek.id}`), {
       id: leek.id, name: leek.name, level: leek.level, talent: leek.talent, capital: leek.capital ?? 0,
-      farmerId, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
+      farmerId, ownerUid, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
       stats, weapons: owned(leek.weapons), chips: owned(leek.chips),
       maxWeapons: leek.max_weapons, maxChips: leek.max_chips,
       victories: leek.victories, defeats: leek.defeats, draws: leek.draws,
@@ -89,12 +91,12 @@ async function syncOne(farmerId: number) {
   await batch.commit();
 }
 
-/** Synchronise catalogue, comptes, équipes, poireaux et inventaires. L'échec d'un compte n'arrête pas les autres. */
+/** Synchronise le catalogue puis les comptes de l'appelant. L'échec d'un compte n'arrête pas les autres. */
 export const syncAccounts = onCall({ timeoutSeconds: 300, secrets: [ACCOUNTS_KEY] }, async (req) => {
-  requireAdmin(req);
+  const uid = await requireMember(req);
   const db = getFirestore();
   await syncCatalog();
-  const accounts = await db.collection("accounts").get();
+  const accounts = await db.collection("accounts").where("ownerUid", "==", uid).get();
   const result = { ok: 0, failed: [] as string[] };
   for (const acc of accounts.docs) {
     const farmerId = acc.get("farmerId");
@@ -127,7 +129,7 @@ const LW_ERRORS: Record<string, string> = {
  * puis resynchronise le compte.
  */
 export const equip = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
-  requireAdmin(req);
+  const uid = await requireMember(req);
   const leekId = Number(req.data?.leekId);
   const kind = req.data?.kind;
   const op = req.data?.op;
@@ -136,8 +138,7 @@ export const equip = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     throw new HttpsError("invalid-argument", "Requête d'équipement invalide.");
   }
   const db = getFirestore();
-  const leek = (await db.doc(`leeks/${leekId}`).get()).data();
-  if (!leek) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
+  const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
   const farmerId = leek.farmerId as number;
   const list = kind === "weapon" ? "weapons" : "chips";
 

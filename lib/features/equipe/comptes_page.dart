@@ -2,16 +2,21 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/access.dart';
 import '../../core/server.dart';
 import '../combats/combats_page.dart';
 import '../deploiement/deploiement_page.dart';
 import '../reglages/cle_claude_dialog.dart';
+import '../reglages/membres_dialog.dart';
 import '../stats/stats_page.dart';
 import 'poireau_page.dart';
 
 /// Comptes suivis, et leurs poireaux regroupés par équipe.
 class ComptesPage extends StatefulWidget {
-  const ComptesPage({super.key});
+  const ComptesPage({super.key, required this.isAdmin});
+
+  /// Administrateur : gère les membres et redéploie les IA.
+  final bool isAdmin;
 
   @override
   State<ComptesPage> createState() => _ComptesPageState();
@@ -103,7 +108,6 @@ class _ComptesPageState extends State<ComptesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final db = FirebaseFirestore.instance;
     return Scaffold(
       appBar: AppBar(
         title: const Text("Kass'leek HQ"),
@@ -125,11 +129,12 @@ class _ComptesPageState extends State<ComptesPage> {
           for (final (tip, icon, page) in [
             ('Combats', Icons.sports_kabaddi, const CombatsPage()),
             ('Statistiques', Icons.insights, const StatsPage()),
-            (
-              'Déploiement des IA',
-              Icons.rocket_launch,
-              const DeploiementPage(),
-            ),
+            if (widget.isAdmin)
+              (
+                'Déploiement des IA',
+                Icons.rocket_launch,
+                const DeploiementPage(),
+              ),
           ])
             IconButton(
               tooltip: tip,
@@ -139,15 +144,38 @@ class _ComptesPageState extends State<ComptesPage> {
                 MaterialPageRoute(builder: (_) => page),
               ),
             ),
-          IconButton(
-            tooltip: 'Ma clé API Claude',
-            icon: const Icon(Icons.key),
-            onPressed: () => showCleClaudeDialog(context),
-          ),
-          IconButton(
-            tooltip: 'Se déconnecter',
-            icon: const Icon(Icons.logout),
-            onPressed: () => FirebaseAuth.instance.signOut(),
+          PopupMenuButton<String>(
+            onSelected: (v) => switch (v) {
+              'cle' => showCleClaudeDialog(context),
+              'membres' => showMembresDialog(context),
+              _ => FirebaseAuth.instance.signOut(),
+            },
+            itemBuilder: (_) => [
+              const PopupMenuItem(
+                value: 'cle',
+                child: ListTile(
+                  leading: Icon(Icons.key),
+                  title: Text('Ma clé API Claude'),
+                ),
+              ),
+              if (widget.isAdmin)
+                const PopupMenuItem(
+                  value: 'membres',
+                  child: ListTile(
+                    leading: Icon(Icons.group),
+                    title: Text('Membres'),
+                  ),
+                ),
+              PopupMenuItem(
+                value: 'sortie',
+                child: ListTile(
+                  leading: const Icon(Icons.logout),
+                  title: Text(
+                    'Se déconnecter (${FirebaseAuth.instance.currentUser?.email ?? ''})',
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -157,7 +185,7 @@ class _ComptesPageState extends State<ComptesPage> {
         label: const Text('Compte'),
       ),
       body: StreamBuilder(
-        stream: db.collection('accounts').orderBy('name').snapshots(),
+        stream: mine('accounts').snapshots(),
         builder: (context, accSnap) {
           if (accSnap.hasError) {
             return Center(
@@ -167,7 +195,8 @@ class _ComptesPageState extends State<ComptesPage> {
           if (!accSnap.hasData) {
             return const Center(child: CircularProgressIndicator());
           }
-          final accounts = accSnap.data!.docs;
+          final accounts = [...accSnap.data!.docs]
+            ..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
           if (accounts.isEmpty) {
             return const Center(
               child: Text(
@@ -176,7 +205,7 @@ class _ComptesPageState extends State<ComptesPage> {
             );
           }
           return StreamBuilder(
-            stream: db.collection('leeks').snapshots(),
+            stream: mine('leeks').snapshots(),
             builder: (context, leekSnap) {
               if (leekSnap.hasError) {
                 return Center(

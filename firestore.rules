@@ -1,17 +1,28 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Un seul administrateur (claim "admin").
-    // accountSecrets (mots de passe chiffrés) : aucun client, même admin ; seules les Functions y accèdent.
-    // Une règle qui autorise l'emporte sur une qui refuse : l'exclusion se fait donc ici, pas dans une règle à part.
-    match /{collection}/{document=**} {
-      allow read: if request.auth != null
-        && request.auth.token.admin == true
-        && !(collection in ['accountSecrets', 'userSecrets']);
-      // userSecrets (clés Claude chiffrées) : aucun client. usage (plafond), analyses et users : Functions seules.
-      allow write: if request.auth != null
-        && request.auth.token.admin == true
-        && !(collection in ['accountSecrets', 'userSecrets', 'usage', 'analyses', 'users']);
+    // Chaque membre a son espace : il ne lit que les documents dont ownerUid est son uid.
+    // Aucun client n'écrit : toutes les écritures passent par les Functions (Admin SDK, hors règles).
+    // Sans règle ici, une collection est fermée : accountSecrets, userSecrets, usage.
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.admin == true; }
+    function email() { return request.auth.token.email.lower(); }
+    function isMember() {
+      return isAdmin() || (signedIn() && request.auth.token.email_verified == true
+        && exists(/databases/$(database)/documents/members/$(email())));
+    }
+    function mine() { return isMember() && resource.data.ownerUid == request.auth.uid; }
+
+    match /accounts/{id} { allow read: if mine(); }
+    match /leeks/{id} { allow read: if mine(); }
+    match /fights/{id} { allow read: if mine(); }
+    match /analyses/{id} { allow read: if mine(); }
+    match /users/{uid} { allow read: if signedIn() && request.auth.uid == uid; }
+    match /teams/{id} { allow read: if isMember(); }
+    match /meta/{id} { allow read: if isMember(); }
+    // Un invité lit sa propre invitation (l'app sait ainsi qu'il a accès) ; l'administrateur lit la liste.
+    match /members/{address} {
+      allow read: if isAdmin() || (signedIn() && request.auth.token.email_verified == true && email() == address);
     }
   }
 }

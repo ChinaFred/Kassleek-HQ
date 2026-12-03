@@ -3,10 +3,8 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
 import { lwAuth, LwError, NoCredentials } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
+import { requireMember, ownedDoc } from "./access";
 
-function requireAdmin(req: any) {
-  if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
-}
 
 function toHttps(e: any): HttpsError {
   if (e instanceof HttpsError) return e;
@@ -21,16 +19,13 @@ const LW_ERRORS: Record<string, string> = {
   no_such_leek: "Poireau introuvable.",
 };
 
-async function leekOf(leekId: number) {
-  const leek = (await getFirestore().doc(`leeks/${leekId}`).get()).data();
-  if (!leek) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
-  return leek;
-}
+const leekOf = (leekId: number, uid: string) => ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
 
 /** Combats restants et options du potager pour un compte. */
 export const gardenStatus = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
-  requireAdmin(req);
+  const uid = await requireMember(req);
   const farmerId = Number(req.data?.farmerId);
+  await ownedDoc(`accounts/${farmerId}`, uid, "Compte inconnu.");
   try {
     const { garden } = await lwAuth<{ garden: any }>(farmerId, "GET", "garden/get");
     return { fights: garden.fights, maxFights: garden.max_fights, farmerEnabled: garden.farmer_enabled, teamEnabled: garden.team_enabled };
@@ -41,8 +36,8 @@ export const gardenStatus = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
 
 /** Adversaires proposés par Leek Wars pour un poireau. */
 export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
-  requireAdmin(req);
-  const leek = await leekOf(Number(req.data?.leekId));
+  const uid = await requireMember(req);
+  const leek = await leekOf(Number(req.data?.leekId), uid);
   try {
     const { opponents } = await lwAuth<{ opponents: any[] }>(leek.farmerId, "GET", `garden/get-leek-opponents/${leek.id}`);
     return opponents.map((o) => ({ id: o.id, name: o.name, level: o.level, talent: o.talent }));
@@ -56,8 +51,8 @@ export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =>
  * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés. S'arrête au premier refus.
  */
 export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
-  requireAdmin(req);
-  const leek = await leekOf(Number(req.data?.leekId));
+  const uid = await requireMember(req);
+  const leek = await leekOf(Number(req.data?.leekId), uid);
   const targetId = req.data?.targetId == null ? null : Number(req.data.targetId);
   const count = targetId != null ? 1 : Math.min(20, Math.max(1, Number(req.data?.count) || 1));
   const db = getFirestore();
@@ -75,7 +70,7 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
       const fightId = Number(res?.fight ?? res?.fight_id ?? res?.id);
       if (!Number.isInteger(fightId)) throw new HttpsError("internal", "Réponse inattendue de Leek Wars au lancement.");
       await db.doc(`fights/${fightId}`).set({
-        id: fightId, farmerId: leek.farmerId, leekId: leek.id, leekName: leek.name, kind: "solo",
+        id: fightId, ownerUid: uid, farmerId: leek.farmerId, leekId: leek.id, leekName: leek.name, kind: "solo",
         status: "pending", launchedAt: FieldValue.serverTimestamp(), source: "app",
       });
       started.push(fightId);
@@ -115,13 +110,14 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
   };
 }
 
-/** Met à jour les combats lancés et pas encore terminés. */
+/** Met à jour les combats lancés par l'appelant et pas encore terminés. */
 export const refreshFights = onCall(async (req) => {
-  requireAdmin(req);
+  const uid = await requireMember(req);
   const db = getFirestore();
-  const pending = await db.collection("fights").where("status", "==", "pending").limit(30).get();
+  const pending = await db.collection("fights").where("ownerUid", "==", uid).where("status", "==", "pending").limit(30).get();
   if (pending.empty) return { done: 0, pending: 0 };
-  const ourFarmers = new Set((await db.collection("accounts").get()).docs.map((d) => d.get("farmerId") as number));
+  const mine = await db.collection("accounts").where("ownerUid", "==", uid).get();
+  const ourFarmers = new Set(mine.docs.map((d) => d.get("farmerId") as number));
   let done = 0;
   for (const doc of pending.docs) {
     try {

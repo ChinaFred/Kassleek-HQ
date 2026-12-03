@@ -1,8 +1,8 @@
 import 'dart:async';
 
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/access.dart';
 import '../../core/server.dart';
 
 /// Lancer des combats solo et voir leurs résultats (sans rejeu).
@@ -95,7 +95,6 @@ class _CombatsPageState extends State<CombatsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final db = FirebaseFirestore.instance;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Combats'),
@@ -116,7 +115,7 @@ class _CombatsPageState extends State<CombatsPage> {
         ),
       ),
       body: StreamBuilder(
-        stream: db.collection('leeks').snapshots(),
+        stream: mine('leeks').snapshots(),
         builder: (context, leekSnap) {
           if (leekSnap.hasError) {
             return Center(child: Text('Erreur : ${leekSnap.error}'));
@@ -182,8 +181,7 @@ class _CombatsPageState extends State<CombatsPage> {
                 ),
               ),
               StreamBuilder(
-                stream: db
-                    .collection('fights')
+                stream: mine('fights')
                     .where('source', isEqualTo: 'app')
                     .orderBy('launchedAt', descending: true)
                     .limit(50)

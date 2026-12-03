@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/access.dart';
 import '../../core/items.dart';
 import '../../core/server.dart';
 import 'stats.dart';
@@ -74,10 +75,7 @@ class _StatsPageState extends State<StatsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Statistiques')),
       body: StreamBuilder(
-        stream: FirebaseFirestore.instance
-            .collection('fights')
-            .where('status', isEqualTo: 'done')
-            .snapshots(),
+        stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
             return Center(child: Text('Erreur : ${snap.error}'));
@@ -355,8 +353,7 @@ class _DecryptageState extends State<_Decryptage> {
         padding: const EdgeInsets.all(12),
         child: StreamBuilder(
           // Pas de tri côté serveur (pas d'index composite) : peu d'analyses par périmètre.
-          stream: FirebaseFirestore.instance
-              .collection('analyses')
+          stream: mine('analyses')
               .where('scope', isEqualTo: widget.scope)
               .snapshots(),
           builder: (context, snap) {

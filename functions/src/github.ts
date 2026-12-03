@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { requireAdmin } from "./access";
 import { defineSecret } from "firebase-functions/params";
 
 /** Jeton GitHub fine-grained limité à ChinaFred/Leekwars-AIs (Actions lecture/écriture, Contents lecture, Issues). */
@@ -25,9 +26,6 @@ async function gh<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
-function requireAdmin(req: any) {
-  if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
-}
 
 const subject = (msg: string) => msg.split("\n")[0];
 const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() ?? null;

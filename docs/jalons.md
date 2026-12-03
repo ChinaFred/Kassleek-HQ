@@ -45,3 +45,11 @@
   `userSecrets/{uid}` (fermé à tout client), jamais renvoyée ; `users/{uid}` garde ses 4 derniers caractères.
 - Plafond : 20 appels par jour (UTC) et par utilisateur, compteur `usage/claude-{uid}-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
   `decryptage-stats` et jetons consommés rangés avec chaque analyse (`analyses`), relue sans nouvel appel.
+
+## Espaces par utilisateur (2026-12-03)
+
+- L'administrateur invite un membre par son adresse Google (menu ⋮ › Membres). Un non-invité voit un refus.
+- Comptes, poireaux, combats et décryptages portent `ownerUid` ; règles et Functions limitent chacun aux siens.
+  Les données sans propriétaire sont rattachées à l'administrateur par `functions/scripts/migrate-owner.js`,
+  lancé après chaque déploiement (idempotent).
+- Redéploiement des IA (J3) et import de l'archive : administrateur seul (l'archive vient de ses comptes).

@@ -3,7 +3,7 @@ import { initializeApp } from "firebase-admin/app";
 
 initializeApp();
 
-export { addAccount, syncAccounts } from "./sync";
+export { addAccount, syncAccounts, equip } from "./sync";
 
 // Vérifie la chaîne app -> fonction -> droit admin.
 export const ping = onCall((req) => {

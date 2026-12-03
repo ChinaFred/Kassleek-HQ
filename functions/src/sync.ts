@@ -1,6 +1,7 @@
 import { onCall, HttpsError, CallableRequest } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet, lwLogin } from "./leekwars";
+import { lwAuth, LwError, NoCredentials } from "./session";
 import { ACCOUNTS_KEY, encrypt } from "./crypto";
 
 function requireAdmin(req: CallableRequest) {
@@ -33,55 +34,139 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   return { name: session.farmer.name };
 });
 
-/** Synchronise catalogue d'items, comptes, équipes et poireaux. L'échec d'un compte n'arrête pas les autres. */
-export const syncAccounts = onCall({ timeoutSeconds: 300 }, async (req) => {
-  requireAdmin(req);
-  const db = getFirestore();
-
-  // Catalogue indexé par id d'objet (« item ») : c'est ce que renvoient leek/get (champ `template`) et les combats
-  // (`equipment`). Pour une arme, l'id d'objet est `item` (≠ `id`, ≠ `template`) ; pour une puce, c'est `id`.
+/** Catalogue indexé par id d'objet (« item ») : c'est ce que renvoient leek/get (champ `template`), l'inventaire et les
+ * combats (`equipment`). Pour une arme, l'id d'objet est `item` (≠ `id`, ≠ `template`) ; pour une puce, c'est `id`. */
+async function syncCatalog() {
   const [{ weapons }, { chips }] = await Promise.all([
     lwGet<{ weapons: Record<string, any> }>("weapon/get-all"),
     lwGet<{ chips: Record<string, any> }>("chip/get-all"),
   ]);
-  const catalog: Record<string, any> = {};
-  for (const w of Object.values(weapons)) catalog[`weapon_${w.item}`] = { kind: "weapon", name: w.name, level: w.level };
-  for (const c of Object.values(chips)) catalog[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, level: c.level };
-  await db.doc("meta/catalog").set({ items: catalog, syncedAt: FieldValue.serverTimestamp() });
+  const items: Record<string, any> = {};
+  for (const w of Object.values(weapons)) items[`weapon_${w.item}`] = { kind: "weapon", name: w.name, level: w.level };
+  for (const c of Object.values(chips)) items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, level: c.level };
+  await getFirestore().doc("meta/catalog").set({ items, syncedAt: FieldValue.serverTimestamp() });
+}
 
+const owned = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template }));
+const stock = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template, quantity: x.quantity ?? 1 }));
+
+/** Synchronise un compte : équipe, poireaux (public) puis inventaire (session). Lève en cas d'échec de la partie publique. */
+async function syncOne(farmerId: number) {
+  const db = getFirestore();
+  const ref = db.doc(`accounts/${farmerId}`);
+  const { farmer } = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`);
+  const team = farmer.team ? { id: farmer.team.id, name: farmer.team.name } : null;
+  const batch = db.batch();
+  if (team) batch.set(db.doc(`teams/${team.id}`), { ...team, syncedAt: FieldValue.serverTimestamp() }, { merge: true });
+  for (const id of Object.keys(farmer.leeks ?? {})) {
+    const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
+    const stats: Record<string, number> = {};
+    for (const s of STATS) stats[s] = leek[`total_${s}`] ?? leek[s] ?? 0;
+    batch.set(db.doc(`leeks/${leek.id}`), {
+      id: leek.id, name: leek.name, level: leek.level, talent: leek.talent, capital: leek.capital ?? 0,
+      farmerId, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
+      stats, weapons: owned(leek.weapons), chips: owned(leek.chips),
+      maxWeapons: leek.max_weapons, maxChips: leek.max_chips,
+      victories: leek.victories, defeats: leek.defeats, draws: leek.draws,
+      syncedAt: FieldValue.serverTimestamp(),
+    });
+  }
+  // Inventaire : il appartient au fermier et exige une session. Son échec n'annule pas la partie publique.
+  let inventory: any = null;
+  let inventoryError: string | null = null;
+  try {
+    const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
+    inventory = { weapons: stock(self.farmer.weapons), chips: stock(self.farmer.chips), fights: self.farmer.fights ?? null };
+  } catch (e: any) {
+    if (!(e instanceof NoCredentials)) console.error(`Inventaire du fermier ${farmerId} illisible`, e?.message);
+    inventoryError = String(e?.message ?? e);
+  }
+  batch.set(ref, {
+    name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,
+    ...(inventory ? { inventory, inventoryAt: FieldValue.serverTimestamp() } : {}),
+    inventoryError, syncedAt: FieldValue.serverTimestamp(), lastError: null,
+  }, { merge: true });
+  await batch.commit();
+}
+
+/** Synchronise catalogue, comptes, équipes, poireaux et inventaires. L'échec d'un compte n'arrête pas les autres. */
+export const syncAccounts = onCall({ timeoutSeconds: 300, secrets: [ACCOUNTS_KEY] }, async (req) => {
+  requireAdmin(req);
+  const db = getFirestore();
+  await syncCatalog();
   const accounts = await db.collection("accounts").get();
   const result = { ok: 0, failed: [] as string[] };
   for (const acc of accounts.docs) {
     const farmerId = acc.get("farmerId");
     try {
-      const { farmer } = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`);
-      const team = farmer.team ? { id: farmer.team.id, name: farmer.team.name } : null;
-      const batch = db.batch();
-      if (team) batch.set(db.doc(`teams/${team.id}`), { ...team, syncedAt: FieldValue.serverTimestamp() }, { merge: true });
-      for (const id of Object.keys(farmer.leeks ?? {})) {
-        const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
-        const stats: Record<string, number> = {};
-        for (const s of STATS) stats[s] = leek[`total_${s}`] ?? leek[s] ?? 0;
-        batch.set(db.doc(`leeks/${leek.id}`), {
-          id: leek.id, name: leek.name, level: leek.level, talent: leek.talent,
-          farmerId, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
-          stats,
-          weapons: (leek.weapons ?? []).map((w: any) => w.template),
-          chips: (leek.chips ?? []).map((c: any) => c.template),
-          maxWeapons: leek.max_weapons, maxChips: leek.max_chips,
-          victories: leek.victories, defeats: leek.defeats, draws: leek.draws,
-          syncedAt: FieldValue.serverTimestamp(),
-        });
-      }
-      batch.set(acc.ref, { name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,
-        syncedAt: FieldValue.serverTimestamp(), lastError: null }, { merge: true });
-      await batch.commit();
+      await syncOne(farmerId);
       result.ok++;
     } catch (e: any) {
       console.error(`Synchro du fermier ${farmerId} échouée`, e);
       await acc.ref.set({ lastError: String(e?.message ?? e), lastErrorAt: FieldValue.serverTimestamp() }, { merge: true });
-      result.failed.push(String(farmerId));
+      result.failed.push(acc.get("name") ?? String(farmerId));
     }
   }
   return result;
+});
+
+const LW_ERRORS: Record<string, string> = {
+  not_your_weapon: "Cette arme n'appartient pas à ce compte.",
+  not_your_chip: "Cette puce n'appartient pas à ce compte.",
+  no_such_leek: "Poireau introuvable.",
+  too_many_weapons: "Plus d'emplacement d'arme libre.",
+  too_many_chips: "Plus d'emplacement de puce libre.",
+  level_too_low: "Niveau du poireau insuffisant pour cet objet.",
+  weapon_already_equipped: "Cette arme est déjà équipée.",
+  chip_already_equipped: "Cette puce est déjà équipée.",
+};
+
+/**
+ * Équipe ou retire une arme ou une puce. `itemId` : id de la pile d'inventaire (ajout) ou de l'objet porté (retrait).
+ * Vérifie ce qui peut l'être avant l'appel (propriété, niveau, emplacements), laisse Leek Wars trancher le reste,
+ * puis resynchronise le compte.
+ */
+export const equip = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
+  requireAdmin(req);
+  const leekId = Number(req.data?.leekId);
+  const kind = req.data?.kind;
+  const op = req.data?.op;
+  const itemId = Number(req.data?.itemId);
+  if (!["weapon", "chip"].includes(kind) || !["add", "remove"].includes(op) || !Number.isInteger(leekId) || !Number.isInteger(itemId)) {
+    throw new HttpsError("invalid-argument", "Requête d'équipement invalide.");
+  }
+  const db = getFirestore();
+  const leek = (await db.doc(`leeks/${leekId}`).get()).data();
+  if (!leek) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
+  const farmerId = leek.farmerId as number;
+  const list = kind === "weapon" ? "weapons" : "chips";
+
+  if (op === "add") {
+    const account = (await db.doc(`accounts/${farmerId}`).get()).data();
+    const pile = (account?.inventory?.[list] ?? []).find((x: any) => x.id === itemId);
+    if (!pile) throw new HttpsError("failed-precondition", "Objet absent de l'inventaire du compte : lance une synchro.");
+    const catalog = (await db.doc("meta/catalog").get()).get("items") ?? {};
+    const level = catalog[`${kind}_${pile.template}`]?.level;
+    if (typeof level === "number" && level > leek.level) {
+      throw new HttpsError("failed-precondition", `Niveau ${level} requis, le poireau est niveau ${leek.level}.`);
+    }
+    const max = kind === "weapon" ? leek.maxWeapons : leek.maxChips;
+    if (typeof max === "number" && (leek[list] ?? []).length >= max) {
+      throw new HttpsError("failed-precondition", `Les ${max} emplacements sont pris : retire d'abord un objet.`);
+    }
+  } else if (!(leek[list] ?? []).some((x: any) => x.id === itemId)) {
+    throw new HttpsError("failed-precondition", "Cet objet n'est plus équipé : lance une synchro.");
+  }
+
+  const path = `leek/${op === "add" ? "add" : "remove"}-${kind}`;
+  const body = op === "add" ? { leek_id: leekId, [`${kind}_id`]: itemId } : { [`${kind}_id`]: itemId };
+  try {
+    await lwAuth(farmerId, op === "add" ? "POST" : "DELETE", path, body);
+  } catch (e: any) {
+    if (e instanceof LwError) throw new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
+    if (e instanceof NoCredentials) throw new HttpsError("failed-precondition", e.message);
+    throw new HttpsError("unavailable", String(e?.message ?? e));
+  }
+  await syncOne(farmerId);
+  return { ok: true };
 });

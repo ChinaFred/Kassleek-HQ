@@ -53,12 +53,13 @@ export const setClaudeKey = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     t.set(tries, { calls: n + 1, uid }, { merge: true });
   });
   try {
-    await new Anthropic({ apiKey: key, maxRetries: 0 }).models.retrieve(MODEL);
+    // Liste des modèles (gratuite) : valide toute clé active, quel que soit l'accès de l'organisation à MODEL.
+    await new Anthropic({ apiKey: key, maxRetries: 0 }).models.list({ limit: 1 });
   } catch (e: any) {
     if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
-      throw new HttpsError("invalid-argument", "Clé refusée par l'API Claude.");
+      throw new HttpsError("invalid-argument", "Clé refusée par l'API Claude : vérifie qu'elle est active dans la console.");
     }
-    console.error("Vérification de clé Claude échouée", e?.status);
+    console.error("Vérification de clé Claude échouée", e?.status, e?.error?.type);
     throw new HttpsError("unavailable", `API Claude indisponible (${e?.status ?? "réseau"}).`);
   }
   const hint = `…${key.slice(-4)}`;

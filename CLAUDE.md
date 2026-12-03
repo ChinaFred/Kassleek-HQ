@@ -41,7 +41,8 @@ lib/
 functions/    Cloud Functions : Leek Wars, GitHub Actions, Claude
 ```
 
-Pas de couche supplémentaire sans besoin établi. Gestionnaire d'état : à choisir au démarrage, un seul.
+Pas de couche supplémentaire sans besoin établi. État : aucun paquet. `StreamBuilder` sur Firestore pour les
+données, `ValueNotifier` pour les choix locaux (compte actif, filtres). Riverpod seulement sur besoin établi.
 
 ## Commandes
 

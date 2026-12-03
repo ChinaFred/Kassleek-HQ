@@ -1,11 +1,10 @@
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/server.dart';
 
-/// Recommandations Claude pour un poireau (équipement, profil ; config et speechs pour l'administrateur).
-/// Rien n'est appliqué sans décision : config et speechs deviennent un ticket dans Leekwars-AIs après « Créer le ticket ».
+/// Recommandations Claude pour un poireau (équipement, profil ; config et speechs quand le dépôt d'IA a son livre).
+/// Rien n'est appliqué sans décision : config et speechs deviennent un ticket dans le dépôt d'IA après « Créer le ticket ».
 class Recommandations extends StatefulWidget {
   const Recommandations({
     super.key,
@@ -22,9 +21,6 @@ class Recommandations extends StatefulWidget {
 
 class _RecommandationsState extends State<Recommandations> {
   final _busy = ValueNotifier(false);
-  late final Future<bool> _admin = FirebaseAuth.instance.currentUser!
-      .getIdTokenResult()
-      .then((t) => t.claims?['admin'] == true);
 
   static const _kinds = {
     'equipement': 'Équipement',
@@ -70,7 +66,7 @@ class _RecommandationsState extends State<Recommandations> {
     if (!await _confirm(
       'Recommandations pour ${widget.leekName} ?',
       'Envoie les statistiques, l\'équipement et l\'inventaire de ce poireau à Claude '
-          '(et le code de son IA si tu es administrateur). Un appel facturé sur ta clé Claude, plafonné à 20 par jour.',
+          '(et le code de son IA lu dans ton dépôt d\'IA). Un appel facturé sur ta clé Claude, plafonné à 20 par jour.',
       'Demander',
     )) {
       return;
@@ -114,67 +110,63 @@ class _RecommandationsState extends State<Recommandations> {
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: FutureBuilder(
-          future: _admin,
-          builder: (context, adminSnap) => StreamBuilder(
-            stream: mine('recommendations')
-                .where('leekName', isEqualTo: widget.leekName)
-                .snapshots(),
-            builder: (context, snap) {
-              final recs = [...?snap.data?.docs]
-                ..sort(
-                  (a, b) => (b.data()['createdAt']?.millisecondsSinceEpoch ?? 0)
-                      .compareTo(
-                        a.data()['createdAt']?.millisecondsSinceEpoch ?? 0,
-                      ),
-                );
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Recommandations pour ${widget.leekName}',
-                          style: theme.textTheme.titleSmall,
-                        ),
-                      ),
-                      ValueListenableBuilder(
-                        valueListenable: _busy,
-                        builder: (_, busy, _) => FilledButton.tonalIcon(
-                          onPressed: busy ? null : _ask,
-                          icon: busy
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.tips_and_updates_outlined),
-                          label: Text(busy ? 'Analyse…' : 'Recommander'),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (snap.hasError) Text('Erreur : ${snap.error}'),
-                  if (snap.hasData && recs.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text('Aucune recommandation pour ce poireau.'),
+        child: StreamBuilder(
+          stream: mine('recommendations')
+              .where('leekName', isEqualTo: widget.leekName)
+              .snapshots(),
+          builder: (context, snap) {
+            final recs = [...?snap.data?.docs]
+              ..sort(
+                (a, b) => (b.data()['createdAt']?.millisecondsSinceEpoch ?? 0)
+                    .compareTo(
+                      a.data()['createdAt']?.millisecondsSinceEpoch ?? 0,
                     ),
-                  for (final d in recs.take(12))
-                    _tile(d.id, d.data(), adminSnap.data == true, theme),
-                ],
               );
-            },
-          ),
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Recommandations pour ${widget.leekName}',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                    ),
+                    ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => FilledButton.tonalIcon(
+                        onPressed: busy ? null : _ask,
+                        icon: busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.tips_and_updates_outlined),
+                        label: Text(busy ? 'Analyse…' : 'Recommander'),
+                      ),
+                    ),
+                  ],
+                ),
+                if (snap.hasError) Text('Erreur : ${snap.error}'),
+                if (snap.hasData && recs.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Text('Aucune recommandation pour ce poireau.'),
+                  ),
+                for (final d in recs.take(12)) _tile(d.id, d.data(), theme),
+              ],
+            );
+          },
         ),
       ),
     );
   }
 
-  Widget _tile(String id, Map<String, dynamic> r, bool admin, ThemeData theme) {
+  Widget _tile(String id, Map<String, dynamic> r, ThemeData theme) {
     final open = r['status'] == 'proposee';
     final ticket = r['kind'] == 'config' || r['kind'] == 'speech';
     return ExpansionTile(
@@ -220,7 +212,7 @@ class _RecommandationsState extends State<Recommandations> {
           Wrap(
             spacing: 8,
             children: [
-              if (ticket && admin)
+              if (ticket)
                 FilledButton(
                   onPressed: () => _decide(id, 'issue', r['title'] ?? ''),
                   child: const Text('Créer le ticket'),

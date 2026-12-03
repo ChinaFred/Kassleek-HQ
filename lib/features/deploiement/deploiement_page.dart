@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/server.dart';
 
-/// Redéploiement des IA sur tous les comptes : état (déployé / en attente), lancement, suivi des runs.
+/// Redéploiement des IA du dépôt d'IA de l'utilisateur : état (déployé / en attente), lancement, suivi des runs.
 class DeploiementPage extends StatefulWidget {
   const DeploiementPage({super.key});
 
@@ -54,7 +54,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
       builder: (ctx) => AlertDialog(
         title: const Text('Déployer les IA ?'),
         content: Text(
-          'Le code de la branche ${s['branch']} (${s['head']['sha']}) sera envoyé sur tous les comptes Leek Wars. '
+          'Le code de ${s['repo']}, branche ${s['branch']} (${s['head']['sha']}), sera envoyé sur les comptes Leek Wars de ce dépôt. '
           'Le workflow lance d\'abord les tests ; aucune IA n\'est supprimée.',
         ),
         actions: [
@@ -155,7 +155,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
                   'Déployé : ${deployed == null ? 'aucun tag' : '${deployed['tag']} (${deployed['sha']?.toString().substring(0, 7) ?? '?'})'}',
                 ),
                 Text(
-                  'Branche ${s['branch']} : ${s['head']['sha']} — ${s['head']['version'] ?? s['head']['subject']}',
+                  '${s['repo']} · branche ${s['branch']} : ${s['head']['sha']} — ${s['head']['version'] ?? s['head']['subject']}',
                 ),
                 const SizedBox(height: 8),
                 Text(

@@ -1,0 +1,62 @@
+# Manuel — brancher son dépôt d'IA sur Kass'leek HQ
+
+Chaque utilisateur choisit le dépôt GitHub qui porte les IA de ses poireaux (menu ⋮ › « Mon dépôt d'IA »).
+L'app s'en sert pour trois choses :
+
+- **Déploiement des IA** : elle lance le workflow `deploy-leek.yml` du dépôt et suit ses runs et ses tags `leek-*`.
+- **Recommandations de configuration et de speechs** : elle lit `src/Main/<Poireau>_Book.ts`,
+  `src/Classes/Plannification/WeightLevels.ts` et `src/Toolbox/Speeches.ts`. Sans ces fichiers, seules les
+  recommandations d'équipement et de profil sont proposées.
+- **Tickets** : « Créer le ticket » ouvre une issue dans ce dépôt.
+
+L'administrateur garde `ChinaFred/Leekwars-AIs` et le jeton du serveur tant qu'il n'en choisit pas un autre.
+L'import quotidien de l'archive des combats ne lit que ce dépôt-là, pour les comptes de l'administrateur.
+
+## 1. Créer le dépôt
+
+Fork du dépôt modèle, public : <https://github.com/ChinaFred/Leekwars-AIs/fork>. Le fork garde le code des IA,
+les scripts garden (`LWGarden/`) et les workflows. Un dépôt écrit de zéro doit au moins avoir
+`.github/workflows/deploy-leek.yml`, avec un déclenchement `workflow_dispatch` et une entrée booléenne `supprimer`.
+
+Sur un fork, GitHub désactive les Actions : onglet **Actions** du dépôt › « I understand my workflows, go ahead
+and enable them ».
+
+## 2. Secrets Leek Wars du dépôt
+
+Dans le dépôt : **Settings › Secrets and variables › Actions › New repository secret**.
+
+| Secret | Obligatoire | Contenu |
+|---|---|---|
+| `LEEKWARS_LOGIN` | oui, avec le mot de passe | identifiant du compte principal Leek Wars |
+| `LEEKWARS_PASSWORD` | oui, avec l'identifiant | mot de passe de ce compte |
+| `LEEKWARS_API_KEY` | à la place des deux précédents | clé API Leek Wars : met à jour les IA existantes, n'en crée ni n'en supprime aucune |
+| `LEEKWARS_ACCOUNTS` | non | autres comptes, même code : `[{"login":"…","password":"…"}]` |
+
+Ces secrets restent sur GitHub. Kass'leek HQ ne les lit jamais : il ne fait que lancer le workflow.
+
+## 3. Jeton GitHub pour l'app
+
+<https://github.com/settings/personal-access-tokens/new> (jeton à grain fin) :
+
+- **Repository access** : *Only select repositories* › ton dépôt d'IA, et lui seul.
+- **Repository permissions** : Actions *Read and write*, Contents *Read-only*, Issues *Read and write*
+  (Metadata *Read-only* est ajouté d'office).
+- **Expiration** : au choix. Un jeton expiré se remplace dans l'app.
+
+Copie le jeton (`github_pat_…`) : GitHub ne l'affiche qu'une fois.
+
+## 4. Saisie dans l'app
+
+Menu ⋮ › « Mon dépôt d'IA » : le dépôt (`propriétaire/nom`, ou son adresse GitHub) et le jeton, puis
+« Enregistrer ». Le serveur vérifie que le jeton ouvre le dépôt et son workflow `deploy-leek.yml`, chiffre le jeton
+(`userGithub/{uid}`, fermé à tout client) et ne garde en clair que le nom du dépôt et les 4 derniers caractères.
+10 essais par jour. « Retirer ce dépôt » efface le jeton.
+
+## En cas de problème
+
+| Message | Cause |
+|---|---|
+| Jeton GitHub refusé ou expiré | jeton supprimé, expiré ou mal copié : crée-en un autre |
+| GitHub refuse (404) | dépôt mal écrit, ou jeton limité à un autre dépôt |
+| … mais pas son workflow deploy-leek.yml | workflow absent, ou permission Actions manquante |
+| Le déploiement échoue sur GitHub | secrets Leek Wars absents ou faux : voir le run sur l'onglet Actions |

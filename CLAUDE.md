@@ -7,13 +7,15 @@ recommandations par IA. Pas de rejeu graphique des combats. Réponses en frança
 
 Mobile et web (pas de desktop). Firebase : Firestore, Auth Google, Functions (TypeScript), Hosting.
 Les scripts garden et les appels Claude tournent côté serveur. Détail : `docs/decisions/ADR-001-infrastructure.md`.
-Secrets : jamais dans l'app ni dans Git ; jamais demandés dans le chat. Exception : chaque utilisateur saisit sa clé
-API Claude dans l'app, qui l'envoie au serveur sans la garder ; elle est chiffrée côté serveur et jamais renvoyée.
+Secrets : jamais dans l'app ni dans Git ; jamais demandés dans le chat. Exceptions : chaque utilisateur saisit sa clé
+API Claude et le jeton GitHub de son dépôt d'IA dans l'app, qui les envoie au serveur sans les garder ; ils sont chiffrés
+côté serveur et jamais renvoyés. Manuel du dépôt d'IA : `docs/manuel-depot-ia.md`.
 
 ## Séparation des dépôts
 
 - Ici : uniquement le code de l'app.
-- Hors de ce dépôt : sources des IA (`leekwars-ais`) et scripts garden (Python), appelés par l'app.
+- Hors de ce dépôt : sources des IA (`leekwars-ais`, ou le dépôt d'IA choisi par chaque utilisateur) et scripts garden
+  (Python), appelés par l'app.
 
 ## Orchestration (la session principale)
 

@@ -55,3 +55,13 @@ déploie Functions, règles Firestore et Hosting, puis pose le claim `admin` sur
    lecture/écriture, Contents lecture, Issues lecture/écriture). Le workflow le recopie dans Secret Manager.
 6. J6 : aucune clé Claude partagée. Chaque utilisateur saisit la sienne dans l'app ; elle est chiffrée avec
    `ACCOUNTS_KEY` dans `userSecrets/{uid}`, que les règles ferment à tout client.
+
+## Dépôt d'IA par utilisateur (2026-12-03)
+
+- Chaque utilisateur choisit son dépôt d'IA et saisit un jeton GitHub à grain fin limité à ce dépôt (Actions
+  lecture/écriture, Contents lecture, Issues lecture/écriture). Le jeton est vérifié, chiffré dans
+  `userGithub/{uid}` (AAD `github:{uid}`, collection fermée aux clients) et jamais renvoyé. Seconde exception à
+  « aucun secret dans l'app », validée par l'utilisateur le 2026-12-03.
+- Sans choix, l'administrateur garde `ChinaFred/Leekwars-AIs` et `LEEKWARS_GITHUB_TOKEN`.
+- Déploiement des IA, code lu par les recommandations et tickets passent par le dépôt de l'appelant ; une
+  recommandation garde le dépôt dont le code a servi et n'ouvre de ticket que là. Manuel : `docs/manuel-depot-ia.md`.

@@ -3,7 +3,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     // Chaque membre a son espace : il ne lit que les documents dont ownerUid est son uid.
     // Aucun client n'écrit : toutes les écritures passent par les Functions (Admin SDK, hors règles).
-    // Sans règle ici, une collection est fermée : accountSecrets, userSecrets, usage.
+    // Sans règle ici, une collection est fermée : accountSecrets, userSecrets, userGithub, usage.
     function signedIn() { return request.auth != null; }
     function isAdmin() { return signedIn() && request.auth.token.admin == true; }
     function email() { return request.auth.token.email.lower(); }

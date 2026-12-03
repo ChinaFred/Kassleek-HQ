@@ -1,48 +1,133 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { requireAdmin } from "./access";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { defineSecret } from "firebase-functions/params";
+import { requireMember } from "./access";
+import { ACCOUNTS_KEY, encrypt, decrypt } from "./crypto";
 
-/** Jeton GitHub fine-grained limité à ChinaFred/Leekwars-AIs (Actions lecture/écriture, Contents lecture, Issues). */
+/** Jeton GitHub du serveur, limité à ChinaFred/Leekwars-AIs : dépôt par défaut de l'administrateur. */
 export const LEEKWARS_GITHUB_TOKEN = defineSecret("LEEKWARS_GITHUB_TOKEN");
 
-export const REPO = "ChinaFred/Leekwars-AIs";
+/** Dépôt d'IA par défaut de l'administrateur, tant qu'il n'en choisit pas un autre. */
+export const DEFAULT_REPO = "ChinaFred/Leekwars-AIs";
 const WORKFLOW = "deploy-leek.yml";
 
-export async function gh<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+/** Dépôt d'IA d'un utilisateur et le jeton qui l'ouvre. */
+export type Repo = { name: string; token: string };
+
+const aad = (uid: string) => `github:${uid}`;
+const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
+// Jeton à grain fin seulement : un jeton classique (ghp_) ouvrirait tous les dépôts de l'utilisateur.
+const TOKEN_RE = /^github_pat_[A-Za-z0-9_]{20,255}$/;
+const enc = (v: string) => encodeURIComponent(v);
+const encPath = (p: string) => p.split("/").map(enc).join("/");
+
+/** Compte un appel de `uid` dans le plafond journalier `kind` (transaction, avant tout appel externe). */
+async function quota(uid: string, kind: string, cap: number, message: string) {
+  const db = getFirestore();
+  const ref = db.doc(`usage/${kind}-${uid}-${new Date().toISOString().slice(0, 10)}`);
+  await db.runTransaction(async (t) => {
+    const n = ((await t.get(ref)).get("calls") as number | undefined) ?? 0;
+    if (n >= cap) throw new HttpsError("resource-exhausted", message);
+    t.set(ref, { calls: n + 1, uid }, { merge: true });
+  });
+}
+
+/**
+ * Dépôt d'IA de l'appelant : celui qu'il a choisi (menu ⋮ › Mon dépôt d'IA), sinon, pour l'administrateur,
+ * Leekwars-AIs avec le jeton du serveur. `null` : aucun dépôt.
+ */
+export async function repoOf(uid: string, admin: boolean): Promise<Repo | null> {
+  const doc = (await getFirestore().doc(`userGithub/${uid}`).get()).data();
+  if (doc?.repo && doc?.token) return { name: doc.repo, token: decrypt(doc.token, aad(uid)) };
+  if (!admin) return null;
   const token = LEEKWARS_GITHUB_TOKEN.value();
-  if (!token || token === "absent") {
-    throw new HttpsError("failed-precondition", "Jeton GitHub absent : ajoute le secret LEEKWARS_GITHUB_TOKEN dans Kassleek-HQ (voir l'ADR).");
-  }
-  const res = await fetch(`https://api.github.com/${path}`, {
+  if (!token || token === "absent") return null;
+  return { name: DEFAULT_REPO, token };
+}
+
+export async function requireRepo(uid: string, admin: boolean): Promise<Repo> {
+  const r = await repoOf(uid, admin);
+  if (!r) throw new HttpsError("failed-precondition", "Aucun dépôt d'IA : choisis le tien (menu ⋮ › Mon dépôt d'IA).");
+  return r;
+}
+
+/** Appel à l'API GitHub sur `repos/{dépôt}{sub}`, avec le jeton de ce dépôt. */
+export { encPath };
+
+export async function gh<T = any>(r: Repo, sub: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(`https://api.github.com/repos/${r.name}${sub}`, {
     ...init,
-    headers: { Authorization: `Bearer ${token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(init.headers ?? {}) },
+    headers: { Authorization: `Bearer ${r.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(init.headers ?? {}) },
   });
   if (res.status === 204) return undefined as T;
   const body: any = await res.json().catch(() => null);
   if (!res.ok) {
-    console.error(`GitHub ${path} : ${res.status}`, body?.message);
-    throw new HttpsError(res.status === 401 || res.status === 403 ? "permission-denied" : "unavailable", `GitHub refuse (${res.status}) : ${body?.message ?? "erreur"}`);
+    console.error(`GitHub ${sub} : ${res.status}`);
+    const msg = String(body?.message ?? "erreur").slice(0, 200);
+    if (res.status === 401) throw new HttpsError("permission-denied", "Jeton GitHub refusé ou expiré : remplace-le (menu ⋮ › Mon dépôt d'IA).");
+    throw new HttpsError(res.status === 403 || res.status === 404 ? "permission-denied" : "unavailable", `GitHub refuse (${res.status}) : ${msg}`);
   }
   return body as T;
 }
 
+/**
+ * Enregistre le dépôt d'IA de l'utilisateur et son jeton GitHub. Le jeton est vérifié (lecture du dépôt et du
+ * workflow de déploiement), chiffré dans `userGithub/{uid}` (fermé à tout client) et jamais renvoyé ; `users/{uid}`
+ * garde le nom du dépôt et les 4 derniers caractères du jeton. `repo` vide : retire le dépôt.
+ */
+export const setGithubRepo = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  const repo = String(req.data?.repo ?? "").trim().replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/$/, "");
+  const token = String(req.data?.token ?? "").trim();
+  const db = getFirestore();
+  if (!repo) {
+    const batch = db.batch();
+    batch.delete(db.doc(`userGithub/${uid}`));
+    batch.set(db.doc(`users/${uid}`), { githubRepo: null, githubTokenHint: null, githubAt: FieldValue.serverTimestamp() }, { merge: true });
+    await batch.commit();
+    return { repo: null };
+  }
+  if (!REPO_RE.test(repo) || repo.split("/").some((p) => p === "." || p === "..")) throw new HttpsError("invalid-argument", "Dépôt attendu sous la forme propriétaire/nom.");
+  if (!TOKEN_RE.test(token)) throw new HttpsError("invalid-argument", "Ce n'est pas un jeton GitHub à grain fin (github_pat_…) : voir l'aide.");
+  // 10 essais par jour : la Function ne doit pas servir à tester des jetons en masse.
+  await quota(uid, "setgithub", 10, "Trop d'essais de jeton aujourd'hui.");
+  const r: Repo = { name: repo, token };
+  const info = await gh(r, "");
+  try {
+    await gh(r, `/actions/workflows/${WORKFLOW}`);
+  } catch (e) {
+    if (e instanceof HttpsError && e.code === "permission-denied") {
+      throw new HttpsError("failed-precondition", `Le jeton ouvre ${info.full_name}, mais pas son workflow ${WORKFLOW} : vérifie qu'il existe et que le jeton a la permission Actions (voir l'aide).`);
+    }
+    throw e;
+  }
+  const name = String(info.full_name ?? repo);
+  const hint = `…${token.slice(-4)}`;
+  const batch = db.batch();
+  batch.set(db.doc(`userGithub/${uid}`), { repo: name, token: encrypt(token, aad(uid)), updatedAt: FieldValue.serverTimestamp() });
+  batch.set(db.doc(`users/${uid}`), { githubRepo: name, githubTokenHint: hint, githubAt: FieldValue.serverTimestamp() }, { merge: true });
+  await batch.commit();
+  return { repo: name, hint };
+});
 
 const subject = (msg: string) => msg.split("\n")[0];
 const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() ?? null;
 
 /** Ce qui est déployé, ce qui attend sur la branche par défaut, et les derniers déploiements. */
-export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] }, async (req) => {
-  requireAdmin(req);
-  const repo = await gh(`repos/${REPO}`);
+export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  await quota(uid, "deploystatus", 200, "Trop de consultations du déploiement aujourd'hui.");
+  const r = await requireRepo(uid, req.auth?.token.admin === true);
+  const repo = await gh(r, "");
   const branch = repo.default_branch as string;
-  const head = await gh(`repos/${REPO}/commits/${branch}`);
-  const refs = await gh<any[]>(`repos/${REPO}/git/matching-refs/tags/leek-`);
+  const head = await gh(r, `/commits/${enc(branch)}`);
+  const refs = await gh<any[]>(r, "/git/matching-refs/tags/leek-");
   const lastTag = refs.map((r) => r.ref.replace("refs/tags/", "")).sort().pop() ?? null;
   let deployed: any = null;
   let pending: any[] = [];
   let srcChanged = false;
   if (lastTag) {
-    const cmp = await gh(`repos/${REPO}/compare/${lastTag}...${branch}`);
+    const cmp = await gh(r, `/compare/${enc(lastTag)}...${enc(branch)}`);
     deployed = { tag: lastTag, sha: cmp.merge_base_commit?.sha ?? null };
     // Le code des IA a-t-il changé depuis le dernier déploiement ? (les commits de données du bot ne comptent pas)
     srcChanged = (cmp.files ?? []).some((f: any) => f.filename.startsWith("src/"));
@@ -50,8 +135,9 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] }, async (
       sha: c.sha.slice(0, 7), subject: subject(c.commit.message), version: strategy(c.commit.message), date: c.commit.committer?.date,
     }));
   }
-  const runs = await gh(`repos/${REPO}/actions/workflows/${WORKFLOW}/runs?per_page=5`);
+  const runs = await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);
   return {
+    repo: r.name,
     branch,
     head: { sha: head.sha.slice(0, 7), subject: subject(head.commit.message), version: strategy(head.commit.message), date: head.commit.committer?.date },
     deployed,
@@ -63,15 +149,17 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] }, async (
   };
 });
 
-/** Lance le déploiement des IA sur tous les comptes (workflow de Leekwars-AIs). Jamais de suppression d'IA. */
-export const deployAIs = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] }, async (req) => {
-  requireAdmin(req);
-  const runs = await gh(`repos/${REPO}/actions/workflows/${WORKFLOW}/runs?per_page=5`);
+/** Lance le déploiement des IA (workflow du dépôt d'IA de l'appelant). Jamais de suppression d'IA. */
+export const deployAIs = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  await quota(uid, "deploy", 10, "Plafond de 10 déploiements par jour atteint.");
+  const r = await requireRepo(uid, req.auth?.token.admin === true);
+  const runs = await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);
   if (runs.workflow_runs.some((r: any) => r.status !== "completed")) {
     throw new HttpsError("failed-precondition", "Un déploiement est déjà en cours : attends sa fin.");
   }
-  const repo = await gh(`repos/${REPO}`);
-  await gh(`repos/${REPO}/actions/workflows/${WORKFLOW}/dispatches`, {
+  const repo = await gh(r, "");
+  await gh(r, `/actions/workflows/${WORKFLOW}/dispatches`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ ref: repo.default_branch, inputs: { supprimer: false } }),

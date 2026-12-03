@@ -11,6 +11,7 @@ import '../../core/update/release.dart';
 import '../combats/combats_page.dart';
 import '../deploiement/deploiement_page.dart';
 import '../reglages/cle_claude_dialog.dart';
+import '../reglages/depot_ia_dialog.dart';
 import '../reglages/membres_dialog.dart';
 import '../stats/stats_page.dart';
 import 'poireau_page.dart';
@@ -19,7 +20,7 @@ import 'poireau_page.dart';
 class ComptesPage extends StatefulWidget {
   const ComptesPage({super.key, required this.isAdmin});
 
-  /// Administrateur : gère les membres et redéploie les IA.
+  /// Administrateur : gère les membres ; dépôt d'IA par défaut Leekwars-AIs.
   final bool isAdmin;
 
   @override
@@ -146,12 +147,11 @@ class _ComptesPageState extends State<ComptesPage> {
           for (final (tip, icon, page) in [
             ('Combats', Icons.sports_kabaddi, const CombatsPage()),
             ('Statistiques', Icons.insights, const StatsPage()),
-            if (widget.isAdmin)
-              (
-                'Déploiement des IA',
-                Icons.rocket_launch,
-                const DeploiementPage(),
-              ),
+            (
+              'Déploiement des IA',
+              Icons.rocket_launch,
+              const DeploiementPage(),
+            ),
           ])
             IconButton(
               tooltip: tip,
@@ -164,6 +164,7 @@ class _ComptesPageState extends State<ComptesPage> {
           PopupMenuButton<String>(
             onSelected: (v) => switch (v) {
               'cle' => showCleClaudeDialog(context),
+              'depot' => showDepotIaDialog(context, isAdmin: widget.isAdmin),
               'membres' => showMembresDialog(context),
               'apk' => openApkDownload(),
               _ => _signOut(),
@@ -174,6 +175,13 @@ class _ComptesPageState extends State<ComptesPage> {
                 child: ListTile(
                   leading: Icon(Icons.key),
                   title: Text('Ma clé API Claude'),
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'depot',
+                child: ListTile(
+                  leading: Icon(Icons.source_outlined),
+                  title: Text("Mon dépôt d'IA"),
                 ),
               ),
               if (widget.isAdmin)

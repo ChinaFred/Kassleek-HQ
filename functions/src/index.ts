@@ -6,7 +6,7 @@ import { requireMember } from "./access";
 initializeApp();
 
 export { addAccount, syncAccounts, equip } from "./sync";
-export { deployStatus, deployAIs } from "./github";
+export { deployStatus, deployAIs, setGithubRepo } from "./github";
 export { gardenStatus, fightOpponents, startFights, refreshFights } from "./fights";
 
 // Vérifie la chaîne app -> fonction -> droit de membre.

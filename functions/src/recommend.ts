@@ -3,7 +3,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { requireMember, ownedDoc } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
-import { gh, REPO, LEEKWARS_GITHUB_TOKEN } from "./github";
+import { gh, encPath, repoOf, requireRepo, LEEKWARS_GITHUB_TOKEN, type Repo } from "./github";
 
 const MAX_INPUT = 40_000;
 const KINDS_ALL = ["equipement", "profil", "config", "speech"] as const;
@@ -71,15 +71,14 @@ function closest(name: string, files: string[]): string | null {
   return best && best[1] <= 3 ? best[0] : null;
 }
 
-async function source(path: string): Promise<string> {
-  const f = await gh<{ content: string }>(`repos/${REPO}/contents/${path}`);
+async function source(r: Repo, path: string): Promise<string> {
+  const f = await gh<{ content: string }>(r, `/contents/${encPath(path)}`);
   return Buffer.from(f.content, "base64").toString("utf8");
 }
 
 /**
  * Recommandations Claude pour un poireau, à partir des tableaux de l'écran Statistiques filtré sur ce poireau.
- * Tout membre : équipement et profil. Administrateur : aussi configuration et speechs, avec le code des IA lu dans
- * Leekwars-AIs. Un appel facturé sur la clé de l'appelant ; rien n'est appliqué sans décision de l'utilisateur.
+ * Tout membre : équipement et profil ; aussi configuration et speechs quand son dépôt d'IA a le livre de ce poireau. Un appel facturé sur la clé de l'appelant ; rien n'est appliqué sans décision de l'utilisateur.
  */
 export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
@@ -113,20 +112,24 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
     statistiques: tables,
   };
   let kinds: readonly string[] = KINDS_MEMBER;
-  if (admin) {
+  // Code des IA lu dans le dépôt d'IA de l'appelant ; sans dépôt ou sans livre pour ce poireau : équipement et profil.
+  const repo = await repoOf(uid, admin);
+  let codeRepo: string | null = null;
+  if (repo) {
     try {
-      const files = (await gh<{ name: string }[]>(`repos/${REPO}/contents/src/Main`)).map((f) => f.name).filter((n) => n.endsWith("_Book.ts"));
+      const files = (await gh<{ name: string }[]>(repo, "/contents/src/Main")).map((f) => f.name).filter((n) => n.endsWith("_Book.ts"));
       const book = closest(leek.name, files);
       if (book) {
         context.codeIA = {
-          [`src/Main/${book}`]: await source(`src/Main/${book}`),
-          "src/Classes/Plannification/WeightLevels.ts": await source("src/Classes/Plannification/WeightLevels.ts"),
-          "src/Toolbox/Speeches.ts": await source("src/Toolbox/Speeches.ts"),
+          [`src/Main/${book}`]: await source(repo, `src/Main/${book}`),
+          "src/Classes/Plannification/WeightLevels.ts": await source(repo, "src/Classes/Plannification/WeightLevels.ts"),
+          "src/Toolbox/Speeches.ts": await source(repo, "src/Toolbox/Speeches.ts"),
         };
         kinds = KINDS_ALL;
+        codeRepo = repo.name;
       }
     } catch (e: any) {
-      console.error("Code des IA illisible", e?.message); // recommandations limitées à l'équipement et au profil
+      console.error("Code des IA illisible", e?.code ?? e?.message); // recommandations limitées à l'équipement et au profil
     }
   }
   const input = JSON.stringify(context);
@@ -153,7 +156,7 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
     batch.set(db.collection("recommendations").doc(), {
       ownerUid: uid, leekId: leek.id, leekName: leek.name, kind: r.kind, title: r.title, facts: r.facts,
       hypothesis: r.hypothesis, action: r.action, issueBody: r.issueBody ?? "", status: "proposee",
-      model: msg.model, costItem: "recommandations", usage, createdAt: FieldValue.serverTimestamp(),
+      model: msg.model, costItem: "recommandations", usage, createdAt: FieldValue.serverTimestamp(), repo: codeRepo,
     });
   }
   await batch.commit();
@@ -161,11 +164,12 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
 });
 
 /**
- * Décision de l'utilisateur sur une recommandation : `issue` (administrateur, config ou speech : crée le ticket dans
- * Leekwars-AIs), `appliquee` ou `rejetee`. Une recommandation déjà décidée ne change plus.
+ * Décision de l'utilisateur sur une recommandation : `issue` (config ou speech : crée le ticket dans le dépôt d'IA
+ * dont le code a servi), `appliquee` ou `rejetee`. Une recommandation déjà décidée ne change plus.
  */
-export const decideRecommendation = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] }, async (req) => {
+export const decideRecommendation = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
+  const repo = req.data?.decision === "issue" ? await requireRepo(uid, req.auth?.token.admin === true) : null;
   const id = String(req.data?.id ?? "");
   const decision = req.data?.decision;
   if (!/^[A-Za-z0-9]{10,40}$/.test(id) || !["issue", "appliquee", "rejetee"].includes(decision)) {
@@ -178,8 +182,10 @@ export const decideRecommendation = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] },
     if (!r || r.ownerUid !== uid) throw new HttpsError("not-found", "Recommandation inconnue.");
     if (r.status !== "proposee") throw new HttpsError("failed-precondition", "Cette recommandation est déjà décidée.");
     if (decision === "issue") {
-      if (req.auth?.token.admin !== true) throw new HttpsError("permission-denied", "Réservé à l'administrateur.");
       if (!["config", "speech"].includes(r.kind)) throw new HttpsError("failed-precondition", "Seules config et speechs deviennent des tickets.");
+      // Une recommandation antérieure aux dépôts par utilisateur vient de Leekwars-AIs.
+      const from = r.repo ?? "ChinaFred/Leekwars-AIs";
+      if (from !== repo!.name) throw new HttpsError("failed-precondition", `Cette recommandation vient de ${from}, ton dépôt d'IA est maintenant ${repo!.name}.`);
     }
     t.update(ref, { status: decision === "issue" ? "issue-en-cours" : decision, decidedAt: FieldValue.serverTimestamp() });
     return r;
@@ -189,7 +195,7 @@ export const decideRecommendation = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN] },
   const quiet = (t: string) => String(t ?? "").replace(/@/g, "@\u200b");
   let issue: { html_url: string; number: number };
   try {
-    issue = await gh<{ html_url: string; number: number }>(`repos/${REPO}/issues`, {
+    issue = await gh<{ html_url: string; number: number }>(repo!, "/issues", {
       method: "POST",
       body: JSON.stringify({
         title: quiet(`${rec.leekName} — ${rec.title}`).slice(0, 200),

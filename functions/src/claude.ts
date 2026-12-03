@@ -75,6 +75,52 @@ export const setClaudeKey = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
  * Entrée : `{scope, tables: {critère: lignes[]}}` calculés par l'écran Statistiques. Le résultat est rangé dans
  * `analyses` avec son poste de coût et sa consommation, pour être relu sans nouvel appel.
  */
+export const usageOf = (msg: Anthropic.Beta.BetaMessage) => ({ input: msg.usage.input_tokens, output: msg.usage.output_tokens });
+
+/**
+ * Un appel facturé à Claude avec la clé de `uid` : vérifie la clé, compte l'appel dans le plafond journalier de
+ * l'utilisateur (avant l'appel), traduit les erreurs et le refus, puis ajoute les jetons consommés au compteur du jour.
+ */
+export async function callClaude(
+  uid: string,
+  p: { system: string; content: string; format?: Record<string, unknown>; effort?: "low" | "medium" | "high" },
+): Promise<Anthropic.Beta.BetaMessage> {
+  const db = getFirestore();
+  const secret = (await db.doc(`userSecrets/${uid}`).get()).get("claudeKey") as string | undefined;
+  if (!secret) throw new HttpsError("failed-precondition", "Aucune clé Claude : ajoute la tienne (menu ⋮ › Ma clé API Claude).");
+  const key = decrypt(secret, aad(uid));
+
+  const day = new Date().toISOString().slice(0, 10);
+  const counter = db.doc(`usage/claude-${uid}-${day}`);
+  await db.runTransaction(async (t) => {
+    const n = ((await t.get(counter)).get("calls") as number | undefined) ?? 0;
+    if (n >= DAILY_CAP) throw new HttpsError("resource-exhausted", `Plafond de ${DAILY_CAP} appels à Claude par jour atteint.`);
+    t.set(counter, { calls: n + 1, day, uid }, { merge: true });
+  });
+
+  let msg: Anthropic.Beta.BetaMessage;
+  try {
+    msg = await api(key).beta.messages.create({
+      model: MODEL,
+      max_tokens: 16000,
+      output_config: { effort: p.effort ?? "medium", ...(p.format ? { format: { type: "json_schema", schema: p.format } } : {}) },
+      betas: ["server-side-fallback-2026-07-01"],
+      fallbacks: "default",
+      system: p.system,
+      messages: [{ role: "user", content: p.content }],
+    });
+  } catch (e: any) {
+    console.error("Appel Claude échoué", e?.status, e?.error?.type);
+    if (e instanceof Anthropic.AuthenticationError) throw new HttpsError("failed-precondition", "Ta clé Claude est refusée : remplace-la (menu ⋮ › Ma clé API Claude).");
+    if (e instanceof Anthropic.RateLimitError) throw new HttpsError("resource-exhausted", "API Claude saturée : réessaie plus tard.");
+    throw new HttpsError("unavailable", `API Claude indisponible (${e?.status ?? "réseau"}).`);
+  }
+  if (msg.stop_reason === "refusal") throw new HttpsError("failed-precondition", "Claude a refusé cette demande.");
+  const u = usageOf(msg);
+  await counter.set({ inputTokens: FieldValue.increment(u.input), outputTokens: FieldValue.increment(u.output) }, { merge: true });
+  return msg;
+}
+
 export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
   const scope = String(req.data?.scope ?? "").slice(0, 100);
@@ -84,45 +130,15 @@ export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 30
   }
   const input = JSON.stringify(tables);
   if (input.length > MAX_INPUT) throw new HttpsError("invalid-argument", "Trop de données : filtre sur un poireau.");
-  const db = getFirestore();
-  const secret = (await db.doc(`userSecrets/${uid}`).get()).get("claudeKey") as string | undefined;
-  if (!secret) throw new HttpsError("failed-precondition", "Aucune clé Claude : ajoute la tienne avec l'icône 🔑 de l'accueil.");
-  const key = decrypt(secret, aad(uid));
-
-  const day = new Date().toISOString().slice(0, 10);
-  const counter = db.doc(`usage/claude-${uid}-${day}`);
-  await db.runTransaction(async (t) => {
-    const n = ((await t.get(counter)).get("calls") as number | undefined) ?? 0;
-    if (n >= DAILY_CAP) throw new HttpsError("resource-exhausted", `Plafond de ${DAILY_CAP} décryptages par jour atteint.`);
-    t.set(counter, { calls: n + 1, day, uid }, { merge: true });
+  const msg = await callClaude(uid, {
+    system: SYSTEM,
+    content: `Périmètre : ${scope}\n\nTableaux par critère (JSON) :\n${input}`,
   });
-
-  let msg;
-  try {
-    msg = await api(key).beta.messages.create({
-      model: MODEL,
-      max_tokens: 16000,
-      output_config: { effort: "medium" },
-      betas: ["server-side-fallback-2026-07-01"],
-      fallbacks: "default",
-      system: SYSTEM,
-      messages: [{ role: "user", content: `Périmètre : ${scope}\n\nTableaux par critère (JSON) :\n${input}` }],
-    });
-  } catch (e: any) {
-    console.error("Appel Claude échoué", e?.status, e?.error?.type);
-    if (e instanceof Anthropic.AuthenticationError) throw new HttpsError("failed-precondition", "Ta clé Claude est refusée : remplace-la avec l'icône 🔑.");
-    if (e instanceof Anthropic.RateLimitError) throw new HttpsError("resource-exhausted", "API Claude saturée : réessaie plus tard.");
-    throw new HttpsError("unavailable", `API Claude indisponible (${e?.status ?? "réseau"}).`);
-  }
-  if (msg.stop_reason === "refusal") throw new HttpsError("failed-precondition", "Claude a refusé cette analyse.");
   const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n").trim();
   if (!text) throw new HttpsError("internal", "Réponse vide de Claude.");
-
-  const usage = { input: msg.usage.input_tokens, output: msg.usage.output_tokens };
-  const ref = await db.collection("analyses").add({
+  const ref = await getFirestore().collection("analyses").add({
     kind: "stats", scope, text, model: msg.model, truncated: msg.stop_reason === "max_tokens",
-    costItem: "decryptage-stats", usage, createdAt: FieldValue.serverTimestamp(), ownerUid: uid,
+    costItem: "decryptage-stats", usage: usageOf(msg), createdAt: FieldValue.serverTimestamp(), ownerUid: uid,
   });
-  await counter.set({ inputTokens: FieldValue.increment(usage.input), outputTokens: FieldValue.increment(usage.output) }, { merge: true });
   return { id: ref.id, text };
 });

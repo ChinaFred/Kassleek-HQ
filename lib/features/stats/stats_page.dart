@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/access.dart';
 import '../../core/items.dart';
 import '../../core/server.dart';
+import '../optimisation/recommandations.dart';
 import 'stats.dart';
 
 /// Statistiques : % de victoire et écart au score attendu (pondéré par le talent), selon un critère au choix.
@@ -187,6 +188,21 @@ class _StatsPageState extends State<StatsPage> {
                             ),
                         },
                       ),
+                      if (leek != null)
+                        Recommandations(
+                          key: ValueKey(leek),
+                          leekName: leek,
+                          tables: () => {
+                            for (final d in _dims.keys)
+                              _dims[d]!: _rows(
+                                groupBy(fights, _key(d, catSnap.data ?? {})),
+                              ),
+                          },
+                        )
+                      else
+                        const Text(
+                          'Choisis un poireau pour obtenir des recommandations.',
+                        ),
                       const SizedBox(height: 8),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,

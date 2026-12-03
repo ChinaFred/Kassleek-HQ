@@ -5,10 +5,10 @@ import { defineSecret } from "firebase-functions/params";
 /** Jeton GitHub fine-grained limité à ChinaFred/Leekwars-AIs (Actions lecture/écriture, Contents lecture, Issues). */
 export const LEEKWARS_GITHUB_TOKEN = defineSecret("LEEKWARS_GITHUB_TOKEN");
 
-const REPO = "ChinaFred/Leekwars-AIs";
+export const REPO = "ChinaFred/Leekwars-AIs";
 const WORKFLOW = "deploy-leek.yml";
 
-async function gh<T = any>(path: string, init: RequestInit = {}): Promise<T> {
+export async function gh<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const token = LEEKWARS_GITHUB_TOKEN.value();
   if (!token || token === "absent") {
     throw new HttpsError("failed-precondition", "Jeton GitHub absent : ajoute le secret LEEKWARS_GITHUB_TOKEN dans Kassleek-HQ (voir l'ADR).");

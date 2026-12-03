@@ -8,7 +8,7 @@
 | J4 | Combats et résultats | Lancer des combats solo (choisi ou au hasard ×N), voir les résultats | session du compte | validé le 2026-12-03 |
 | J5 | Statistiques | % victoire, stats par version pondérées par le talent, multi-critères | aucun | validé le 2026-12-03 |
 | J6 | Décryptage Claude | Expliquer les résultats | clé Claude de chaque utilisateur (saisie dans l'app) | livré, clé à saisir |
-| J7 | Recommandations et issues | Équipement, profil, config, speechs → issues dans `leekwars-ais` | `GITHUB_TOKEN` (Issues) | à faire |
+| J7 | Recommandations et issues | Équipement, profil, config, speechs → issues dans `leekwars-ais` | `LEEKWARS_GITHUB_TOKEN` (Contents lecture, Issues écriture) | livré, à valider |
 
 ## Critères clés
 
@@ -53,3 +53,12 @@
   Les données sans propriétaire sont rattachées à l'administrateur par `functions/scripts/migrate-owner.js`,
   lancé après chaque déploiement (idempotent).
 - Redéploiement des IA (J3) et import de l'archive : administrateur seul (l'archive vient de ses comptes).
+
+## Notes J7
+
+- Écran Statistiques filtré sur un poireau › « Recommander » : au plus 3 recommandations (faits, hypothèse, action).
+  Tout membre : équipement et profil (capital). Administrateur : aussi configuration (poids du livre `*_Book.ts`,
+  niveaux nommés de `WeightLevels.ts`, sans nouvelle règle) et speechs (`Speeches.ts`), lus dans Leekwars-AIs.
+- Config et speechs : « Créer le ticket » (administrateur, après confirmation) ouvre une issue dans Leekwars-AIs.
+  Équipement et profil : l'éleveur applique lui-même puis marque « Appliquée », ou « Rejeter ».
+- Même clé Claude et même plafond journalier que le décryptage (poste de coût `recommandations`).

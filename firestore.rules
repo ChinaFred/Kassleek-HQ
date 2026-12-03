@@ -17,6 +17,7 @@ service cloud.firestore {
     match /leeks/{id} { allow read: if mine(); }
     match /fights/{id} { allow read: if mine(); }
     match /analyses/{id} { allow read: if mine(); }
+    match /recommendations/{id} { allow read: if mine(); }
     match /users/{uid} { allow read: if signedIn() && request.auth.uid == uid; }
     match /teams/{id} { allow read: if isMember(); }
     match /meta/{id} { allow read: if isMember(); }

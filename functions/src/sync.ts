@@ -38,14 +38,15 @@ export const syncAccounts = onCall({ timeoutSeconds: 300 }, async (req) => {
   requireAdmin(req);
   const db = getFirestore();
 
-  // Catalogue : template -> nom, niveau (pour afficher les items et leurs images).
+  // Catalogue indexé par id d'objet (« item ») : c'est ce que renvoient leek/get (champ `template`) et les combats
+  // (`equipment`). Pour une arme, l'id d'objet est `item` (≠ `id`, ≠ `template`) ; pour une puce, c'est `id`.
   const [{ weapons }, { chips }] = await Promise.all([
     lwGet<{ weapons: Record<string, any> }>("weapon/get-all"),
     lwGet<{ chips: Record<string, any> }>("chip/get-all"),
   ]);
   const catalog: Record<string, any> = {};
-  for (const w of Object.values(weapons)) catalog[`weapon_${w.template}`] = { kind: "weapon", name: w.name, level: w.level };
-  for (const c of Object.values(chips)) catalog[`chip_${c.template}`] = { kind: "chip", name: c.name, level: c.level };
+  for (const w of Object.values(weapons)) catalog[`weapon_${w.item}`] = { kind: "weapon", name: w.name, level: w.level };
+  for (const c of Object.values(chips)) catalog[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, level: c.level };
   await db.doc("meta/catalog").set({ items: catalog, syncedAt: FieldValue.serverTimestamp() });
 
   const accounts = await db.collection("accounts").get();

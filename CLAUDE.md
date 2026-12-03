@@ -50,7 +50,11 @@ données, `ValueNotifier` pour les choix locaux (compte actif, filtres). Riverpo
 
 ## Règles
 
-- Tests minimaux : seulement la logique de calcul (stats, analyse, injection de code).
+- Tests : seulement s'ils font gagner du temps. En priorité, une vérification contre l'API réelle (script Node
+  ponctuel dans le brouillon de session) avant de demander à l'utilisateur de tester ; tests unitaires seulement
+  pour la logique de calcul (stats, analyse).
+- Grande autonomie : étudier, coder, vérifier, déployer, puis rendre compte. Ne revenir vers l'utilisateur que pour
+  une décision qui lui revient ou une action qu'il est seul à pouvoir faire (console Google, secrets, test connecté).
 - Autonomie : la session principale commite et pousse sans demander, dès que `flutter analyze` (et `npm run build`
   dans `functions/` si touché) passe. Elle avance seule de jalon en jalon (`docs/jalons.md`) et ne pose une
   question que si un choix ne peut pas se trancher par un défaut raisonnable.

@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/items.dart';
+import '../../core/theme.dart';
 
 const _types = {0: 'solo', 1: 'fermier', 2: 'équipe', 3: 'battle royale'};
 
-/// Une ligne de combat (résultat, camps, durée). Un appui ouvre le détail.
+/// Une ligne de combat : barre et fond de la couleur du résultat, camps, durée, date. Un appui ouvre le détail.
 class FightTile extends StatelessWidget {
   const FightTile(this.f, {super.key});
   final Map<String, dynamic> f;
@@ -12,44 +13,85 @@ class FightTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    if (f['status'] != 'done') {
-      return ListTile(
-        dense: true,
-        leading: const Icon(Icons.hourglass_top),
-        title: Text('${f['leekName']} · en cours…'),
-        subtitle: Text('Combat ${f['id']}'),
-      );
-    }
-    final (icon, color, label) = resultStyle(f['result'], scheme);
+    final lw = LwColors.of(context);
+    final done = f['status'] == 'done';
+    final style = lw.result(f['result']);
+    final (icon, label) = done
+        ? resultLabel(f['result'])
+        : (Icons.hourglass_top, 'En cours');
+    final bar = done ? style.color : scheme.outline;
+    final textColor = done ? style.text : scheme.onSurfaceVariant;
     String side(List? l) => (l ?? [])
         .map(
           (x) =>
               '${x['name']} (niv ${x['level']}, talent ${x['talent'] ?? '?'})',
         )
         .join(', ');
-    return ListTile(
-      dense: true,
-      leading: Icon(icon, color: color),
-      title: Text('$label · ${side(f['us'] as List?)}'),
-      subtitle: Text(
-        'contre ${side(f['them'] as List?)} · ${f['duration'] ?? '?'} tours · ${_date(f['date'])}',
-      ),
-      onTap: () => showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        showDragHandle: true,
-        builder: (_) => FightDetail(f),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: done ? style.background : scheme.surfaceContainerLowest,
+        child: InkWell(
+          onTap: done
+              ? () => showModalBottomSheet<void>(
+                  context: context,
+                  isScrollControlled: true,
+                  showDragHandle: true,
+                  builder: (_) => FightDetail(f),
+                )
+              : null,
+          child: Container(
+            decoration: BoxDecoration(
+              border: Border(left: BorderSide(color: bar, width: 4)),
+            ),
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Row(
+              children: [
+                Icon(icon, color: textColor, size: 20),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: textColor,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (done)
+                        Text(
+                          'Nous : ${side(f['us'] as List?)} — contre : ${side(f['them'] as List?)}',
+                        )
+                      else
+                        Text('${f['leekName']} · combat ${f['id']}'),
+                      Text(
+                        [
+                          if (done) '${f['duration'] ?? '?'} tours',
+                          if (done) _date(f['date']),
+                        ].where((s) => s.isNotEmpty).join(' · '),
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-(IconData, Color, String) resultStyle(Object? result, ColorScheme scheme) =>
-    switch (result) {
-      'win' => (Icons.emoji_events, Colors.green, 'Victoire'),
-      'loss' => (Icons.close, scheme.error, 'Défaite'),
-      _ => (Icons.drag_handle, scheme.outline, 'Nul'),
-    };
+/// Icône et libellé d'un résultat de combat (`win`, `loss`, autre = nul).
+(IconData, String) resultLabel(Object? result) => switch (result) {
+  'win' => (Icons.emoji_events, 'Victoire'),
+  'loss' => (Icons.close, 'Défaite'),
+  _ => (Icons.drag_handle, 'Nul'),
+};
 
 String _date(Object? unix) {
   if (unix is! num) return '';
@@ -67,7 +109,10 @@ class FightDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final (icon, color, label) = resultStyle(f['result'], theme.colorScheme);
+    final scheme = theme.colorScheme;
+    final lw = LwColors.of(context);
+    final (icon, label) = resultLabel(f['result']);
+    final color = lw.result(f['result']).text;
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.8,
@@ -76,10 +121,27 @@ class FightDetail extends StatelessWidget {
         stream: catalogStream,
         builder: (context, catSnap) {
           final cat = catSnap.data ?? {};
-          String names(Map? eq, String kind) =>
-              ((eq?['${kind}s'] as List?) ?? [])
-                  .map((i) => (cat['${kind}_$i'] as Map?)?['name'] ?? '#$i')
-                  .join(', ');
+          Widget items(Map eq, String kind) {
+            final ids = (eq['${kind}s'] as List?) ?? [];
+            if (ids.isEmpty) {
+              return Text(kind == 'weapon' ? 'Aucune arme.' : 'Aucune puce.');
+            }
+            return Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final i in ids)
+                  ItemImage(
+                    kind: kind,
+                    name:
+                        (cat['${kind}_$i'] as Map?)?['name'] as String? ??
+                        '#$i',
+                    size: 32,
+                  ),
+              ],
+            );
+          }
+
           Widget leek(Map x) {
             final stats = (x['stats'] as Map?) ?? {};
             final eq = x['equipment'] as Map?;
@@ -96,23 +158,37 @@ class FightDetail extends StatelessWidget {
                     if (stats.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 6),
-                        child: Text(
-                          [
-                            for (final e in statLabels.entries)
-                              if (stats[e.key] != null)
-                                '${e.value} ${stats[e.key]}',
-                          ].join(' · '),
-                          style: theme.textTheme.bodySmall,
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 4,
+                          children: [
+                            for (final k in statLabels.keys)
+                              if (stats[k] != null)
+                                Tooltip(
+                                  message: statLabels[k]!,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      StatIcon(k, size: 18),
+                                      const SizedBox(width: 4),
+                                      Text(
+                                        '${stats[k]}',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: lw.stat(k, scheme),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                          ],
                         ),
                       ),
                     if (eq != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        'Armes : ${names(eq, 'weapon').isEmpty ? 'aucune' : names(eq, 'weapon')}',
-                      ),
-                      Text(
-                        'Puces : ${names(eq, 'chip').isEmpty ? 'aucune' : names(eq, 'chip')}',
-                      ),
+                      const SizedBox(height: 8),
+                      items(eq, 'weapon'),
+                      const SizedBox(height: 4),
+                      items(eq, 'chip'),
                     ] else
                       Text(
                         'Équipement non enregistré pour ce combat.',

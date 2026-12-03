@@ -2,8 +2,10 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/etats.dart';
 import '../../core/items.dart';
 import '../../core/server.dart';
+import '../../core/theme.dart';
 import '../optimisation/recommandations.dart';
 import 'stats.dart';
 
@@ -18,6 +20,9 @@ class StatsPage extends StatefulWidget {
 class _StatsPageState extends State<StatsPage> {
   final _leek = ValueNotifier<String?>(null); // null = tous les poireaux
   final _dim = ValueNotifier<String>('leek');
+
+  /// Incrémenté par « Réessayer » : recrée le flux Firestore après une erreur.
+  int _essai = 0;
 
   static const _dims = {
     'leek': 'Poireau',
@@ -79,13 +84,18 @@ class _StatsPageState extends State<StatsPage> {
     return Scaffold(
       appBar: AppBar(title: const Text('Statistiques')),
       body: StreamBuilder(
+        key: ValueKey(_essai),
         stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),
         builder: (context, snap) {
           if (snap.hasError) {
-            return Center(child: Text('Erreur : ${snap.error}'));
+            return EtatErreur(
+              'Lecture des combats impossible.',
+              detail: snap.error,
+              onRetry: () => setState(() => _essai++),
+            );
           }
           if (!snap.hasData) {
-            return const Center(child: CircularProgressIndicator());
+            return const EtatChargement(message: 'Chargement des combats…');
           }
           // Combats de test (contexte 0) exclus.
           final all = snap.data!.docs
@@ -93,13 +103,8 @@ class _StatsPageState extends State<StatsPage> {
               .where((f) => f['context'] != 0)
               .toList();
           if (all.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  'Aucun combat importé. Lance le workflow « Import des combats » ou des combats depuis l\'app.',
-                ),
-              ),
+            return const EtatVide(
+              'Aucun combat importé. Lance le workflow « Import des combats » ou des combats depuis l\'app.',
             );
           }
           final leeks =
@@ -269,10 +274,8 @@ class _StatsPageState extends State<StatsPage> {
                                       _delta(g.value.delta),
                                       style: TextStyle(
                                         color: (g.value.delta ?? 0) >= 0
-                                            ? Colors.green.shade700
-                                            : Theme.of(context)
-                                                  .colorScheme
-                                                  .error,
+                                            ? LwColors.of(context).winText
+                                            : LwColors.of(context).lossText,
                                       ),
                                     ),
                                   ),
@@ -434,7 +437,11 @@ class _DecryptageState extends State<_Decryptage> {
                     ),
                   ],
                 ),
-                if (snap.hasError) Text('Erreur : ${snap.error}'),
+                if (snap.hasError)
+                  EtatErreur(
+                    'Lecture des décryptages impossible.',
+                    detail: snap.error,
+                  ),
                 if (last != null) ...[
                   const SizedBox(height: 8),
                   SelectableText(last['text'] as String? ?? ''),

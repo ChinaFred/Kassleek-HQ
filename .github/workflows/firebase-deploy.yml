@@ -1,0 +1,55 @@
+name: Déploiement Firebase
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: firebase-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT_ID: leekwars-ais-prod
+      HAS_SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+    steps:
+      - name: Vérifier le secret
+        if: env.HAS_SA != 'true'
+        run: |
+          echo "::error::Secret FIREBASE_SERVICE_ACCOUNT absent : voir docs/decisions/ADR-001-infrastructure.md"
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.50.1
+          channel: stable
+
+      - name: Construire l'app web
+        run: |
+          flutter pub get
+          flutter build web --release
+
+      - name: Installer les Functions
+        run: npm ci --prefix functions
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Déployer (Functions, règles Firestore, Hosting)
+        run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting --project "$PROJECT_ID" --non-interactive --force
+
+      - name: Poser le claim admin
+        if: vars.ADMIN_EMAIL != ''
+        env:
+          ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
+        run: node functions/scripts/set-admin.js

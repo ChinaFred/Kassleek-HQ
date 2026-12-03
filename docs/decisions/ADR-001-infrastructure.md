@@ -26,10 +26,19 @@ jamais depuis le client. Un seul projet couvre base, connexion, serveur et hébe
 - Tout appel Claude : un poste de coût, un plafond journalier, confirmation avant un lot.
 - Aucune IA n'écrit dans le code des IA sans validation de l'utilisateur.
 
+## Déploiement
+
+Workflow `.github/workflows/firebase-deploy.yml` : à chaque push sur `main` (ou à la main), construit l'app web,
+déploie Functions, règles Firestore et Hosting, puis pose le claim `admin` sur `ADMIN_EMAIL` (idempotent).
+
 ## À faire à la main (l'agent ne demande jamais un secret dans le chat)
 
-1. Créer le projet Firebase, passer en plan Blaze (Functions), poser une alerte de budget.
-2. Activer Auth Google ; créer Firestore en région Europe ; attribuer le claim `admin` à ton compte.
-3. `firebase functions:secrets:set LEEKWARS_ACCOUNTS`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`
+1. Plan Blaze sur le projet `leekwars-ais-prod`, avec une alerte de budget.
+2. Activer Auth Google (Authentication > Sign-in method) et créer l'app Web (fait).
+3. Compte de service pour le déploiement : Google Cloud > IAM > Comptes de service > créer, rôles
+   « Administrateur Firebase », « Administrateur Cloud Functions », « Utilisateur du compte de service »,
+   « Administrateur Firebase Authentication ». Créer une clé JSON et la poser dans GitHub (Kassleek-HQ >
+   Settings > Secrets and variables > Actions) sous `FIREBASE_SERVICE_ACCOUNT`.
+4. Variable GitHub (même page, onglet Variables) `ADMIN_EMAIL` = ton adresse Google.
+5. Plus tard (J2, J3, J6) : `firebase functions:secrets:set LEEKWARS_ACCOUNTS`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`
    (jeton fine-grained limité à `leekwars-ais`, droits Actions + Issues).
-4. Renseigner l'identifiant du projet dans `.firebaserc`.

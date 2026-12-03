@@ -73,3 +73,8 @@
 - Statistiques : critère « Semaine » (tendance dans le temps, la plus récente d'abord).
 - Dépense du capital depuis l'app : reportée. `leek/spend-capital` est irréversible et le format de
   `characteristics` (points de capital ou gain par caractéristique) n'est pas vérifié.
+
+## Mises à jour (2026-12-03)
+
+- Web : bandeau « Recharger » quand une nouvelle version est en ligne. Android : APK signé publié à chaque
+  changement de l'app, mise à jour proposée au lancement. Détail : `docs/decisions/ADR-002-mises-a-jour.md`.

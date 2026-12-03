@@ -24,6 +24,8 @@ jobs:
           exit 1
 
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v4
         with:
@@ -34,10 +36,10 @@ jobs:
           flutter-version: 3.50.1
           channel: stable
 
-      - name: Construire l'app web
-        run: |
-          flutter pub get
-          flutter build web --release
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Installer les Functions
         run: npm ci --prefix functions
@@ -92,6 +94,133 @@ jobs:
               echo "$NAME inchangé."
             fi
           done
+
+      - name: Clé de signature Android (créée si absente)
+        # Créée une seule fois, rangée dans Secret Manager, jamais affichée. La perdre oblige à
+        # désinstaller puis réinstaller l'app : une mise à jour signée par une autre clé est refusée.
+        id: keystore
+        run: |
+          set -eo pipefail
+          ks="$RUNNER_TEMP/hq-release.p12"
+          if err=$(gcloud secrets describe ANDROID_KEYSTORE --project "$PROJECT_ID" 2>&1 >/dev/null); then
+            echo "ANDROID_KEYSTORE existe."
+          elif echo "$err" | grep -qE "NOT_FOUND: Secret \[[^]]*ANDROID_KEYSTORE\] not found"; then
+            pass=$(openssl rand -hex 24)
+            keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass "$pass" -keypass "$pass" \
+              -alias hq -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Kassleek HQ" >/dev/null 2>&1
+            gcloud secrets describe ANDROID_KEYSTORE_PASSWORD --project "$PROJECT_ID" >/dev/null 2>&1 \
+              || gcloud secrets create ANDROID_KEYSTORE_PASSWORD --project "$PROJECT_ID" --replication-policy=automatic >/dev/null
+            printf '%s' "$pass" | gcloud secrets versions add ANDROID_KEYSTORE_PASSWORD --project "$PROJECT_ID" --data-file=- >/dev/null
+            base64 -w0 "$ks" | gcloud secrets create ANDROID_KEYSTORE --project "$PROJECT_ID" --replication-policy=automatic --data-file=- >/dev/null
+            rm -f "$ks"
+            echo "ANDROID_KEYSTORE créée."
+          else
+            echo "::error::Lecture de ANDROID_KEYSTORE impossible : $err"
+            exit 1
+          fi
+          pass=$(gcloud secrets versions access latest --secret ANDROID_KEYSTORE_PASSWORD --project "$PROJECT_ID")
+          echo "::add-mask::$pass"
+          gcloud secrets versions access latest --secret ANDROID_KEYSTORE --project "$PROJECT_ID" | base64 -d > "$ks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=hq\nkeyPassword=%s\n' "$ks" "$pass" "$pass" > android/key.properties
+          certs=$(keytool -list -v -keystore "$ks" -storepass "$pass" -alias hq)
+          echo "sha1=$(awk '$1=="SHA1:"{print $2}' <<<"$certs")" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(awk '$1=="SHA256:"{print $2}' <<<"$certs")" >> "$GITHUB_OUTPUT"
+
+      - name: App Android dans Firebase (créée si absente) et configuration publique
+        # Enregistre l'app et les empreintes de la clé (connexion Google), puis lit les valeurs
+        # publiques de google-services.json pour les --dart-define. Aucun secret ici.
+        env:
+          SHA1: ${{ steps.keystore.outputs.sha1 }}
+          SHA256: ${{ steps.keystore.outputs.sha256 }}
+          PKG: com.kassleek.kassleek_hq
+        run: |
+          set -eo pipefail
+          FB="npx --yes firebase-tools@14"; P="--project $PROJECT_ID --non-interactive"
+          appId=$($FB apps:list ANDROID $P --json | jq -r --arg p "$PKG" '[.result[] | select(.packageName == $p) | .appId][0] // empty')
+          if [ -z "$appId" ]; then
+            appId=$($FB apps:create ANDROID "Kass'leek HQ" --package-name "$PKG" $P --json | jq -r '.result.appId')
+            echo "App Android créée."
+          fi
+          known=$($FB apps:android:sha:list "$appId" $P --json | jq -r '.result[]?.shaHash' | tr 'A-F' 'a-f')
+          for h in "$SHA1" "$SHA256"; do
+            n=$(tr -d ':' <<<"$h" | tr 'A-F' 'a-f')
+            [ -z "$n" ] && { echo "::error::Empreinte de la clé introuvable"; exit 1; }
+            if ! grep -qx "$n" <<<"$known"; then
+              $FB apps:android:sha:create "$appId" "$h" $P >/dev/null
+              echo "Empreinte ajoutée."
+            fi
+          done
+          cfg=$($FB apps:sdkconfig ANDROID "$appId" $P --json | jq -r '.result.fileContents')
+          api=$(jq -r '.client[0].api_key[0].current_key // empty' <<<"$cfg")
+          web=$(jq -r '[.. | objects | select(.client_type? == 3) | .client_id][0] // empty' <<<"$cfg")
+          if [ -z "$api" ] || [ -z "$web" ]; then
+            echo "::error::Configuration Android incomplète (clé API ou client OAuth web absent)."
+            exit 1
+          fi
+          jq -n --arg api "$api" --arg app "$appId" --arg web "$web" \
+            --arg build "$(git rev-list --count HEAD)" --arg commit "$GITHUB_SHA" \
+            '{FIREBASE_ANDROID_API_KEY: $api, FIREBASE_ANDROID_APP_ID: $app, GOOGLE_SERVER_CLIENT_ID: $web,
+              APP_BUILD: $build, APP_COMMIT: $commit}' > "$RUNNER_TEMP/defines.json"
+
+      - name: Faut-il un nouvel APK ?
+        # Build = nombre de commits de main. Nouvel APK si l'app a changé depuis le commit de l'APK en ligne.
+        id: plan
+        run: |
+          online=$(curl -fsS "https://$PROJECT_ID.web.app/apk_release.json?t=$(date +%s)" 2>/dev/null \
+            | jq -c 'select(type == "object" and (.build_number | type) == "number")' 2>/dev/null || true)
+          oc=$(jq -r '.commit // empty' <<<"$online" 2>/dev/null || true)
+          apk=true
+          if [ -n "$oc" ] && git cat-file -e "$oc^{commit}" 2>/dev/null \
+            && git diff --quiet "$oc" HEAD -- lib android pubspec.yaml pubspec.lock; then
+            apk=false
+          fi
+          echo "apk=$apk" >> "$GITHUB_OUTPUT"
+          if [ -n "$oc" ] && git cat-file -e "$oc^{commit}" 2>/dev/null; then
+            git log --format=%s "$oc..HEAD" -- lib android pubspec.yaml | head -10 > "$RUNNER_TEMP/notes.txt"
+          else
+            git log -1 --format=%s > "$RUNNER_TEMP/notes.txt"
+          fi
+          echo "Nouvel APK : $apk"
+
+      - name: Construire l'app web
+        run: |
+          flutter pub get
+          name=$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+          flutter build web --release --build-name="$name" --build-number="$(git rev-list --count HEAD)" \
+            --dart-define-from-file="$RUNNER_TEMP/defines.json"
+          jq -n --arg c "$GITHUB_SHA" '{commit: $c}' > build/web/release.json
+
+      - name: Construire l'APK signé et son manifeste
+        if: steps.plan.outputs.apk == 'true'
+        run: |
+          set -eo pipefail
+          name=$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
+          build=$(git rev-list --count HEAD)
+          flutter build apk --release --build-name="$name" --build-number="$build" \
+            --dart-define-from-file="$RUNNER_TEMP/defines.json"
+          cp build/app/outputs/flutter-apk/app-release.apk build/web/app-release.apk
+          size=$(stat -c %s build/web/app-release.apk)
+          sha=$(sha256sum build/web/app-release.apk | cut -d' ' -f1)
+          jq -n --arg v "$name" --argjson b "$build" --argjson s "$size" --arg h "$sha" \
+            --arg c "$GITHUB_SHA" --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --rawfile n "$RUNNER_TEMP/notes.txt" \
+            '{version: $v, build_number: $b, file: "app-release.apk", size_bytes: $s, sha256: $h,
+              commit: $c, built_at: $t, notes: ($n | split("\n") | map(select(length > 0)))}' > build/web/apk_release.json
+          echo "APK $name build $build : $((size / 1000000)) Mo."
+
+      - name: Remettre en ligne l'APK actuel (Hosting remplace tout le site)
+        if: steps.plan.outputs.apk != 'true'
+        run: |
+          set -eo pipefail
+          base="https://$PROJECT_ID.web.app"
+          curl -fsS "$base/apk_release.json?t=$(date +%s)" -o build/web/apk_release.json
+          curl -fsS "$base/app-release.apk?t=$(date +%s)" -o build/web/app-release.apk
+          size=$(stat -c %s build/web/app-release.apk)
+          sha=$(sha256sum build/web/app-release.apk | cut -d' ' -f1)
+          if [ "$size" != "$(jq -r .size_bytes build/web/apk_release.json)" ] || [ "$sha" != "$(jq -r .sha256 build/web/apk_release.json)" ]; then
+            echo "::error::APK en ligne incohérent avec son manifeste : relancer le workflow après un changement de l'app."
+            exit 1
+          fi
+          echo "APK en ligne conservé (build $(jq -r .build_number build/web/apk_release.json))."
 
       - name: Déployer (Functions, règles Firestore, Hosting)
         run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting --project "$PROJECT_ID" --non-interactive --force

@@ -5,6 +5,7 @@ initializeApp();
 
 export { addAccount, syncAccounts, equip } from "./sync";
 export { deployStatus, deployAIs } from "./github";
+export { gardenStatus, fightOpponents, startFights, refreshFights } from "./fights";
 
 // Vérifie la chaîne app -> fonction -> droit admin.
 export const ping = onCall((req) => {

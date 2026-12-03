@@ -61,8 +61,14 @@ class _CleClaudeDialogState extends State<_CleClaudeDialog> {
                       : 'Clé enregistrée : $hint. Tes décryptages sont facturés sur ton compte Claude.',
                 ),
                 const SizedBox(height: 12),
-                const SelectableText(
-                  'Créer une clé : https://platform.claude.com/settings/keys',
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  initiallyExpanded: hint == null,
+                  leading: const Icon(Icons.help_outline),
+                  title: const Text('Comment créer ma clé ?'),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  childrenPadding: const EdgeInsets.only(bottom: 8),
+                  children: const [_AideCle()],
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -119,6 +125,57 @@ class _CleClaudeDialogState extends State<_CleClaudeDialog> {
                   },
             child: Text(busy ? 'Vérification…' : 'Enregistrer'),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Pas à pas de création d'une clé API Claude. Liens en texte sélectionnable (copiables sur mobile comme sur web).
+class _AideCle extends StatelessWidget {
+  const _AideCle();
+
+  static const _etapes = [
+    (
+      'Ouvre la console Claude et connecte-toi (compte à créer la première fois). '
+          'C\'est un compte distinct de l\'abonnement claude.ai, facturé à part.',
+      'https://platform.claude.com',
+    ),
+    (
+      'Ajoute du crédit : l\'API est prépayée. Quelques dollars suffisent, un décryptage coûte quelques centimes.',
+      'https://platform.claude.com/settings/billing',
+    ),
+    (
+      'Clique sur « Create Key », nomme-la (ex. kassleek-hq) et copie-la : elle commence par sk-ant- '
+          'et ne s\'affiche qu\'une fois.',
+      'https://platform.claude.com/settings/keys',
+    ),
+    (
+      'Colle-la ci-dessous puis « Enregistrer ». L\'app la vérifie et n\'en garde que les 4 derniers caractères.',
+      null,
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final (i, (texte, lien)) in _etapes.indexed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${i + 1}. $texte'),
+                if (lien != null) SelectableText(lien, style: small),
+              ],
+            ),
+          ),
+        Text(
+          'Clé perdue ou exposée : supprime-la dans la console, crée-en une autre et enregistre-la ici.',
+          style: small,
         ),
       ],
     );

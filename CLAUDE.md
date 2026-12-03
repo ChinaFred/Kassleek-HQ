@@ -29,7 +29,7 @@ Les sous-agents ne lancent pas d'autres agents : la session principale enchaîne
 - Petit changement clair : `developpeur` seul. Fonctionnalité nouvelle : `analyste`, validation, `ux-designer` si un écran change, `developpeur`.
 - Le `stratege` ne modifie aucun fichier : il propose une issue par recommandation (3 au plus), puis la crée dans `ChinaFred/leekwars-ais` après ton « oui ».
   L'implémentation se fait là-bas, pas ici.
-- `securite` ne passe que si le diff touche son périmètre. Aucun agent ne commite ni ne pousse.
+- `securite` ne passe que si le diff touche son périmètre. Les sous-agents ne commitent pas : la session principale le fait.
 - Une question appelle une réponse, pas une modification de fichier.
 
 ## Architecture légère
@@ -51,4 +51,7 @@ données, `ValueNotifier` pour les choix locaux (compte actif, filtres). Riverpo
 ## Règles
 
 - Tests minimaux : seulement la logique de calcul (stats, analyse, injection de code).
-- Commit et push uniquement sur demande.
+- Autonomie : la session principale commite et pousse sans demander, dès que `flutter analyze` (et `npm run build`
+  dans `functions/` si touché) passe. Elle avance seule de jalon en jalon (`docs/jalons.md`) et ne pose une
+  question que si un choix ne peut pas se trancher par un défaut raisonnable.
+- Restent sur demande : supprimer des données, toucher aux secrets, actions dans `leekwars-ais` (issues comprises).

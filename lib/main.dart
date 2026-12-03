@@ -1,16 +1,122 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/material.dart';
 
-void main() {
-  runApp(const MainApp());
+import 'firebase_options.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  runApp(const KassleekApp());
 }
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+class KassleekApp extends StatelessWidget {
+  const KassleekApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(body: Center(child: Text('Hello World!'))),
+    return MaterialApp(
+      title: "Kass'leek HQ",
+      home: StreamBuilder<User?>(
+        stream: FirebaseAuth.instance.authStateChanges(),
+        builder: (context, snap) {
+          if (snap.connectionState == ConnectionState.waiting) {
+            return const Scaffold(
+              body: Center(child: CircularProgressIndicator()),
+            );
+          }
+          return snap.data == null ? const LoginPage() : const HomePage();
+        },
+      ),
+    );
+  }
+}
+
+class LoginPage extends StatelessWidget {
+  const LoginPage({super.key});
+
+  Future<void> _signIn(BuildContext context) async {
+    try {
+      await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());
+    } on FirebaseAuthException catch (e) {
+      debugPrint('Connexion échouée : ${e.code}');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Connexion échouée : ${e.code}')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Center(
+        child: FilledButton(
+          onPressed: () => _signIn(context),
+          child: const Text('Se connecter avec Google'),
+        ),
+      ),
+    );
+  }
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  final _status = ValueNotifier<String>('');
+
+  Future<void> _ping() async {
+    _status.value = 'Appel en cours…';
+    try {
+      final res = await FirebaseFunctions.instanceFor(region: 'us-central1')
+          .httpsCallable('ping')
+          .call();
+      _status.value = 'Serveur : ${res.data}';
+    } on FirebaseFunctionsException catch (e) {
+      debugPrint('ping échoué : ${e.code} ${e.message}');
+      _status.value = 'Erreur : ${e.code} — ${e.message}';
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text("Kass'leek HQ"),
+        actions: [
+          IconButton(
+            tooltip: 'Se déconnecter',
+            icon: const Icon(Icons.logout),
+            onPressed: () => FirebaseAuth.instance.signOut(),
+          ),
+        ],
+      ),
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('Connecté : ${user?.email ?? '?'}'),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: _ping,
+              child: const Text('Tester le serveur'),
+            ),
+            const SizedBox(height: 16),
+            ValueListenableBuilder(
+              valueListenable: _status,
+              builder: (_, s, _) => Text(s),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

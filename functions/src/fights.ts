@@ -17,42 +17,96 @@ const LW_ERRORS: Record<string, string> = {
   error_fight_target_not_in_garden: "Cet adversaire n'est plus disponible : recharge la liste.",
   not_enough_fights: "Plus de combats disponibles aujourd'hui sur ce compte.",
   no_such_leek: "Poireau introuvable.",
+  team_disabled: "Combats d'équipe désactivés sur ce compte.",
+  farmer_disabled: "Combats de fermier désactivés sur ce compte.",
 };
 
 const leekOf = (leekId: number, uid: string) => ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
 
-/** Combats restants et options du potager pour un compte. */
+type Kind = "solo" | "farmer" | "team";
+
+/** Compositions d'équipe du compte, lues dans le potager (`my_compositions`). */
+function compositionsOf(garden: any) {
+  const list = garden.my_compositions ?? garden.compositions ?? [];
+  if (!Array.isArray(list)) return [];
+  return list.map((c: any) => ({
+    id: c.id, name: c.name ?? `Composition ${c.id}`, fights: c.fights ?? null,
+    leeks: (c.leeks ?? []).map((l: any) => l.name).filter(Boolean),
+  }));
+}
+
+/** Combats restants, combats fermier et d'équipe possibles, compositions d'équipe du compte. */
 export const gardenStatus = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
   const farmerId = Number(req.data?.farmerId);
   await ownedDoc(`accounts/${farmerId}`, uid, "Compte inconnu.");
   try {
     const { garden } = await lwAuth<{ garden: any }>(farmerId, "GET", "garden/get");
-    return { fights: garden.fights, maxFights: garden.max_fights, farmerEnabled: garden.farmer_enabled, teamEnabled: garden.team_enabled };
-  } catch (e) {
-    throw toHttps(e);
-  }
-});
-
-/** Adversaires proposés par Leek Wars pour un poireau. */
-export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
-  const uid = await requireMember(req);
-  const leek = await leekOf(Number(req.data?.leekId), uid);
-  try {
-    const { opponents } = await lwAuth<{ opponents: any[] }>(leek.farmerId, "GET", `garden/get-leek-opponents/${leek.id}`);
-    return opponents.map((o) => ({ id: o.id, name: o.name, level: o.level, talent: o.talent }));
+    const compositions = compositionsOf(garden);
+    if (garden.team_enabled && !compositions.length) console.error("Potager sans composition lisible ; clés :", Object.keys(garden).join(","));
+    return {
+      fights: garden.fights, maxFights: garden.max_fights,
+      farmerEnabled: garden.farmer_enabled === true, teamEnabled: garden.team_enabled === true, compositions,
+    };
   } catch (e) {
     throw toHttps(e);
   }
 });
 
 /**
- * Lance `count` combats solo pour un poireau (1 à 20). Avec `targetId`, contre cet adversaire (count = 1) ;
+ * Cible d'un combat, vérifiée côté serveur : un poireau (solo), le compte (fermier) ou une composition du compte
+ * (équipe). Rend le fermier qui lance le combat et son libellé.
+ */
+async function targetOf(uid: string, data: any): Promise<{ kind: Kind; farmerId: number; leek: any; compositionId: number | null; label: string }> {
+  const kind: Kind = ["farmer", "team"].includes(data?.kind) ? data.kind : "solo";
+  if (kind === "solo") {
+    const leek = await leekOf(Number(data?.leekId), uid);
+    return { kind, farmerId: leek.farmerId, leek, compositionId: null, label: leek.name };
+  }
+  const farmerId = Number(data?.farmerId);
+  const account = await ownedDoc(`accounts/${farmerId}`, uid, "Compte inconnu.");
+  if (kind === "farmer") return { kind, farmerId, leek: null, compositionId: null, label: `${account.name} (fermier)` };
+  const compositionId = Number(data?.compositionId);
+  const { garden } = await lwAuth<{ garden: any }>(farmerId, "GET", "garden/get");
+  const comp = compositionsOf(garden).find((c: any) => c.id === compositionId);
+  if (!comp) throw new HttpsError("not-found", "Composition inconnue pour ce compte.");
+  return { kind, farmerId, leek: null, compositionId, label: `${comp.name} (équipe)` };
+}
+
+async function opponentsOf(t: Awaited<ReturnType<typeof targetOf>>): Promise<any[]> {
+  const path = t.kind === "solo" ? `garden/get-leek-opponents/${t.leek.id}`
+    : t.kind === "farmer" ? "garden/get-farmer-opponents"
+    : `garden/get-composition-opponents/${t.compositionId}`;
+  const { opponents } = await lwAuth<{ opponents: any[] }>(t.farmerId, "GET", path);
+  return opponents ?? [];
+}
+
+/** Adversaires proposés par Leek Wars : pour un poireau, le compte (fermier) ou une composition (équipe). */
+export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  try {
+    const t = await targetOf(uid, req.data);
+    return (await opponentsOf(t)).map((o) => ({
+      id: o.id, name: o.team_name ? `${o.team_name} · ${o.name}` : o.name,
+      level: o.level ?? o.total_level ?? null, talent: o.talent, leekCount: o.leek_count ?? null,
+    }));
+  } catch (e) {
+    throw toHttps(e);
+  }
+});
+
+/**
+ * Lance `count` combats (1 à 20) en solo, fermier ou équipe. Avec `targetId`, contre cet adversaire (count = 1) ;
  * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés. S'arrête au premier refus.
  */
 export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
-  const leek = await leekOf(Number(req.data?.leekId), uid);
+  let t: Awaited<ReturnType<typeof targetOf>>;
+  try {
+    t = await targetOf(uid, req.data);
+  } catch (e) {
+    throw toHttps(e);
+  }
   const targetId = req.data?.targetId == null ? null : Number(req.data.targetId);
   const count = targetId != null ? 1 : Math.min(20, Math.max(1, Number(req.data?.count) || 1));
   const db = getFirestore();
@@ -62,21 +116,24 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
     try {
       let target = targetId;
       if (target == null) {
-        const { opponents } = await lwAuth<{ opponents: any[] }>(leek.farmerId, "GET", `garden/get-leek-opponents/${leek.id}`);
+        const opponents = await opponentsOf(t);
         if (!opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé.");
         target = opponents[Math.floor(Math.random() * opponents.length)].id;
       }
-      const res: any = await lwAuth(leek.farmerId, "POST", "garden/start-solo-fight", { leek_id: leek.id, target_id: target });
+      const [path, body] = t.kind === "solo" ? ["garden/start-solo-fight", { leek_id: t.leek.id, target_id: target }]
+        : t.kind === "farmer" ? ["garden/start-farmer-fight", { target_id: target }]
+        : ["garden/start-team-fight", { composition_id: t.compositionId, target_id: target }];
+      const res: any = await lwAuth(t.farmerId, "POST", path, body);
       const fightId = Number(res?.fight ?? res?.fight_id ?? res?.id);
       if (!Number.isInteger(fightId)) throw new HttpsError("internal", "Réponse inattendue de Leek Wars au lancement.");
       await db.doc(`fights/${fightId}`).set({
-        id: fightId, ownerUid: uid, farmerId: leek.farmerId, leekId: leek.id, leekName: leek.name, kind: "solo",
-        status: "pending", launchedAt: FieldValue.serverTimestamp(), source: "app",
+        id: fightId, ownerUid: uid, farmerId: t.farmerId, leekId: t.leek?.id ?? null, leekName: t.label, kind: t.kind,
+        compositionId: t.compositionId, status: "pending", launchedAt: FieldValue.serverTimestamp(), source: "app",
       });
       started.push(fightId);
     } catch (e: any) {
       stoppedBy = toHttps(e).message;
-      console.error(`Lancement de combat pour ${leek.name} arrêté`, stoppedBy);
+      console.error(`Lancement de combat ${t.kind} pour ${t.label} arrêté`, stoppedBy);
       break;
     }
   }

@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/access.dart';
 import '../../core/server.dart';
 
-/// Lancer des combats solo et voir leurs résultats (sans rejeu).
+/// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu).
 class CombatsPage extends StatefulWidget {
   const CombatsPage({super.key});
 
@@ -15,9 +15,9 @@ class CombatsPage extends StatefulWidget {
 
 class _CombatsPageState extends State<CombatsPage> {
   final _busy = ValueNotifier<bool>(false);
-  final _remaining = ValueNotifier<Map<int, String>>(
-    {},
-  ); // farmerId -> « 28 / 50 » ou erreur
+
+  /// farmerId -> potager (combats restants, fermier/équipe possibles, compositions) ou {'error': …}.
+  final _garden = ValueNotifier<Map<int, Map>>({});
   Timer? _timer;
 
   @override
@@ -54,36 +54,35 @@ class _CombatsPageState extends State<CombatsPage> {
   Future<void> _loadRemaining(int farmerId) async {
     try {
       final g = await callServer('gardenStatus', {'farmerId': farmerId}) as Map;
-      _remaining.value = {
-        ..._remaining.value,
-        farmerId: '${g['fights']} / ${g['maxFights']} combats',
-      };
+      _garden.value = {..._garden.value, farmerId: g};
     } on ServerException catch (e) {
-      _remaining.value = {
-        ..._remaining.value,
-        farmerId: 'combats restants inconnus : $e',
+      _garden.value = {
+        ..._garden.value,
+        farmerId: {'error': 'combats restants inconnus : $e'},
       };
     }
   }
 
-  Future<void> _launch(Map<String, dynamic> leek) async {
+  /// `target` : {'kind': 'solo', 'leekId'} | {'kind': 'farmer', 'farmerId'} | {'kind': 'team', 'farmerId', 'compositionId'}.
+  Future<void> _launch(
+    Map<String, dynamic> target,
+    String label,
+    int farmerId,
+  ) async {
     final choice = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => _OpponentSheet(leekId: leek['id'] as int),
+      builder: (ctx) => _OpponentSheet(target: target),
     );
     if (choice == null) return;
     _busy.value = true;
     try {
-      final r = await callServer('startFights', {
-        'leekId': leek['id'],
-        ...choice,
-      }) as Map;
+      final r = await callServer('startFights', {...target, ...choice}) as Map;
       final n = (r['started'] as List).length;
       _snack(
-        '$n combat(s) lancé(s) pour ${leek['name']}${r['stoppedBy'] == null ? '' : ' — arrêt : ${r['stoppedBy']}'}',
+        '$n combat(s) lancé(s) pour $label${r['stoppedBy'] == null ? '' : ' — arrêt : ${r['stoppedBy']}'}',
       );
-      await _loadRemaining(leek['farmerId'] as int);
+      await _loadRemaining(farmerId);
       await Future<void>.delayed(const Duration(seconds: 3));
       await _refresh();
     } on ServerException catch (e) {
@@ -132,13 +131,13 @@ class _CombatsPageState extends State<CombatsPage> {
           };
           // Charge les combats restants des comptes pas encore vus, après la construction (pas de notification pendant build).
           final missing = farmers.keys
-              .where((f) => !_remaining.value.containsKey(f))
+              .where((f) => !_garden.value.containsKey(f))
               .toList();
           if (missing.isNotEmpty) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
               for (final f in missing) {
-                if (_remaining.value.containsKey(f)) continue;
-                _remaining.value = {..._remaining.value, f: '…'};
+                if (_garden.value.containsKey(f)) continue;
+                _garden.value = {..._garden.value, f: {}};
                 _loadRemaining(f);
               }
             });
@@ -148,14 +147,22 @@ class _CombatsPageState extends State<CombatsPage> {
             children: [
               for (final f in farmers.entries) ...[
                 ValueListenableBuilder(
-                  valueListenable: _remaining,
-                  builder: (_, rem, _) => ListTile(
-                    title: Text(
-                      f.value,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    subtitle: Text(rem[f.key] ?? ''),
-                  ),
+                  valueListenable: _garden,
+                  builder: (_, gardens, _) {
+                    final g = gardens[f.key] ?? {};
+                    return ListTile(
+                      title: Text(
+                        f.value,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      subtitle: Text(
+                        g['error'] ??
+                            (g['fights'] == null
+                                ? '…'
+                                : '${g['fights']} / ${g['maxFights']} combats'),
+                      ),
+                    );
+                  },
                 ),
                 for (final l in leeks.where((l) => l['farmerId'] == f.key))
                   ValueListenableBuilder(
@@ -166,11 +173,85 @@ class _CombatsPageState extends State<CombatsPage> {
                         '${l['name']} · niveau ${l['level']} · talent ${l['talent']}',
                       ),
                       trailing: FilledButton.tonal(
-                        onPressed: busy ? null : () => _launch(l),
+                        onPressed: busy
+                            ? null
+                            : () => _launch(
+                                {'kind': 'solo', 'leekId': l['id']},
+                                l['name'] as String,
+                                f.key,
+                              ),
                         child: const Text('Combattre'),
                       ),
                     ),
                   ),
+                // Combats fermier (tous les poireaux du compte) et d'équipe (par composition).
+                ValueListenableBuilder(
+                  valueListenable: _garden,
+                  builder: (_, gardens, _) {
+                    final g = gardens[f.key] ?? {};
+                    final comps = (g['compositions'] as List?) ?? [];
+                    return ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => Column(
+                        children: [
+                          if (g['farmerEnabled'] == true)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.groups_2_outlined),
+                              title: const Text(
+                                'Combat de fermier (tous les poireaux)',
+                              ),
+                              trailing: FilledButton.tonal(
+                                onPressed: busy
+                                    ? null
+                                    : () => _launch(
+                                        {'kind': 'farmer', 'farmerId': f.key},
+                                        '${f.value} (fermier)',
+                                        f.key,
+                                      ),
+                                child: const Text('Combattre'),
+                              ),
+                            ),
+                          for (final c in comps)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(Icons.shield_outlined),
+                              title: Text('Équipe · ${c['name']}'),
+                              subtitle: Text(
+                                [
+                                  (c['leeks'] as List).join(', '),
+                                  if (c['fights'] != null)
+                                    '${c['fights']} combats',
+                                ].where((x) => x.isNotEmpty).join(' · '),
+                              ),
+                              trailing: FilledButton.tonal(
+                                onPressed: busy
+                                    ? null
+                                    : () => _launch(
+                                        {
+                                          'kind': 'team',
+                                          'farmerId': f.key,
+                                          'compositionId': c['id'],
+                                        },
+                                        '${c['name']} (équipe)',
+                                        f.key,
+                                      ),
+                                child: const Text('Combattre'),
+                              ),
+                            ),
+                          if (g['teamEnabled'] == true && comps.isEmpty)
+                            const ListTile(
+                              dense: true,
+                              leading: Icon(Icons.shield_outlined),
+                              title: Text(
+                                'Combats d\'équipe : aucune composition trouvée sur ce compte.',
+                              ),
+                            ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
               ],
               const Divider(height: 32),
               Padding(
@@ -254,17 +335,18 @@ class _FightTile extends StatelessWidget {
 
 /// Choix de l'adversaire : un adversaire proposé, ou N combats contre des adversaires tirés au hasard.
 class _OpponentSheet extends StatefulWidget {
-  const _OpponentSheet({required this.leekId});
-  final int leekId;
+  const _OpponentSheet({required this.target});
+  final Map<String, dynamic> target;
 
   @override
   State<_OpponentSheet> createState() => _OpponentSheetState();
 }
 
 class _OpponentSheetState extends State<_OpponentSheet> {
-  late final Future<dynamic> _opponents = callServer('fightOpponents', {
-    'leekId': widget.leekId,
-  });
+  late final Future<dynamic> _opponents = callServer(
+    'fightOpponents',
+    widget.target,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -303,7 +385,13 @@ class _OpponentSheetState extends State<_OpponentSheet> {
             for (final o in list)
               ListTile(
                 title: Text('${o['name']}'),
-                subtitle: Text('Niveau ${o['level']} · talent ${o['talent']}'),
+                subtitle: Text(
+                  [
+                    if (o['level'] != null) 'Niveau ${o['level']}',
+                    'talent ${o['talent']}',
+                    if (o['leekCount'] != null) '${o['leekCount']} poireaux',
+                  ].join(' · '),
+                ),
                 onTap: () => Navigator.pop(context, {'targetId': o['id']}),
               ),
           ],

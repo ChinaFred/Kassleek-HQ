@@ -32,8 +32,9 @@
 
 ## Notes J4
 
-- Combats solo seulement pour l'instant : Kassbi n'a pas d'équipe (`team_enabled` faux) ; combats d'équipe et de
-  fermier à ajouter si besoin.
+- Combats solo, fermier (`garden/start-farmer-fight`) et d'équipe par composition (`garden/start-team-fight`,
+  compositions lues dans `garden/get` › `my_compositions`, vérifiées côté serveur). Un combat d'équipe ou fermier
+  compte dans les stats de chacun de nos poireaux.
 - Résultat lu par `fight/get` (public), statut 2 = terminé. Caractéristiques et équipement au moment du combat :
   `data.leeks`, apparié par nom (ses ids sont ceux des entités du combat). Talent avant combat : `report.leeksN`.
 

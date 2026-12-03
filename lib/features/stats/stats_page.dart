@@ -42,7 +42,8 @@ class _StatsPageState extends State<StatsPage> {
   ) {
     Map? us(Map f) => (f['us'] as List?)?.cast<Map>().firstOrNull;
     return switch (dim) {
-      'leek' => (f) => us(f)?['name'],
+      // Combat d'équipe ou fermier : compté pour chacun de nos poireaux.
+      'leek' => (f) => (f['us'] as List?)?.map((x) => (x as Map)['name']),
       'version' => (f) {
         final v = f['aiVersion'] as Map?;
         return v == null

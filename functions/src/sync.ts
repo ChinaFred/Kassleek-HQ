@@ -12,7 +12,7 @@ const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science",
 export const addAccount = onCall(async (req) => {
   requireAdmin(req);
   const farmerId = Number(req.data?.farmerId);
-  if (!Number.isInteger(farmerId) || farmerId <= 0) throw new HttpsError("invalid-argument", "Identifiant de fermier invalide.");
+  if (!Number.isInteger(farmerId) || farmerId <= 0) throw new HttpsError("invalid-argument", "Numéro de fermier invalide : copie l'adresse de sa page sur leekwars.com (…/farmer/12345).");
   const { farmer } = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`).catch((e) => {
     throw new HttpsError("not-found", `Fermier ${farmerId} introuvable : ${e.message}`);
   });

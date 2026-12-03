@@ -48,7 +48,7 @@ class _ComptesPageState extends State<ComptesPage> {
         title: const Text('Ajouter un compte'),
         content: TextField(
           controller: ctrl,
-          keyboardType: TextInputType.number,
+          keyboardType: TextInputType.url,
           decoration: const InputDecoration(
             labelText: 'Identifiant du fermier',
             helperText: 'Le nombre dans leekwars.com/farmer/…',
@@ -67,6 +67,16 @@ class _ComptesPageState extends State<ComptesPage> {
       ),
     );
     if (id == null || id.isEmpty) return;
+    // Accepte l'adresse de la page du fermier ou son numéro seul.
+    final farmerId = int.tryParse(
+      RegExp(r'(\d+)\D*$').firstMatch(id)?.group(1) ?? '',
+    );
+    if (farmerId == null) {
+      _snack(
+        '« $id » ne contient pas de numéro de fermier. Copie l\'adresse de sa page sur leekwars.com.',
+      );
+      return;
+    }
     await _run(() async {
       final r = await callServer('addAccount', {
         'farmerId': int.tryParse(id) ?? -1,

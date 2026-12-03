@@ -66,6 +66,30 @@ jobs:
             exit 1
           fi
 
+      - name: Reporter le jeton GitHub de Leekwars-AIs dans Secret Manager
+        # Source : secret GitHub LEEKWARS_GITHUB_TOKEN de ce dépôt. Absent : valeur « absent » (les Functions le disent).
+        # Une nouvelle version n'est ajoutée que si la valeur change. Rien n'est affiché.
+        env:
+          NEW_TOKEN: ${{ secrets.LEEKWARS_GITHUB_TOKEN }}
+        run: |
+          set -o pipefail
+          NAME=LEEKWARS_GITHUB_TOKEN
+          VALUE="${NEW_TOKEN:-absent}"
+          if ! err=$(gcloud secrets describe "$NAME" --project "$PROJECT_ID" 2>&1 >/dev/null); then
+            if echo "$err" | grep -qE "NOT_FOUND: Secret \[[^]]*$NAME\] not found"; then
+              gcloud secrets create "$NAME" --project "$PROJECT_ID" --replication-policy=automatic >/dev/null
+            else
+              echo "::error::Lecture de $NAME impossible : $err"; exit 1
+            fi
+          fi
+          CURRENT=$(gcloud secrets versions access latest --secret "$NAME" --project "$PROJECT_ID" 2>/dev/null || true)
+          if [ "$CURRENT" != "$VALUE" ]; then
+            printf '%s' "$VALUE" | gcloud secrets versions add "$NAME" --project "$PROJECT_ID" --data-file=- >/dev/null
+            echo "$NAME mis à jour."
+          else
+            echo "$NAME inchangé."
+          fi
+
       - name: Déployer (Functions, règles Firestore, Hosting)
         run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting --project "$PROJECT_ID" --non-interactive --force
 

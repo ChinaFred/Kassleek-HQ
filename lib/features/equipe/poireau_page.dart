@@ -216,6 +216,7 @@ class _PoireauPageState extends State<PoireauPage> {
                                         it['id'] as int,
                                       ),
                                 deleteButtonTooltipMessage: 'Retirer',
+                                deleteIcon: const Icon(Icons.close, size: 18),
                               ),
                             ),
                         ],

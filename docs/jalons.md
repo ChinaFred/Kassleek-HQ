@@ -2,9 +2,9 @@
 
 | # | Jalon | Problème résolu | Secrets | Statut |
 |---|---|---|---|---|
-| J1 | Socle et lecture des équipes | Voir ses poireaux par compte (équipe en étiquette), niveau, talent, équipement | aucun | livré, à valider |
-| J2 | Inventaire et équipement | Équiper un poireau sans ouvrir le site | mots de passe chiffrés (app) | livré, à valider |
-| J3 | Redéploiement des IA | Lancer `deploy-leek.yml` et suivre le run | `GITHUB_TOKEN` (Actions) | à faire |
+| J1 | Socle et lecture des équipes | Voir ses poireaux par compte (équipe en étiquette), niveau, talent, équipement | aucun | validé le 2026-12-03 |
+| J2 | Inventaire et équipement | Équiper un poireau sans ouvrir le site | mots de passe chiffrés (app) | validé le 2026-12-03 |
+| J3 | Redéploiement des IA | Lancer `deploy-leek.yml` et suivre le run | `LEEKWARS_GITHUB_TOKEN` (secret GitHub de Kassleek-HQ) | livré, jeton à poser |
 | J4 | Combats et résultats | Lancer des combats, voir résultats et synthèses | J2 + `GITHUB_TOKEN` | à faire |
 | J5 | Statistiques | % victoire, stats par version pondérées par le talent, multi-critères | — | à faire |
 | J6 | Décryptage Claude | Expliquer les résultats | `ANTHROPIC_API_KEY` | à faire |

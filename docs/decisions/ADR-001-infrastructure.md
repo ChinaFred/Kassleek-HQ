@@ -46,5 +46,6 @@ déploie Functions, règles Firestore et Hosting, puis pose le claim `admin` sur
    « Administrateur Firebase Authentication », « Administrateur Secret Manager ». Créer une clé JSON et la poser dans GitHub (Kassleek-HQ >
    Settings > Secrets and variables > Actions) sous `FIREBASE_SERVICE_ACCOUNT`.
 4. Variable GitHub (même page, onglet Variables) `ADMIN_EMAIL` = ton adresse Google.
-5. Plus tard (J2, J3, J6) : `firebase functions:secrets:set LEEKWARS_ACCOUNTS`, `ANTHROPIC_API_KEY`, `GITHUB_TOKEN`
-   (jeton fine-grained limité à `leekwars-ais`, droits Actions + Issues).
+5. J3 : secret GitHub `LEEKWARS_GITHUB_TOKEN` dans Kassleek-HQ (jeton fine-grained limité à `Leekwars-AIs` : Actions
+   lecture/écriture, Contents lecture, Issues lecture/écriture). Le workflow le recopie dans Secret Manager.
+6. J6 : `ANTHROPIC_API_KEY`, même mécanisme.

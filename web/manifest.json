@@ -1,11 +1,11 @@
 {
-    "name": "kassleek_hq",
-    "short_name": "kassleek_hq",
+    "name": "Kass'leek HQ",
+    "short_name": "Kass'leek HQ",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#0E343A",
+    "theme_color": "#0E343A",
+    "description": "Pilotage des comptes Leek Wars",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

@@ -5,9 +5,13 @@ service cloud.firestore {
     // accountSecrets (mots de passe chiffrés) : aucun client, même admin ; seules les Functions y accèdent.
     // Une règle qui autorise l'emporte sur une qui refuse : l'exclusion se fait donc ici, pas dans une règle à part.
     match /{collection}/{document=**} {
-      allow read, write: if request.auth != null
+      allow read: if request.auth != null
         && request.auth.token.admin == true
         && collection != 'accountSecrets';
+      // usage (plafond Claude) et analyses ne s'écrivent que par les Functions.
+      allow write: if request.auth != null
+        && request.auth.token.admin == true
+        && !(collection in ['accountSecrets', 'usage', 'analyses']);
     }
   }
 }

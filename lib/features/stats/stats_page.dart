@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/items.dart';
+import '../../core/server.dart';
 import 'stats.dart';
 
 /// Statistiques : % de victoire et écart au score attendu (pondéré par le talent), selon un critère au choix.
@@ -179,6 +180,16 @@ class _StatsPageState extends State<StatsPage> {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const SizedBox(height: 8),
+                      _Decryptage(
+                        scope: leek ?? 'Tous les poireaux',
+                        tables: () => {
+                          for (final d in _dims.keys)
+                            _dims[d]!: _rows(
+                              groupBy(fights, _key(d, catSnap.data ?? {})),
+                            ),
+                        },
+                      ),
+                      const SizedBox(height: 8),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
                         child: DataTable(
@@ -261,8 +272,157 @@ class _StatsPageState extends State<StatsPage> {
     );
   }
 
+  /// Lignes envoyées à Claude : les 25 groupes les plus fournis d'un critère.
+  static List<Map<String, Object?>> _rows(Map<String, Agg> groups) {
+    final list = groups.entries.toList()
+      ..sort((a, b) => b.value.n.compareTo(a.value.n));
+    return [
+      for (final g in list.take(25))
+        {
+          'groupe': g.key,
+          'combats': g.value.n,
+          'V/N/D': '${g.value.wins}/${g.value.draws}/${g.value.losses}',
+          '%V': _pct(g.value.winRate),
+          'attendu': g.value.expected == null ? null : _pct(g.value.expected!),
+          'ecart': _delta(g.value.delta),
+          if (g.value.fragile) 'fragile': true,
+        },
+    ];
+  }
+
   static String _pct(double v) => '${(v * 100).round()} %';
   static String _delta(double? v) => v == null
       ? '?'
       : '${v >= 0 ? '+' : ''}${(v * 100).toStringAsFixed(1)} pts';
+}
+
+/// Bouton de décryptage par Claude et dernier décryptage du périmètre. Un appel par clic, après confirmation.
+class _Decryptage extends StatefulWidget {
+  const _Decryptage({required this.scope, required this.tables});
+
+  final String scope;
+  final Map<String, Object?> Function() tables;
+
+  @override
+  State<_Decryptage> createState() => _DecryptageState();
+}
+
+class _DecryptageState extends State<_Decryptage> {
+  final _busy = ValueNotifier(false);
+
+  Future<void> _run() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Décrypter avec Claude ?'),
+        content: Text(
+          'Envoie les tableaux de « ${widget.scope} » (tous critères) à Claude. '
+          'Un appel facturé (quelques centimes), plafonné à 20 par jour.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Décrypter'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    _busy.value = true;
+    try {
+      await callServer('explainStats', {
+        'scope': widget.scope,
+        'tables': widget.tables(),
+      }, const Duration(minutes: 5));
+    } on ServerException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } finally {
+      _busy.value = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: StreamBuilder(
+          // Pas de tri côté serveur (pas d'index composite) : peu d'analyses par périmètre.
+          stream: FirebaseFirestore.instance
+              .collection('analyses')
+              .where('scope', isEqualTo: widget.scope)
+              .snapshots(),
+          builder: (context, snap) {
+            final docs = [...?snap.data?.docs.map((d) => d.data())]
+              ..sort(
+                (a, b) =>
+                    ((b['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ??
+                            0)
+                        .compareTo(
+                          (a['createdAt'] as Timestamp?)
+                                  ?.millisecondsSinceEpoch ??
+                              0,
+                        ),
+              );
+            final last = docs.firstOrNull;
+            final date = (last?['createdAt'] as Timestamp?)?.toDate().toLocal();
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        last == null
+                            ? 'Aucun décryptage pour ce périmètre.'
+                            : 'Décryptage Claude du ${date == null ? '…' : '${date.day}/${date.month} ${date.hour}h${date.minute.toString().padLeft(2, '0')}'}',
+                        style: Theme.of(context).textTheme.titleSmall,
+                      ),
+                    ),
+                    ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => FilledButton.tonalIcon(
+                        onPressed: busy ? null : _run,
+                        icon: busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.auto_awesome),
+                        label: Text(
+                          busy ? 'Analyse…' : 'Décrypter avec Claude',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (snap.hasError) Text('Erreur : ${snap.error}'),
+                if (last != null) ...[
+                  const SizedBox(height: 8),
+                  SelectableText(last['text'] as String? ?? ''),
+                  if (last['truncated'] == true)
+                    Text(
+                      'Réponse tronquée.',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
 }

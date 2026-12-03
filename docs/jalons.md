@@ -4,10 +4,10 @@
 |---|---|---|---|---|
 | J1 | Socle et lecture des équipes | Voir ses poireaux par compte (équipe en étiquette), niveau, talent, équipement | aucun | validé le 2026-12-03 |
 | J2 | Inventaire et équipement | Équiper un poireau sans ouvrir le site | mots de passe chiffrés (app) | validé le 2026-12-03 |
-| J3 | Redéploiement des IA | Lancer `deploy-leek.yml` et suivre le run | `LEEKWARS_GITHUB_TOKEN` (secret GitHub de Kassleek-HQ) | livré, jeton à poser |
-| J4 | Combats et résultats | Lancer des combats solo (choisi ou au hasard ×N), voir les résultats | session du compte | livré, à valider |
-| J5 | Statistiques | % victoire, stats par version pondérées par le talent, multi-critères | 2026-12-03 | livré, à valider |
-| J6 | Décryptage Claude | Expliquer les résultats | `ANTHROPIC_API_KEY` | à faire |
+| J3 | Redéploiement des IA | Lancer `deploy-leek.yml` et suivre le run | `LEEKWARS_GITHUB_TOKEN` (secret GitHub de Kassleek-HQ) | validé le 2026-12-03 |
+| J4 | Combats et résultats | Lancer des combats solo (choisi ou au hasard ×N), voir les résultats | session du compte | validé le 2026-12-03 |
+| J5 | Statistiques | % victoire, stats par version pondérées par le talent, multi-critères | aucun | validé le 2026-12-03 |
+| J6 | Décryptage Claude | Expliquer les résultats | `ANTHROPIC_API_KEY` (secret GitHub de Kassleek-HQ) | livré, clé à poser |
 | J7 | Recommandations et issues | Équipement, profil, config, speechs → issues dans `leekwars-ais` | `GITHUB_TOKEN` (Issues) | à faire |
 
 ## Critères clés
@@ -36,3 +36,10 @@
   fermier à ajouter si besoin.
 - Résultat lu par `fight/get` (public), statut 2 = terminé. Caractéristiques et équipement au moment du combat :
   `data.leeks`, apparié par nom (ses ids sont ceux des entités du combat). Talent avant combat : `report.leeksN`.
+
+## Notes J6
+
+- `explainStats` : un clic, après confirmation, envoie les tableaux de l'écran Statistiques (tous critères, 25 groupes
+  au plus chacun) à `claude-opus-5-5`. Réponse en trois sections : Faits, Hypothèses, À vérifier.
+- Plafond : 20 appels par jour (UTC), compteur `usage/claude-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
+  `decryptage-stats` et jetons consommés rangés avec chaque analyse (`analyses`), relue sans nouvel appel.

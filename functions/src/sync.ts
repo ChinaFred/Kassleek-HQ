@@ -58,7 +58,7 @@ export const syncAccounts = onCall({ timeoutSeconds: 300 }, async (req) => {
       const batch = db.batch();
       if (team) batch.set(db.doc(`teams/${team.id}`), { ...team, syncedAt: FieldValue.serverTimestamp() }, { merge: true });
       for (const id of Object.keys(farmer.leeks ?? {})) {
-        const { leek } = await lwGet<{ leek: any }>(`leek/get/${id}`);
+        const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
         const stats: Record<string, number> = {};
         for (const s of STATS) stats[s] = leek[`total_${s}`] ?? leek[s] ?? 0;
         batch.set(db.doc(`leeks/${leek.id}`), {

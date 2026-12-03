@@ -55,7 +55,7 @@ Conséquences :
 du tag `leek-*`. Secret : `GITHUB_TOKEN` (Actions).
 
 **B. Effectifs et équipement**
-- Poireaux regroupés par compte (fermier), avec l'équipe Leek Wars en étiquette quand elle existe (voir question 1).
+- Poireaux regroupés par compte (fermier), avec l'équipe Leek Wars en étiquette quand elle existe (décision 1).
 - Inventaire du fermier : session (mot de passe chiffré, déjà en place).
 - Modification : `leek/add-*` / `remove-*`. Contraintes : niveau de l'item, emplacements (`max_weapons`,
   `max_chips`), quantité disponible dans l'inventaire. Tout item du jeu, sans liste figée.
@@ -83,6 +83,11 @@ deux dernières passent par une issue dans `leekwars-ais`, validée par l'éleve
 - Les ids d'équipement d'un combat sont des ids d'objets (`item`), ceux de `leek/get` des gabarits (`template`).
 - L'API espace les requêtes : garden attend un créneau entre deux appels ; la synchro fait de même (250 ms).
 
+## Décisions
+
+1. (2026-12-03) Poireaux et inventaire **regroupés par compte** (fermier) ; l'équipe Leek Wars s'affiche en
+   étiquette quand elle existe.
+
 ## Choix en attente (une question à la fois)
 
-1. Regroupement « par équipe » : par compte (fermier) ou par équipe Leek Wars ?
+Aucun pour J1.

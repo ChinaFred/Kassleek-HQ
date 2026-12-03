@@ -3,6 +3,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/server.dart';
+import '../combats/combats_page.dart';
+import '../deploiement/deploiement_page.dart';
+import '../stats/stats_page.dart';
 import 'poireau_page.dart';
 
 /// Comptes suivis, et leurs poireaux regroupés par équipe.
@@ -118,6 +121,23 @@ class _ComptesPageState extends State<ComptesPage> {
                   : const Icon(Icons.sync),
             ),
           ),
+          for (final (tip, icon, page) in [
+            ('Combats', Icons.sports_kabaddi, const CombatsPage()),
+            ('Statistiques', Icons.insights, const StatsPage()),
+            (
+              'Déploiement des IA',
+              Icons.rocket_launch,
+              const DeploiementPage(),
+            ),
+          ])
+            IconButton(
+              tooltip: tip,
+              icon: Icon(icon),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => page),
+              ),
+            ),
           IconButton(
             tooltip: 'Se déconnecter',
             icon: const Icon(Icons.logout),

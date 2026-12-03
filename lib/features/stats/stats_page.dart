@@ -27,6 +27,7 @@ class _StatsPageState extends State<StatsPage> {
     'weapon': 'Arme portée',
     'chip': 'Puce portée',
     'type': 'Type de combat',
+    'week': 'Semaine',
   };
 
   static const _types = {
@@ -68,6 +69,7 @@ class _StatsPageState extends State<StatsPage> {
         (i) => (cat['chip_$i'] as Map?)?['name'] ?? '#$i',
       ),
       'type' => (f) => _types[f['type']] ?? 'type ${f['type']}',
+      'week' => (f) => _week(f['date']),
       _ => (f) => null,
     };
   }
@@ -131,10 +133,13 @@ class _StatsPageState extends State<StatsPage> {
                             .toList();
                   final groups =
                       groupBy(
-                          fights,
-                          _key(dim, catSnap.data ?? {}),
-                        ).entries.toList()
-                        ..sort((a, b) => b.value.n.compareTo(a.value.n));
+                        fights,
+                        _key(dim, catSnap.data ?? {}),
+                      ).entries.toList()..sort(
+                        (a, b) => dim == 'week'
+                            ? b.key.compareTo(a.key) // la plus récente d'abord
+                            : b.value.n.compareTo(a.value.n),
+                      );
                   final total = groupBy(fights, (_) => 'total')['total'];
                   return ListView(
                     padding: const EdgeInsets.all(16),
@@ -303,6 +308,15 @@ class _StatsPageState extends State<StatsPage> {
           if (g.value.fragile) 'fragile': true,
         },
     ];
+  }
+
+  /// Semaine d'un combat, par son lundi (AAAA-MM-JJ) : l'ordre alphabétique est l'ordre du temps.
+  static String? _week(Object? unix) {
+    if (unix is! num) return null;
+    final d = DateTime.fromMillisecondsSinceEpoch(unix.toInt() * 1000)
+        .toLocal();
+    final monday = DateTime(d.year, d.month, d.day - (d.weekday - 1));
+    return 'sem. du ${monday.toIso8601String().substring(0, 10)}';
   }
 
   static String _pct(double v) => '${(v * 100).round()} %';

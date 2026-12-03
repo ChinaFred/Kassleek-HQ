@@ -1,7 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/access.dart';
 import '../../core/items.dart';
+import '../combats/fight_tile.dart';
 import '../../core/server.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
@@ -15,21 +17,6 @@ class PoireauPage extends StatefulWidget {
 
 class _PoireauPageState extends State<PoireauPage> {
   final _busy = ValueNotifier<bool>(false);
-
-  static const _labels = {
-    'life': 'Vie',
-    'strength': 'Force',
-    'wisdom': 'Sagesse',
-    'agility': 'Agilité',
-    'resistance': 'Résistance',
-    'science': 'Science',
-    'magic': 'Magie',
-    'frequency': 'Fréquence',
-    'tp': 'PT',
-    'mp': 'PM',
-    'cores': 'Cœurs',
-    'ram': 'RAM',
-  };
 
   Future<void> _equip(String kind, String op, int itemId) async {
     _busy.value = true;
@@ -259,11 +246,35 @@ class _PoireauPageState extends State<PoireauPage> {
                       spacing: 8,
                       runSpacing: 8,
                       children: [
-                        for (final e in _labels.entries)
+                        for (final e in statLabels.entries)
                           Chip(
                             label: Text('${e.value} ${stats[e.key] ?? '?'}'),
                           ),
                       ],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Derniers combats',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    StreamBuilder(
+                      stream: mine('fights')
+                          .where('usNames', arrayContains: l['name'])
+                          .orderBy('date', descending: true)
+                          .limit(20)
+                          .snapshots(),
+                      builder: (context, fSnap) {
+                        if (fSnap.hasError) {
+                          return Text('Erreur : ${fSnap.error}');
+                        }
+                        final docs = fSnap.data?.docs ?? [];
+                        if (fSnap.hasData && docs.isEmpty) {
+                          return const Text('Aucun combat enregistré.');
+                        }
+                        return Column(
+                          children: [for (final d in docs) FightTile(d.data())],
+                        );
+                      },
                     ),
                   ],
                 );

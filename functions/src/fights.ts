@@ -164,6 +164,7 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
   return {
     id: f.id, date: f.date, type: f.type, context: f.context, winner: f.winner, duration: f.report?.duration ?? null,
     result, us: our ? side(our) : [], them: our ? side(other) : [],
+    usNames: our ? side(our).map((l: any) => l.name) : [], // historique d'un poireau (requête array-contains)
   };
 }
 

@@ -43,3 +43,19 @@ class ItemImage extends StatelessWidget {
     );
   }
 }
+
+/// Libellés des caractéristiques d'un poireau (clés de `leeks.stats` et des résumés de combat).
+const statLabels = {
+  'life': 'Vie',
+  'strength': 'Force',
+  'wisdom': 'Sagesse',
+  'agility': 'Agilité',
+  'resistance': 'Résistance',
+  'science': 'Science',
+  'magic': 'Magie',
+  'frequency': 'Fréquence',
+  'tp': 'PT',
+  'mp': 'PM',
+  'cores': 'Cœurs',
+  'ram': 'RAM',
+};

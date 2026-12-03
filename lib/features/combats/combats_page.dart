@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/server.dart';
+import 'fight_tile.dart';
 
 /// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu).
 class CombatsPage extends StatefulWidget {
@@ -284,50 +285,13 @@ class _CombatsPageState extends State<CombatsPage> {
                     );
                   }
                   return Column(
-                    children: [for (final f in fights) _FightTile(f.data())],
+                    children: [for (final f in fights) FightTile(f.data())],
                   );
                 },
               ),
             ],
           );
         },
-      ),
-    );
-  }
-}
-
-class _FightTile extends StatelessWidget {
-  const _FightTile(this.f);
-  final Map<String, dynamic> f;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    if (f['status'] != 'done') {
-      return ListTile(
-        dense: true,
-        leading: const Icon(Icons.hourglass_top),
-        title: Text('${f['leekName']} · en cours…'),
-        subtitle: Text('Combat ${f['id']}'),
-      );
-    }
-    final (icon, color, label) = switch (f['result']) {
-      'win' => (Icons.emoji_events, Colors.green, 'Victoire'),
-      'loss' => (Icons.close, scheme.error, 'Défaite'),
-      _ => (Icons.drag_handle, scheme.outline, 'Nul'),
-    };
-    String side(List? l) => (l ?? [])
-        .map(
-          (x) =>
-              '${x['name']} (niv ${x['level']}, talent ${x['talent'] ?? '?'})',
-        )
-        .join(', ');
-    return ListTile(
-      dense: true,
-      leading: Icon(icon, color: color),
-      title: Text('$label · ${side(f['us'] as List?)}'),
-      subtitle: Text(
-        'contre ${side(f['them'] as List?)} · ${f['duration'] ?? '?'} tours · combat ${f['id']}',
       ),
     );
   }

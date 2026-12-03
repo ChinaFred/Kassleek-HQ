@@ -63,3 +63,13 @@
 - Config et speechs : « Créer le ticket » (administrateur, après confirmation) ouvre une issue dans Leekwars-AIs.
   Équipement et profil : l'éleveur applique lui-même puis marque « Appliquée », ou « Rejeter ».
 - Même clé Claude et même plafond journalier que le décryptage (poste de coût `recommandations`).
+
+## Après J7 (2026-12-03)
+
+- Détail d'un combat (appui sur une ligne) : camps, talent avant combat, caractéristiques et équipement au moment
+  du combat, version d'IA, adresse sur Leek Wars. Pas de rejeu.
+- Fiche d'un poireau : ses 20 derniers combats (champ `usNames`, posé par le résumé et complété par
+  `migrate-owner.js` pour les anciens combats).
+- Statistiques : critère « Semaine » (tendance dans le temps, la plus récente d'abord).
+- Dépense du capital depuis l'app : reportée. `leek/spend-capital` est irréversible et le format de
+  `characteristics` (points de capital ou gain par caractéristique) n'est pas vérifié.

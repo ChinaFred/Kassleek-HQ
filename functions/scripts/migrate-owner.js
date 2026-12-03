@@ -1,5 +1,5 @@
-// Passage aux espaces par utilisateur : pose `ownerUid` (uid de ADMIN_EMAIL) sur les comptes, poireaux, combats et
-// analyses qui n'en ont pas encore. Idempotente (ne touche que les documents sans propriétaire). Lancée après le
+// Mise à niveau des documents après déploiement. Pose `ownerUid` (uid de ADMIN_EMAIL) sur les comptes, poireaux,
+// combats et analyses qui n'en ont pas encore, et `usNames` sur les combats résumés qui ne l'ont pas. Idempotente (ne touche que les documents sans propriétaire). Lancée après le
 // déploiement, pour rattraper aussi ce que les anciennes Functions auraient écrit pendant celui-ci.
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
@@ -26,6 +26,14 @@ async function main() {
     }
     if (docs.length) console.log(`${name} : ${docs.length} documents rattachés à l'administrateur.`);
   }
+  // Combats résumés avant l'ajout de usNames (historique d'un poireau) : noms de nos poireaux.
+  const old = (await db.collection("fights").where("status", "==", "done").get()).docs.filter((d) => !d.get("usNames"));
+  for (let i = 0; i < old.length; i += 400) {
+    const batch = db.batch();
+    for (const d of old.slice(i, i + 400)) batch.update(d.ref, { usNames: (d.get("us") ?? []).map((l) => l.name) });
+    await batch.commit();
+  }
+  if (old.length) console.log(`fights : ${old.length} combats complétés (usNames).`);
 }
 
 main().catch((e) => {

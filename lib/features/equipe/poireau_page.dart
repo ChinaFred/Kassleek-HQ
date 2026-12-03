@@ -2,9 +2,13 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/avatar.dart';
+import '../../core/etats.dart';
 import '../../core/items.dart';
-import '../combats/fight_tile.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
+import '../../core/theme.dart';
+import '../combats/fight_tile.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
 class PoireauPage extends StatefulWidget {
@@ -18,7 +22,15 @@ class PoireauPage extends StatefulWidget {
 class _PoireauPageState extends State<PoireauPage> {
   final _busy = ValueNotifier<bool>(false);
 
-  Future<void> _equip(String kind, String op, int itemId) async {
+  /// Incrémenté par « Réessayer » : recrée les flux Firestore après une erreur.
+  int _essai = 0;
+
+  void _snack(SnackBar bar) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(bar);
+  }
+
+  /// Équipe ou retire un objet ; rend `true` si le serveur a accepté.
+  Future<bool> _equip(String kind, String op, int itemId) async {
     _busy.value = true;
     try {
       await callServer('equip', {
@@ -27,13 +39,61 @@ class _PoireauPageState extends State<PoireauPage> {
         'op': op,
         'itemId': itemId,
       });
+      return true;
     } on ServerException catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('Équipement : $e')));
-      }
+      _snack(SnackBar(content: Text('Équipement : $e')));
+      return false;
     } finally {
       _busy.value = false;
+    }
+  }
+
+  /// Retire un objet, puis propose de le ré-équiper : le retrait resynchronise le compte, l'objet revient dans
+  /// une pile de l'inventaire de même modèle, que « Annuler » équipe à nouveau.
+  Future<void> _remove(
+    String kind,
+    Map<String, dynamic> item,
+    String name,
+    int farmerId,
+  ) async {
+    if (!await _equip(kind, 'remove', item['id'] as int)) return;
+    _snack(
+      SnackBar(
+        content: Text('Retiré : $name'),
+        action: SnackBarAction(
+          label: 'Annuler',
+          onPressed: () => _undoRemove(kind, item['template'], name, farmerId),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _undoRemove(
+    String kind,
+    Object? template,
+    String name,
+    int farmerId,
+  ) async {
+    final account =
+        (await FirebaseFirestore.instance.doc('accounts/$farmerId').get())
+            .data();
+    final inv =
+        (account?['inventory']?[kind == 'weapon' ? 'weapons' : 'chips']
+            as List?) ??
+        const [];
+    final pile = inv.cast<Map>().where((p) => p['template'] == template);
+    if (pile.isEmpty) {
+      _snack(
+        SnackBar(
+          content: Text(
+            '$name introuvable dans l\'inventaire : lance une synchro puis équipe-le.',
+          ),
+        ),
+      );
+      return;
+    }
+    if (await _equip(kind, 'add', pile.first['id'] as int)) {
+      _snack(SnackBar(content: Text('Ré-équipé : $name')));
     }
   }
 
@@ -103,22 +163,31 @@ class _PoireauPageState extends State<PoireauPage> {
   Widget build(BuildContext context) {
     final db = FirebaseFirestore.instance;
     return StreamBuilder(
+      key: ValueKey(_essai),
       stream: db.doc('leeks/${widget.leekId}').snapshots(),
       builder: (context, snap) {
         if (snap.hasError) {
           return Scaffold(
             appBar: AppBar(),
-            body: Center(child: Text('Erreur : ${snap.error}')),
+            body: EtatErreur(
+              'Lecture du poireau impossible.',
+              detail: snap.error,
+              onRetry: () => setState(() => _essai++),
+            ),
+          );
+        }
+        if (snap.hasData && !snap.data!.exists) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: const EtatVide(
+              'Ce poireau n\'existe plus : lance une synchro depuis l\'onglet Équipe.',
+            ),
           );
         }
         final l = snap.data?.data();
         if (l == null) {
-          return Scaffold(
-            appBar: AppBar(),
-            body: const Center(child: CircularProgressIndicator()),
-          );
+          return Scaffold(appBar: AppBar(), body: const EtatChargement());
         }
-        final stats = Map<String, dynamic>.from(l['stats'] as Map);
         return Scaffold(
           appBar: AppBar(
             title: Text(l['name'] as String),
@@ -134,147 +203,88 @@ class _PoireauPageState extends State<PoireauPage> {
           ),
           body: StreamBuilder(
             stream: db.doc('accounts/${l['farmerId']}').snapshots(),
-            builder: (context, accSnap) => StreamBuilder(
-              stream: catalogStream,
-              builder: (context, catSnap) {
-                final cat = catSnap.data ?? {};
+            builder: (context, accSnap) => ValueListenableBuilder(
+              valueListenable: catalog,
+              builder: (context, cat, _) {
                 final account = accSnap.data?.data();
-
-                Widget items(String kind) {
-                  final list = List<Map<String, dynamic>>.from(
-                    (l[kind == 'weapon' ? 'weapons' : 'chips'] as List).map(
-                      (e) => Map<String, dynamic>.from(e as Map),
-                    ),
-                  );
-                  final max =
-                      l[kind == 'weapon' ? 'maxWeapons' : 'maxChips'] as int?;
-                  final full = max != null && list.length >= max;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${kind == 'weapon' ? 'Armes' : 'Puces'} (${list.length}${max == null ? '' : ' / $max'})',
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                          ValueListenableBuilder(
-                            valueListenable: _busy,
-                            builder: (_, busy, _) => TextButton.icon(
-                              onPressed: busy || full
-                                  ? null
-                                  : () => _pick(kind, l, account, cat),
-                              icon: const Icon(Icons.add),
-                              label: Text(full ? 'Complet' : 'Équiper'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          for (final it in list)
-                            ValueListenableBuilder(
-                              valueListenable: _busy,
-                              builder: (_, busy, _) => InputChip(
-                                avatar: ItemImage(
-                                  kind: kind,
-                                  name:
-                                      (cat['${kind}_${it['template']}']
-                                              as Map?)?['name']
-                                          as String? ??
-                                      '#${it['template']}',
-                                  size: 24,
-                                ),
-                                label: Text(
-                                  (cat['${kind}_${it['template']}']
-                                              as Map?)?['name']
-                                          as String? ??
-                                      '#${it['template']}',
-                                ),
-                                onDeleted: busy
-                                    ? null
-                                    : () => _equip(
-                                        kind,
-                                        'remove',
-                                        it['id'] as int,
-                                      ),
-                                deleteButtonTooltipMessage: 'Retirer',
-                                deleteIcon: const Icon(Icons.close, size: 18),
-                              ),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                  );
-                }
-
+                final wide =
+                    MediaQuery.sizeOf(context).width >= largeurDeuxColonnes;
                 final invError = account?['inventoryError'] as String?;
+
+                final left = [
+                  _Entete(leek: l),
+                  const SizedBox(height: 16),
+                  _Titre('Caractéristiques'),
+                  _Caracteristiques(
+                    stats: Map<String, dynamic>.from(l['stats'] as Map),
+                    columns: wide ? 4 : 2,
+                  ),
+                ];
+                final right = [
+                  if (invError != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'Inventaire indisponible : $invError',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                    ),
+                  for (final kind in ['weapon', 'chip'])
+                    ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => _Equipement(
+                        kind: kind,
+                        leek: l,
+                        cat: cat,
+                        busy: busy,
+                        onAdd: () => _pick(kind, l, account, cat),
+                        onRemove: (item, name) =>
+                            _remove(kind, item, name, l['farmerId'] as int),
+                      ),
+                    ),
+                  _Titre('Derniers combats'),
+                  _DerniersCombats(leekName: l['name'] as String),
+                ];
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
-                    Text(
-                      '${l['farmerName']}${l['teamName'] == null ? '' : ' · équipe ${l['teamName']}'}',
-                    ),
-                    Text(
-                      'Niveau ${l['level']} · talent ${l['talent']} · ${l['victories']} V / ${l['draws']} N / ${l['defeats']} D'
-                      '${(l['capital'] as int? ?? 0) > 0 ? ' · ${l['capital']} points de capital libres' : ''}',
-                    ),
-                    if (invError != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 8),
-                        child: Text(
-                          'Inventaire indisponible : $invError',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(
+                          maxWidth: largeurLectureMax,
                         ),
+                        child: wide
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: left,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 24),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: right,
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  ...left,
+                                  const SizedBox(height: 16),
+                                  ...right,
+                                ],
+                              ),
                       ),
-                    const SizedBox(height: 16),
-                    items('weapon'),
-                    items('chip'),
-                    Text(
-                      'Caractéristiques',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        for (final e in statLabels.entries)
-                          Chip(
-                            label: Text('${e.value} ${stats[e.key] ?? '?'}'),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Derniers combats',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    StreamBuilder(
-                      stream: mine('fights')
-                          .where('usNames', arrayContains: l['name'])
-                          .orderBy('date', descending: true)
-                          .limit(20)
-                          .snapshots(),
-                      builder: (context, fSnap) {
-                        if (fSnap.hasError) {
-                          return Text('Erreur : ${fSnap.error}');
-                        }
-                        final docs = fSnap.data?.docs ?? [];
-                        if (fSnap.hasData && docs.isEmpty) {
-                          return const Text('Aucun combat enregistré.');
-                        }
-                        return Column(
-                          children: [for (final d in docs) FightTile(d.data())],
-                        );
-                      },
                     ),
                   ],
                 );
@@ -282,6 +292,346 @@ class _PoireauPageState extends State<PoireauPage> {
             ),
           ),
         );
+      },
+    );
+  }
+}
+
+class _Titre extends StatelessWidget {
+  const _Titre(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: Text(
+      text,
+      style: Theme.of(context).textTheme.titleMedium
+          ?.copyWith(fontWeight: FontWeight.bold),
+    ),
+  );
+}
+
+/// Avatar, nom, niveau, talent, bilan coloré et capital libre.
+class _Entete extends StatelessWidget {
+  const _Entete({required this.leek});
+  final Map<String, dynamic> leek;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = leek;
+    final scheme = Theme.of(context).colorScheme;
+    final lw = LwColors.of(context);
+    Widget count(Object? n, String letter, Color color) => Text(
+      '${n ?? '?'} $letter',
+      style: TextStyle(color: color, fontWeight: FontWeight.bold),
+    );
+    final dot = Text(' · ', style: TextStyle(color: scheme.onSurfaceVariant));
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LeekAvatar(level: l['level'] as int?, skin: l['skin'], size: 96),
+        const SizedBox(width: 16),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                l['name'] as String,
+                style: Theme.of(context).textTheme.headlineSmall
+                    ?.copyWith(fontWeight: FontWeight.bold),
+              ),
+              Text(
+                '${l['farmerName']}${l['teamName'] == null ? '' : ' · équipe ${l['teamName']}'}',
+                style: TextStyle(color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    'Niv. ${l['level']}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  TalentPastille(l['talent']),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      count(l['victories'], 'V', lw.winText),
+                      dot,
+                      count(l['draws'], 'N', lw.draw),
+                      dot,
+                      count(l['defeats'], 'D', lw.lossText),
+                    ],
+                  ),
+                  CapitalPastille(l['capital']),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Caractéristiques en lignes zébrées : icône officielle et valeur dans la couleur de la caractéristique.
+class _Caracteristiques extends StatelessWidget {
+  const _Caracteristiques({required this.stats, required this.columns});
+  final Map<String, dynamic> stats;
+  final int columns;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final lw = LwColors.of(context);
+    final keys = statLabels.keys.toList();
+    final rows = <List<String>>[
+      for (var i = 0; i < keys.length; i += columns)
+        keys.sublist(i, (i + columns).clamp(0, keys.length)),
+    ];
+    return DecoratedBox(
+      decoration: BoxDecoration(border: Border.all(color: scheme.outline)),
+      child: Column(
+        children: [
+          for (var r = 0; r < rows.length; r++)
+            Container(
+              color: r.isOdd ? lw.row : scheme.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  for (var c = 0; c < columns; c++)
+                    Expanded(
+                      child: c >= rows[r].length
+                          ? const SizedBox.shrink()
+                          : Tooltip(
+                              message: statLabels[rows[r][c]]!,
+                              child: Row(
+                                children: [
+                                  StatIcon(rows[r][c]),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      '${stats[rows[r][c]] ?? '?'}',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        color: lw.stat(rows[r][c], scheme),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Armes ou puces portées en cases de 56 px, plus une case vide par emplacement libre (appui = choisir).
+class _Equipement extends StatelessWidget {
+  const _Equipement({
+    required this.kind,
+    required this.leek,
+    required this.cat,
+    required this.busy,
+    required this.onAdd,
+    required this.onRemove,
+  });
+  final String kind;
+  final Map<String, dynamic> leek;
+  final Map<String, dynamic> cat;
+  final bool busy;
+  final VoidCallback onAdd;
+  final void Function(Map<String, dynamic> item, String name) onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final list = List<Map<String, dynamic>>.from(
+      (leek[kind == 'weapon' ? 'weapons' : 'chips'] as List).map(
+        (e) => Map<String, dynamic>.from(e as Map),
+      ),
+    );
+    final max = leek[kind == 'weapon' ? 'maxWeapons' : 'maxChips'] as int?;
+    // Sans maximum connu, une seule case libre : le serveur tranche.
+    final free = max == null ? 1 : (max - list.length).clamp(0, 99);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Titre(
+            '${kind == 'weapon' ? 'Armes' : 'Puces'} (${list.length}${max == null ? '' : ' / $max'})',
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final it in list)
+                Builder(
+                  builder: (_) {
+                    final name =
+                        (cat['${kind}_${it['template']}'] as Map?)?['name']
+                            as String? ??
+                        '#${it['template']}';
+                    return _Case(
+                      label: name,
+                      tooltip: 'Retirer $name',
+                      onRemove: busy ? null : () => onRemove(it, name),
+                      child: ItemImage(kind: kind, name: name, size: 48),
+                    );
+                  },
+                ),
+              for (var i = 0; i < free; i++)
+                _Case(
+                  label: '',
+                  tooltip: kind == 'weapon'
+                      ? 'Équiper une arme'
+                      : 'Équiper une puce',
+                  onTap: busy ? null : onAdd,
+                  child: Icon(
+                    Icons.add,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Case d'équipement : 56 px carrés, nom dessous. Un objet porté a un bouton de retrait dans son coin.
+class _Case extends StatelessWidget {
+  const _Case({
+    required this.label,
+    required this.tooltip,
+    required this.child,
+    this.onTap,
+    this.onRemove,
+  });
+  final String label;
+  final String tooltip;
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final empty = onRemove == null && label.isEmpty;
+    return SizedBox(
+      width: 72,
+      child: Column(
+        children: [
+          Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Tooltip(
+                message: tooltip,
+                child: InkWell(
+                  onTap: onTap,
+                  child: Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(
+                      color: empty
+                          ? scheme.surfaceContainerLowest
+                          : scheme.surface,
+                      border: Border.all(
+                        color: empty ? scheme.outlineVariant : scheme.outline,
+                        width: 1.5,
+                      ),
+                    ),
+                    alignment: Alignment.center,
+                    child: child,
+                  ),
+                ),
+              ),
+              if (label.isNotEmpty)
+                Positioned(
+                  top: -6,
+                  right: -6,
+                  child: Material(
+                    color: scheme.surfaceContainerHigh,
+                    shape: Border.all(color: scheme.outline),
+                    child: InkWell(
+                      onTap: onRemove,
+                      child: Tooltip(
+                        message: tooltip,
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            Icons.close,
+                            size: 14,
+                            color: onRemove == null
+                                ? scheme.onSurfaceVariant
+                                : scheme.error,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            label,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Les 20 derniers combats du poireau.
+class _DerniersCombats extends StatefulWidget {
+  const _DerniersCombats({required this.leekName});
+  final String leekName;
+
+  @override
+  State<_DerniersCombats> createState() => _DerniersCombatsState();
+}
+
+class _DerniersCombatsState extends State<_DerniersCombats> {
+  int _essai = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder(
+      key: ValueKey(_essai),
+      stream: mine('fights')
+          .where('usNames', arrayContains: widget.leekName)
+          .orderBy('date', descending: true)
+          .limit(20)
+          .snapshots(),
+      builder: (context, fSnap) {
+        if (fSnap.hasError) {
+          return EtatErreur(
+            'Lecture des combats impossible.',
+            detail: fSnap.error,
+            onRetry: () => setState(() => _essai++),
+          );
+        }
+        if (!fSnap.hasData) return const EtatChargement();
+        final docs = fSnap.data!.docs;
+        if (docs.isEmpty) {
+          return const EtatVide('Aucun combat enregistré.');
+        }
+        return Column(children: [for (final d in docs) FightTile(d.data())]);
       },
     );
   }

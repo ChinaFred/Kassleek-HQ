@@ -1,0 +1,70 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'items.dart';
+import 'theme.dart';
+
+/// Petite étiquette carrée : texte dans `color`, fond teinté, bordure fine.
+class Pastille extends StatelessWidget {
+  const Pastille(this.text, {super.key, this.color, this.leading});
+  final String text;
+  final Color? color;
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = color ?? Theme.of(context).colorScheme.onSurfaceVariant;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.withValues(alpha: 0.12),
+        border: Border.all(color: c.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (leading != null) ...[leading!, const SizedBox(width: 4)],
+          Text(
+            text,
+            style: TextStyle(
+              color: c,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Talent avec son icône officielle.
+class TalentPastille extends StatelessWidget {
+  const TalentPastille(this.talent, {super.key});
+  final Object? talent;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Talent',
+    child: Pastille(
+      '${talent ?? '?'}',
+      leading: const TalentIcon(size: 14),
+      color: Theme.of(context).colorScheme.onSurface,
+    ),
+  );
+}
+
+/// Points de capital à répartir, en or ; rien si le capital est nul.
+class CapitalPastille extends StatelessWidget {
+  const CapitalPastille(this.capital, {super.key});
+  final Object? capital;
+
+  @override
+  Widget build(BuildContext context) {
+    final n = capital is int ? capital as int : 0;
+    if (n <= 0) return const SizedBox.shrink();
+    return Pastille(
+      '$n point${n > 1 ? 's' : ''} à répartir',
+      color: LwColors.of(context).gold,
+    );
+  }
+}

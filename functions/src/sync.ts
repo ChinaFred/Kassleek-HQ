@@ -67,6 +67,7 @@ async function syncOne(farmerId: number) {
     batch.set(db.doc(`leeks/${leek.id}`), {
       id: leek.id, name: leek.name, level: leek.level, talent: leek.talent, capital: leek.capital ?? 0,
       farmerId, ownerUid, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
+      skin: leek.skin ?? null, // numéro de skin (avatar) ; `hat` ignoré
       stats, weapons: owned(leek.weapons), chips: owned(leek.chips),
       maxWeapons: leek.max_weapons, maxChips: leek.max_chips,
       victories: leek.victories, defeats: leek.defeats, draws: leek.draws,

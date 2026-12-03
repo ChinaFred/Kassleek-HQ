@@ -5,7 +5,9 @@ import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'features/equipe/comptes_page.dart';
+import 'accueil.dart';
+import 'core/etats.dart';
+import 'core/theme.dart';
 import 'firebase_options.dart';
 
 Future<void> main() async {
@@ -26,13 +28,14 @@ class KassleekApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: "Kass'leek HQ",
+      theme: lwLightTheme,
+      darkTheme: lwDarkTheme,
+      themeMode: ThemeMode.system,
       home: StreamBuilder<User?>(
         stream: FirebaseAuth.instance.authStateChanges(),
         builder: (context, snap) {
           if (snap.connectionState == ConnectionState.waiting) {
-            return const Scaffold(
-              body: Center(child: CircularProgressIndicator()),
-            );
+            return const Scaffold(body: EtatChargement());
           }
           final user = snap.data;
           return user == null ? const LoginPage() : AccessGate(user: user);
@@ -112,12 +115,10 @@ class AccessGate extends StatelessWidget {
           return _Message('Connexion impossible : ${tokenSnap.error}');
         }
         if (!tokenSnap.hasData) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
+          return const Scaffold(body: EtatChargement());
         }
         if (tokenSnap.data!.claims?['admin'] == true) {
-          return const ComptesPage(isAdmin: true);
+          return const Accueil(isAdmin: true);
         }
         final email = (user.email ?? '').toLowerCase();
         return StreamBuilder(
@@ -127,12 +128,10 @@ class AccessGate extends StatelessWidget {
               return _Message('Accès non vérifiable : ${snap.error}');
             }
             if (!snap.hasData) {
-              return const Scaffold(
-                body: Center(child: CircularProgressIndicator()),
-              );
+              return const Scaffold(body: EtatChargement());
             }
             if (snap.data!.exists && user.emailVerified) {
-              return const ComptesPage(isAdmin: false);
+              return const Accueil(isAdmin: false);
             }
             return _Message(
               'Accès non autorisé pour $email. Demande à l\'administrateur de t\'inviter.',

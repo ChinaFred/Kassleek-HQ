@@ -5,15 +5,16 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/avatar.dart';
+import '../../core/etats.dart';
 import '../../core/items.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
+import '../../core/theme.dart';
 import '../../core/update/release.dart';
-import '../combats/combats_page.dart';
-import '../deploiement/deploiement_page.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/depot_ia_dialog.dart';
 import '../reglages/membres_dialog.dart';
-import '../stats/stats_page.dart';
 import 'poireau_page.dart';
 
 /// Comptes suivis, et leurs poireaux regroupés par équipe.
@@ -30,13 +31,10 @@ class ComptesPage extends StatefulWidget {
 class _ComptesPageState extends State<ComptesPage> {
   final _busy = ValueNotifier<bool>(false);
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) startUpdateChecks(context);
-    });
-  }
+  /// Incrémenté par « Réessayer » : recrée les flux Firestore après une erreur.
+  int _essai = 0;
+
+  void _retry() => setState(() => _essai++);
 
   Future<void> _signOut() async {
     if (!kIsWeb) await GoogleSignIn.instance.signOut();
@@ -144,23 +142,6 @@ class _ComptesPageState extends State<ComptesPage> {
                   : const Icon(Icons.sync),
             ),
           ),
-          for (final (tip, icon, page) in [
-            ('Combats', Icons.sports_kabaddi, const CombatsPage()),
-            ('Statistiques', Icons.insights, const StatsPage()),
-            (
-              'Déploiement des IA',
-              Icons.rocket_launch,
-              const DeploiementPage(),
-            ),
-          ])
-            IconButton(
-              tooltip: tip,
-              icon: Icon(icon),
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => page),
-              ),
-            ),
           PopupMenuButton<String>(
             onSelected: (v) => switch (v) {
               'cle' => showCleClaudeDialog(context),
@@ -223,50 +204,91 @@ class _ComptesPageState extends State<ComptesPage> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addAccount,
         icon: const Icon(Icons.add),
-        label: const Text('Compte'),
+        label: const Text('Ajouter un compte'),
       ),
       body: StreamBuilder(
+        key: ValueKey(_essai),
         stream: mine('accounts').snapshots(),
         builder: (context, accSnap) {
           if (accSnap.hasError) {
-            return Center(
-              child: Text('Erreur de lecture des comptes : ${accSnap.error}'),
+            return EtatErreur(
+              'Lecture des comptes impossible.',
+              detail: accSnap.error,
+              onRetry: _retry,
             );
           }
           if (!accSnap.hasData) {
-            return const Center(child: CircularProgressIndicator());
+            return const EtatChargement(message: 'Chargement des comptes…');
           }
           final accounts = [...accSnap.data!.docs]
             ..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
           if (accounts.isEmpty) {
-            return const Center(
-              child: Text(
-                'Aucun compte suivi. Ajoute un compte avec le bouton « Compte ».',
+            return EtatVide(
+              'Aucun compte suivi.',
+              icon: Icons.person_add_alt,
+              action: FilledButton.icon(
+                onPressed: _addAccount,
+                icon: const Icon(Icons.add),
+                label: const Text('Ajouter un compte'),
               ),
             );
           }
           return StreamBuilder(
+            key: ValueKey(_essai),
             stream: mine('leeks').snapshots(),
             builder: (context, leekSnap) {
               if (leekSnap.hasError) {
-                return Center(
-                  child: Text(
-                    'Erreur de lecture des poireaux : ${leekSnap.error}',
-                  ),
+                return EtatErreur(
+                  'Lecture des poireaux impossible.',
+                  detail: leekSnap.error,
+                  onRetry: _retry,
                 );
               }
               final leeks = leekSnap.data?.docs ?? [];
+              final tiles = [
+                for (final a in accounts)
+                  _AccountTile(
+                    account: a.data(),
+                    leeks: leeks
+                        .where((l) => l['farmerId'] == a['farmerId'])
+                        .map((l) => l.data())
+                        .toList(),
+                  ),
+              ];
+              final wide =
+                  MediaQuery.sizeOf(context).width >= largeurDeuxColonnes;
               return ListView(
-                padding: const EdgeInsets.only(bottom: 88),
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 88),
                 children: [
-                  for (final a in accounts)
-                    _AccountTile(
-                      account: a.data(),
-                      leeks: leeks
-                          .where((l) => l['farmerId'] == a['farmerId'])
-                          .map((l) => l.data())
-                          .toList(),
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        maxWidth: largeurLectureMax,
+                      ),
+                      child: wide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                for (final col in [0, 1]) ...[
+                                  if (col == 1) const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      children: [
+                                        for (
+                                          var i = col;
+                                          i < tiles.length;
+                                          i += 2
+                                        )
+                                          tiles[i],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            )
+                          : Column(children: tiles),
                     ),
+                  ),
                 ],
               );
             },
@@ -284,40 +306,99 @@ class _AccountTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
     final error = account['lastError'] as String?;
     final synced = (account['syncedAt'] as Timestamp?)?.toDate();
     final team = account['teamName'] as String?;
     leeks.sort((a, b) => (b['level'] as int).compareTo(a['level'] as int));
     return Card(
-      margin: const EdgeInsets.fromLTRB(12, 12, 12, 0),
+      margin: const EdgeInsets.only(bottom: 12),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ListTile(
-            title: Text(
-              '${account['name']}${team == null ? '' : ' — équipe $team'}',
-            ),
-            subtitle: Text(
-              synced == null
-                  ? 'Jamais synchronisé'
-                  : 'Synchronisé le ${_fmt(synced)} · talent ${account['talent']}',
+          Container(
+            color: scheme.surfaceContainerHigh,
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${account['name']}',
+                      style: text.titleMedium?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (team != null)
+                      Text(
+                        'équipe $team',
+                        style: TextStyle(color: scheme.onSurfaceVariant),
+                      ),
+                    if (account['talent'] != null)
+                      TalentPastille(account['talent']),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  synced == null
+                      ? 'Jamais synchronisé'
+                      : 'Synchronisé le ${_fmt(synced)}',
+                  style: text.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
           if (error != null)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
-                'Dernière synchro en échec : $error',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber, size: 18, color: scheme.error),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Dernière synchro en échec : $error',
+                      style: TextStyle(color: scheme.error),
+                    ),
+                  ),
+                ],
               ),
             ),
           for (final l in leeks)
             ListTile(
-              dense: true,
-              leading: const Icon(Icons.eco),
-              title: Text(l['name'] as String),
-              subtitle: Text(
-                'Niveau ${l['level']} · talent ${l['talent']} · ${(l['weapons'] as List).length} arme(s), ${(l['chips'] as List).length} puce(s)',
+              leading: LeekAvatar(
+                level: l['level'] as int?,
+                skin: l['skin'],
+                size: 40,
+              ),
+              title: Text(
+                l['name'] as String,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text('Niv. ${l['level']}'),
+                    TalentPastille(l['talent']),
+                    Text(
+                      '${(l['weapons'] as List).length} arme(s), ${(l['chips'] as List).length} puce(s)',
+                    ),
+                    CapitalPastille(l['capital']),
+                  ],
+                ),
               ),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
@@ -355,14 +436,18 @@ class _Inventaire extends StatelessWidget {
             ? 'Inventaire'
             : 'Inventaire · ${weapons.length} arme(s), ${chips.length} puce(s)',
       ),
-      subtitle: error == null ? null : Text('Indisponible : $error'),
+      subtitle: error == null
+          ? null
+          : Text(
+              'Indisponible : $error',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       expandedCrossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        StreamBuilder(
-          stream: catalogStream,
-          builder: (context, snap) {
-            final cat = snap.data ?? {};
+        ValueListenableBuilder(
+          valueListenable: catalog,
+          builder: (context, cat, _) {
             Widget group(String kind, List items) {
               if (items.isEmpty) {
                 return Text(

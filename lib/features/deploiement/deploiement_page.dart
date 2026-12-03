@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/etats.dart';
 import '../../core/server.dart';
 
 /// Redéploiement des IA du dépôt d'IA de l'utilisateur : état (déployé / en attente), lancement, suivi des runs.
@@ -126,15 +127,14 @@ class _DeploiementPageState extends State<DeploiementPage> {
           valueListenable: _status,
           builder: (context, s, _) {
             if (error != null && s == null) {
-              return Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Text('Erreur : $error'),
-                ),
+              return EtatErreur(
+                'État du déploiement indisponible.',
+                detail: error,
+                onRetry: _load,
               );
             }
             if (s == null) {
-              return const Center(child: CircularProgressIndicator());
+              return const EtatChargement(message: 'Lecture du dépôt d\'IA…');
             }
             final pending = s['pending'] as List;
             final runs = s['runs'] as List;

@@ -78,3 +78,18 @@
 
 - Web : bandeau « Recharger » quand une nouvelle version est en ligne. Android : APK signé publié à chaque
   changement de l'app, mise à jour proposée au lancement. Détail : `docs/decisions/ADR-002-mises-a-jour.md`.
+
+## Refonte visuelle (2026-12-03)
+
+- Habillage v3 de Leek Wars (`lib/core/theme.dart`) : thème clair parchemin et thème sombre, suivant le système ;
+  formes carrées, cartes à bordure, couleurs des caractéristiques et des résultats dans l'extension `LwColors`.
+- Navigation : barre en bas sur téléphone, rail à gauche dès 840 px ; onglets Équipe, Combats, Stats, Déploiement
+  (`lib/accueil.dart`), chacun construit à sa première visite.
+- Images officielles chargées par URL depuis leekwars.com (aucun fichier copié) : armes, puces, caractéristiques,
+  talent, avatar du poireau selon niveau et skin (champ `skin` posé par la synchro ; icône de repli avant la
+  prochaine synchro ou pour un skin sans PNG).
+- États communs (`lib/core/etats.dart`) : chargement, vide, erreur avec « Réessayer ».
+- Fiche poireau : cases d'équipement, emplacements libres dessinés, retrait annulable. Combats : combats restants
+  annoncés avant le lancement, confirmation pour plusieurs combats.
+- Catalogue des items : une seule écoute Firestore partagée par tous les écrans (`catalog` dans
+  `lib/core/items.dart`) ; corrige les « #37 » affichés à la place des noms quand plusieurs écrans le lisaient.

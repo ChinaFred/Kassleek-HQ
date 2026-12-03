@@ -5,6 +5,11 @@ on:
     branches: [main]
     paths-ignore: ['docs/**', '**/*.md', '.claude/**']
   workflow_dispatch:
+    inputs:
+      creer_cle:
+        description: "Créer une nouvelle clé de signature Android si elle manque (oblige à réinstaller l'app)"
+        type: boolean
+        default: false
 
 concurrency:
   group: firebase-deploy
@@ -105,6 +110,14 @@ jobs:
           if err=$(gcloud secrets describe ANDROID_KEYSTORE --project "$PROJECT_ID" 2>&1 >/dev/null); then
             echo "ANDROID_KEYSTORE existe."
           elif echo "$err" | grep -qE "NOT_FOUND: Secret \[[^]]*ANDROID_KEYSTORE\] not found"; then
+            # Une nouvelle clé rendrait l'APK publié impossible à mettre à jour : elle ne se crée
+            # que s'il n'y a encore aucun APK en ligne, ou sur lancement manuel avec creer_cle.
+            online=$(curl -fsS "https://$PROJECT_ID.web.app/apk_release.json?t=$(date +%s)" 2>/dev/null \
+              | jq -r 'select(type == "object") | .build_number // empty' 2>/dev/null || true)
+            if [ -n "$online" ] && [ "${{ inputs.creer_cle }}" != "true" ]; then
+              echo "::error::ANDROID_KEYSTORE absent alors qu'un APK est en ligne : restaurer la clé, ou relancer à la main avec creer_cle (les téléphones devront réinstaller l'app)."
+              exit 1
+            fi
             pass=$(openssl rand -hex 24)
             keytool -genkeypair -keystore "$ks" -storetype PKCS12 -storepass "$pass" -keypass "$pass" \
               -alias hq -keyalg RSA -keysize 4096 -validity 36500 -dname "CN=Kassleek HQ" >/dev/null 2>&1
@@ -176,9 +189,9 @@ jobs:
           fi
           echo "apk=$apk" >> "$GITHUB_OUTPUT"
           if [ -n "$oc" ] && git cat-file -e "$oc^{commit}" 2>/dev/null; then
-            git log --format=%s "$oc..HEAD" -- lib android pubspec.yaml | head -10 > "$RUNNER_TEMP/notes.txt"
+            git log --format=%s "$oc..HEAD" -- lib android pubspec.yaml | grep -E '^(feat|fix)' | head -10 > "$RUNNER_TEMP/notes.txt" || true
           else
-            git log -1 --format=%s > "$RUNNER_TEMP/notes.txt"
+            git log -1 --format=%s | grep -E '^(feat|fix)' > "$RUNNER_TEMP/notes.txt" || true
           fi
           echo "Nouvel APK : $apk"
 
@@ -209,6 +222,8 @@ jobs:
 
       - name: Remettre en ligne l'APK actuel (Hosting remplace tout le site)
         if: steps.plan.outputs.apk != 'true'
+        env:
+          KEY_SHA256: ${{ steps.keystore.outputs.sha256 }}
         run: |
           set -eo pipefail
           base="https://$PROJECT_ID.web.app"
@@ -218,6 +233,14 @@ jobs:
           sha=$(sha256sum build/web/app-release.apk | cut -d' ' -f1)
           if [ "$size" != "$(jq -r .size_bytes build/web/apk_release.json)" ] || [ "$sha" != "$(jq -r .sha256 build/web/apk_release.json)" ]; then
             echo "::error::APK en ligne incohérent avec son manifeste : relancer le workflow après un changement de l'app."
+            exit 1
+          fi
+          # L'APK doit être signé par notre clé : un fichier remplacé sur Hosting n'est pas republié.
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          got=$("$signer" verify --print-certs build/web/app-release.apk | sed -nE 's/^Signer #1 certificate SHA-256 digest: *//p')
+          want=$(tr -d ':' <<<"$KEY_SHA256" | tr 'A-F' 'a-f')
+          if [ -z "$got" ] || [ "$got" != "$want" ]; then
+            echo "::error::APK en ligne non signé par la clé de Secret Manager : relancer le workflow après un changement de l'app."
             exit 1
           fi
           echo "APK en ligne conservé (build $(jq -r .build_number build/web/apk_release.json))."

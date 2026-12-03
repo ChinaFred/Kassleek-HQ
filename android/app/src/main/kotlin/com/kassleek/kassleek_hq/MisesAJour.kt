@@ -22,8 +22,7 @@ import java.util.concurrent.Executors
 /**
  * FileProvider des mises à jour. Il n'expose que cacheDir/updates/
  * (res/xml/updates_paths.xml), n'est pas exporté, et n'accorde qu'une lecture
- * temporaire de l'URI passée à l'installateur. Distinct d'ExportsFileProvider :
- * les deux dossiers ne partagent pas une autorité.
+ * temporaire de l'URI passée à l'installateur.
  */
 class MisesAJourFileProvider : FileProvider()
 

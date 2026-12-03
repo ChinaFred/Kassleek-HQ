@@ -82,6 +82,7 @@ Future<_Release?> _readRelease() async {
     debugPrint('Manifeste de mise à jour illisible : ${e.message}');
     return null;
   } on IOException {
+    // Pas de réseau : la vérification se refera au prochain lancement.
     return null;
   } on TimeoutException {
     return null;

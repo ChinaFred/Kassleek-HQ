@@ -201,6 +201,13 @@ class _ComptesPageState extends State<ComptesPage> {
                   ),
                 ),
               PopupMenuItem(
+                enabled: false,
+                child: ListTile(
+                  leading: const Icon(Icons.info_outline),
+                  title: Text(versionLabel),
+                ),
+              ),
+              PopupMenuItem(
                 value: 'sortie',
                 child: ListTile(
                   leading: const Icon(Icons.logout),

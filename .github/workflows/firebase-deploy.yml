@@ -172,8 +172,9 @@ jobs:
           fi
           jq -n --arg api "$api" --arg app "$appId" --arg web "$web" \
             --arg build "$(git rev-list --count HEAD)" --arg commit "$GITHUB_SHA" \
+            --arg version "$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)" \
             '{FIREBASE_ANDROID_API_KEY: $api, FIREBASE_ANDROID_APP_ID: $app, GOOGLE_SERVER_CLIENT_ID: $web,
-              APP_BUILD: $build, APP_COMMIT: $commit}' > "$RUNNER_TEMP/defines.json"
+              APP_BUILD: $build, APP_COMMIT: $commit, APP_VERSION: $version}' > "$RUNNER_TEMP/defines.json"
 
       - name: Faut-il un nouvel APK ?
         # Build = nombre de commits de main. Nouvel APK si l'app a changé depuis le commit de l'APK en ligne.

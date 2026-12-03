@@ -9,6 +9,14 @@ export 'update_stub.dart'
 /// Numéro de build : nombre de commits de main, identique au versionCode de l'APK.
 const appBuild = int.fromEnvironment('APP_BUILD');
 
+/// Version lisible (`version` de pubspec.yaml).
+const appVersion = String.fromEnvironment('APP_VERSION');
+
+/// Texte affiché à l'utilisateur ; vide dans un build local.
+String get versionLabel => appBuild == 0
+    ? 'Version de développement'
+    : 'Version $appVersion · build $appBuild';
+
 /// Commit déployé : le web compare celui de `release.json` en ligne.
 const appCommit = String.fromEnvironment('APP_COMMIT');
 

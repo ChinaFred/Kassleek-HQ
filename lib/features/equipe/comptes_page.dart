@@ -1,10 +1,13 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/items.dart';
 import '../../core/server.dart';
+import '../../core/update/release.dart';
 import '../combats/combats_page.dart';
 import '../deploiement/deploiement_page.dart';
 import '../reglages/cle_claude_dialog.dart';
@@ -25,6 +28,19 @@ class ComptesPage extends StatefulWidget {
 
 class _ComptesPageState extends State<ComptesPage> {
   final _busy = ValueNotifier<bool>(false);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) startUpdateChecks(context);
+    });
+  }
+
+  Future<void> _signOut() async {
+    if (!kIsWeb) await GoogleSignIn.instance.signOut();
+    await FirebaseAuth.instance.signOut();
+  }
 
   Future<void> _run(Future<String> Function() action) async {
     _busy.value = true;
@@ -149,7 +165,8 @@ class _ComptesPageState extends State<ComptesPage> {
             onSelected: (v) => switch (v) {
               'cle' => showCleClaudeDialog(context),
               'membres' => showMembresDialog(context),
-              _ => FirebaseAuth.instance.signOut(),
+              'apk' => openApkDownload(),
+              _ => _signOut(),
             },
             itemBuilder: (_) => [
               const PopupMenuItem(
@@ -165,6 +182,14 @@ class _ComptesPageState extends State<ComptesPage> {
                   child: ListTile(
                     leading: Icon(Icons.group),
                     title: Text('Membres'),
+                  ),
+                ),
+              if (canOfferApkDownload)
+                const PopupMenuItem(
+                  value: 'apk',
+                  child: ListTile(
+                    leading: Icon(Icons.android),
+                    title: Text("Télécharger l'app Android"),
                   ),
                 ),
               PopupMenuItem(

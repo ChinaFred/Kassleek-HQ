@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'features/equipe/comptes_page.dart';
@@ -9,6 +11,11 @@ import 'firebase_options.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  if (!kIsWeb) {
+    await GoogleSignIn.instance.initialize(
+      serverClientId: DefaultFirebaseOptions.googleServerClientId,
+    );
+  }
   runApp(const KassleekApp());
 }
 
@@ -40,7 +47,32 @@ class LoginPage extends StatelessWidget {
 
   Future<void> _signIn(BuildContext context) async {
     try {
-      await FirebaseAuth.instance.signInWithPopup(GoogleAuthProvider());
+      if (kIsWeb) {
+        await FirebaseAuth.instance.signInWithPopup(
+          GoogleAuthProvider()
+            ..setCustomParameters({'prompt': 'select_account'}),
+        );
+      } else {
+        final account = await GoogleSignIn.instance.authenticate();
+        final idToken = account.authentication.idToken;
+        if (idToken == null) {
+          throw FirebaseAuthException(
+            code: 'google-no-id-token',
+            message: "Google n'a pas rendu de jeton d'identité.",
+          );
+        }
+        await FirebaseAuth.instance.signInWithCredential(
+          GoogleAuthProvider.credential(idToken: idToken),
+        );
+      }
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) return;
+      debugPrint('Connexion Google échouée : ${e.code.name}');
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Connexion échouée : ${e.code.name}')),
+        );
+      }
     } on FirebaseAuthException catch (e) {
       debugPrint('Connexion échouée : ${e.code}');
       if (context.mounted) {

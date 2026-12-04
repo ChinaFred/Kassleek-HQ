@@ -219,8 +219,41 @@ jobs:
             --dart-define-from-file="$RUNNER_TEMP/defines.json"
           jq -n --arg c "$GITHUB_SHA" '{commit: $c}' > build/web/release.json
 
+      - name: Remettre en ligne l'APK actuel (Hosting remplace tout le site)
+        # Échec de la vérification : l'APK est reconstruit et signé à l'étape suivante, au lieu d'arrêter le déploiement.
+        if: steps.plan.outputs.apk != 'true'
+        id: rehost
+        env:
+          KEY_SHA256: ${{ steps.keystore.outputs.sha256 }}
+        run: |
+          set -eo pipefail
+          base="https://$PROJECT_ID.web.app"
+          curl -fsS "$base/apk_release.json?t=$(date +%s)" -o build/web/apk_release.json
+          curl -fsS "$base/app-release.apk?t=$(date +%s)" -o build/web/app-release.apk
+          size=$(stat -c %s build/web/app-release.apk)
+          sha=$(sha256sum build/web/app-release.apk | cut -d' ' -f1)
+          if [ "$size" != "$(jq -r .size_bytes build/web/apk_release.json)" ] || [ "$sha" != "$(jq -r .sha256 build/web/apk_release.json)" ]; then
+            echo "::warning::APK en ligne incohérent avec son manifeste : un nouvel APK est construit."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # L'APK doit être signé par notre clé : un fichier remplacé sur Hosting n'est pas republié.
+          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          certs=$("$signer" verify --print-certs build/web/app-release.apk 2>&1 || true)
+          got=$(sed -nE 's/^Signer #1 certificate SHA-256 digest: *//p' <<<"$certs" | head -1)
+          want=$(tr -d ':' <<<"$KEY_SHA256" | tr 'A-F' 'a-f')
+          if [ -z "$got" ] || [ "$got" != "$want" ]; then
+            # Empreintes publiques (certificat), affichées pour comprendre l'écart.
+            echo "::warning::APK en ligne non signé par la clé de Secret Manager (attendu $want, lu ${got:-rien}) : un nouvel APK est construit."
+            grep -E "^Signer|^WARNING|^ERROR|DOES NOT VERIFY" <<<"$certs" | head -8 || true
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+          echo "APK en ligne conservé (build $(jq -r .build_number build/web/apk_release.json))."
+
       - name: Construire l'APK signé et son manifeste
-        if: steps.plan.outputs.apk == 'true'
+        if: steps.plan.outputs.apk == 'true' || steps.rehost.outputs.ok == 'false'
         run: |
           set -eo pipefail
           name=$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)
@@ -235,31 +268,6 @@ jobs:
             '{version: $v, build_number: $b, file: "app-release.apk", size_bytes: $s, sha256: $h,
               commit: $c, built_at: $t, notes: ($n | split("\n") | map(select(length > 0)))}' > build/web/apk_release.json
           echo "APK $name build $build : $((size / 1000000)) Mo."
-
-      - name: Remettre en ligne l'APK actuel (Hosting remplace tout le site)
-        if: steps.plan.outputs.apk != 'true'
-        env:
-          KEY_SHA256: ${{ steps.keystore.outputs.sha256 }}
-        run: |
-          set -eo pipefail
-          base="https://$PROJECT_ID.web.app"
-          curl -fsS "$base/apk_release.json?t=$(date +%s)" -o build/web/apk_release.json
-          curl -fsS "$base/app-release.apk?t=$(date +%s)" -o build/web/app-release.apk
-          size=$(stat -c %s build/web/app-release.apk)
-          sha=$(sha256sum build/web/app-release.apk | cut -d' ' -f1)
-          if [ "$size" != "$(jq -r .size_bytes build/web/apk_release.json)" ] || [ "$sha" != "$(jq -r .sha256 build/web/apk_release.json)" ]; then
-            echo "::error::APK en ligne incohérent avec son manifeste : relancer le workflow après un changement de l'app."
-            exit 1
-          fi
-          # L'APK doit être signé par notre clé : un fichier remplacé sur Hosting n'est pas republié.
-          signer=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
-          got=$("$signer" verify --print-certs build/web/app-release.apk | sed -nE 's/^Signer #1 certificate SHA-256 digest: *//p')
-          want=$(tr -d ':' <<<"$KEY_SHA256" | tr 'A-F' 'a-f')
-          if [ -z "$got" ] || [ "$got" != "$want" ]; then
-            echo "::error::APK en ligne non signé par la clé de Secret Manager : relancer le workflow après un changement de l'app."
-            exit 1
-          fi
-          echo "APK en ligne conservé (build $(jq -r .build_number build/web/apk_release.json))."
 
       - name: Déployer (Functions, règles Firestore, Hosting)
         run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting --project "$PROJECT_ID" --non-interactive --force

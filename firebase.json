@@ -41,7 +41,7 @@
     ],
     "headers": [
       {
-        "source": "**/*.@(html|js|mjs|json)",
+        "source": "**/*.@(html|js|mjs|json|otf|ttf|bin|frag)",
         "headers": [
           {
             "key": "Cache-Control",

@@ -5,7 +5,8 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'analyse_combat_page.dart';
-import 'revue.dart';
+import '../reglages/menu_compte.dart';
+import 'versions_page.dart';
 
 /// Nombre à la française : entier sans décimale, sinon une décimale avec virgule ; « ? » s'il manque.
 String nombre(Object? v) {
@@ -99,11 +100,10 @@ class AnalyseBouton extends StatelessWidget {
   final String leekName;
   final bool compact;
 
-  void _open(BuildContext context) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (_) => _AnalyseSheet(leekId: leekId, leekName: leekName),
+  void _open(BuildContext context) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => _AnalysePage(leekId: leekId, leekName: leekName),
+    ),
   );
 
   @override
@@ -120,16 +120,16 @@ class AnalyseBouton extends StatelessWidget {
         );
 }
 
-class _AnalyseSheet extends StatefulWidget {
-  const _AnalyseSheet({required this.leekId, required this.leekName});
+class _AnalysePage extends StatefulWidget {
+  const _AnalysePage({required this.leekId, required this.leekName});
   final int leekId;
   final String leekName;
 
   @override
-  State<_AnalyseSheet> createState() => _AnalyseSheetState();
+  State<_AnalysePage> createState() => _AnalysePageState();
 }
 
-class _AnalyseSheetState extends State<_AnalyseSheet> {
+class _AnalysePageState extends State<_AnalysePage> {
   /// Version choisie ; null = la dernière jouée (choix du serveur).
   String? _version;
   List<Map> _versions = [];
@@ -173,58 +173,73 @@ class _AnalyseSheetState extends State<_AnalyseSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return DraggableScrollableSheet(
-      expand: false,
-      initialChildSize: 0.85,
-      maxChildSize: 0.95,
-      builder: (context, scroll) => ListView(
-        controller: scroll,
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        children: [
-          Text(
-            'Analyse des 50 derniers combats de ${widget.leekName}',
-            style: theme.textTheme.titleLarge,
-          ),
-          const SizedBox(height: 8),
-          if (_versions.isNotEmpty)
-            DropdownButton<String>(
-              isExpanded: true,
-              value: _version,
-              onChanged: _loading
-                  ? null
-                  : (v) {
-                      if (v == null || v == _version) return;
-                      _version = v;
-                      _run();
-                    },
-              items: [
-                for (final v in _versions)
-                  DropdownMenuItem(
-                    value: v['key'] as String,
-                    child: Text(
-                      '${v['label']} (${v['count']} combats)',
-                      overflow: TextOverflow.ellipsis,
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Analyse de ${widget.leekName}'),
+        actions: const [MenuCompte()],
+      ),
+      body: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 820),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              Text(
+                'Les 50 derniers combats d\'une version, comparés entre victoires et défaites.',
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 8),
+              if (_versions.isNotEmpty)
+                DropdownButton<String>(
+                  isExpanded: true,
+                  value: _version,
+                  onChanged: _loading
+                      ? null
+                      : (v) {
+                          if (v == null || v == _version) return;
+                          _version = v;
+                          _run();
+                        },
+                  items: [
+                    for (final v in _versions)
+                      DropdownMenuItem(
+                        value: v['key'] as String,
+                        child: Text(
+                          '${v['label']} (${v['count']} combats)',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: 8),
+              if (_loading)
+                const EtatChargement(
+                  message: 'Analyse en cours : le détail des combats manquants est téléchargé, une minute au plus.',
+                )
+              else if (_error != null)
+                EtatErreur('Analyse impossible.', detail: _error, onRetry: _run)
+              else if (_result != null) ...[
+                AgregatCarte(_result!),
+                const SizedBox(height: 8),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.timeline),
+                    label: const Text(
+                      'Évolution des versions et revue par Claude',
+                    ),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => VersionsPage(leekId: widget.leekId),
+                      ),
                     ),
                   ),
+                ),
               ],
-            ),
-          const SizedBox(height: 8),
-          if (_loading)
-            const EtatChargement(
-              message: 'Analyse en cours : le détail des combats manquants est téléchargé, une minute au plus.',
-            )
-          else if (_error != null)
-            EtatErreur('Analyse impossible.', detail: _error, onRetry: _run)
-          else if (_result != null) ...[
-            AgregatCarte(_result!),
-            RevueCombats(
-              leekId: widget.leekId,
-              leekName: widget.leekName,
-              version: _result!['version'] as String,
-            ),
-          ],
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -235,13 +250,13 @@ const _metricLabels = {
   'dmgOut': 'Dégâts infligés',
   'dmgIn': 'Dégâts reçus',
   'healIn': 'Soins reçus',
-  'lifeEndPct': 'PV à la fin (%)',
+  'lifeEndPct': 'Vie à la fin (%)',
   'deathTurn': 'Tour de mort',
-  'enemyLifePct': 'PV adverses restants (%)',
+  'enemyLifePct': 'Vie restante de l\'adversaire (%)',
   'turns': 'Durée (tours)',
-  'tpAvg': 'PT utilisés par tour',
-  'tpUnderPct': 'Tours sous le max de PT (%)',
-  'mpAvg': 'PM utilisés par tour',
+  'tpAvg': 'PT dépensés par tour',
+  'tpUnderPct': 'Tours sans dépenser tous ses PT (%)',
+  'mpAvg': 'PM dépensés par tour',
 };
 
 /// Constats en phrases tirés de l'agrégat d'`analyzeFights`, sans Claude : des faits chiffrés (médianes et
@@ -254,7 +269,9 @@ List<String> constats(Map r) {
   final nL = (losses['n'] as num?)?.toInt() ?? 0;
   num? med(Map side, String k) =>
       ((side['metrics'] as Map?)?[k] as Map?)?['median'] as num?;
-  String ech(int n) => n < 20 ? '$n combats, fragile' : '$n combats';
+  String ech(int n) => n < 20
+      ? 'sur $n combats seulement, à prendre avec prudence'
+      : 'sur $n combats';
 
   final total = (r['total'] as num?)?.toInt() ?? 0;
   final win = (r['win'] as num?)?.toInt() ?? 0;
@@ -275,7 +292,7 @@ List<String> constats(Map r) {
     if (enemy != null) {
       out.add(
         'Dans les défaites, l\'adversaire le plus entamé garde ${nombre(enemy)} % de ses PV '
-                '(médiane, ${ech(nL)}). ${enemy <= 20
+                'en général (${ech(nL)}). ${enemy <= 20
                     ? 'Les défaites se jouent de peu : il manque la fin.'
                     : enemy >= 60
                     ? 'Les défaites sont nettes : l\'adversaire est peu entamé.'
@@ -286,7 +303,7 @@ List<String> constats(Map r) {
     final death = med(losses, 'deathTurn');
     if (death != null) {
       out.add(
-        'Dans les défaites, le poireau meurt au tour ${nombre(death)} (médiane).',
+        'Dans les défaites, le poireau meurt en général au tour ${nombre(death)}.',
       );
     }
   }
@@ -298,21 +315,21 @@ List<String> constats(Map r) {
     final w = med(wins, k), l = med(losses, k);
     if (w != null && l != null && nW > 0 && nL > 0) {
       out.add(
-        '$label : ${nombre(w)} dans les victoires, ${nombre(l)} dans les défaites (médianes).',
+        '$label : ${nombre(w)} dans une victoire, ${nombre(l)} dans une défaite, en général.',
       );
     }
   }
   final tpW = med(wins, 'tpAvg'), tpL = med(losses, 'tpAvg');
   if (tpW != null && tpL != null) {
     out.add(
-      'PT utilisés par tour : ${nombre(tpW)} dans les victoires, ${nombre(tpL)} dans les défaites (médianes).',
+      'PT dépensés par tour : ${nombre(tpW)} dans une victoire, ${nombre(tpL)} dans une défaite, en général.',
     );
   }
   final under = med(losses, 'tpUnderPct') ?? med(wins, 'tpUnderPct');
   if (under != null && under > 0) {
     out.add(
-      'Le poireau finit ${nombre(under)} % de ses tours sans dépenser tous ses PT (médiane, '
-      '${med(losses, 'tpUnderPct') != null ? 'défaites' : 'victoires'}).',
+      'Le poireau finit en général ${nombre(under)} % de ses tours sans dépenser tous ses PT '
+      '(${med(losses, 'tpUnderPct') != null ? 'dans les défaites' : 'dans les victoires'}).',
     );
   }
   final limit = (r['turnLimit'] as num?)?.toInt() ?? 0;
@@ -324,8 +341,8 @@ List<String> constats(Map r) {
   return out;
 }
 
-/// Agrégat rendu par `analyzeFights` : bilan, puis médiane et moyenne de chaque indicateur pour les défaites et les
-/// victoires, chacune avec son échantillon (« fragile » sous 20).
+/// Agrégat rendu par `analyzeFights` : bilan, constats en phrases, puis la valeur typique de chaque indicateur dans une
+/// victoire et dans une défaite (médiane côté serveur).
 class AgregatCarte extends StatelessWidget {
   const AgregatCarte(this.r, {super.key});
   final Map r;
@@ -333,115 +350,86 @@ class AgregatCarte extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final lw = LwColors.of(context);
     final total = (r['total'] as num?)?.toInt() ?? 0;
-    final noDetail = (r['noDetail'] as num?)?.toInt() ?? 0;
-    final limit = (r['turnLimit'] as num?)?.toInt() ?? 0;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${r['versionLabel']}', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 6),
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              children: [
-                Pastille('$total combats', color: scheme.onSurface),
-                if (total < 20) Pastille('fragile', color: scheme.error),
-                Pastille('${r['win']} V', color: lw.winText),
-                Pastille('${r['draw']} N', color: lw.draw),
-                Pastille('${r['loss']} D', color: lw.lossText),
-                if (noDetail > 0)
-                  Pastille(
-                    '$noDetail combat${noDetail > 1 ? 's' : ''} sans détail',
-                    color: scheme.error,
-                  ),
-                if (limit > 0)
-                  Pastille('$limit à la limite de tours', color: lw.draw),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Text('Constats', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 4),
-            for (final c in constats(r))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text('• $c'),
-              ),
-            Text(
-              'Les recommandations (talents, armes, puces) se demandent avec le bouton « Recommandations » de la fiche du '
-              'poireau ; la revue du jeu de l\'IA, avec « Lancer la revue » ci-dessous.',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 12),
-            _side(context, 'Défaites', r['losses'] as Map?, lw.lossText),
-            const SizedBox(height: 12),
-            _side(context, 'Victoires', r['wins'] as Map?, lw.winText),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _side(BuildContext context, String title, Map? side, Color color) {
-    final theme = Theme.of(context);
-    final n = (side?['n'] as num?)?.toInt() ?? 0;
-    final metrics = (side?['metrics'] as Map?) ?? {};
-    final head = Row(
-      children: [
-        Text(
-          '$title ($n avec détail)',
-          style: theme.textTheme.titleSmall?.copyWith(color: color),
-        ),
-        if (n > 0 && n < 20) ...[
-          const SizedBox(width: 6),
-          Pastille('fragile', color: theme.colorScheme.error),
-        ],
-      ],
-    );
-    if (n == 0) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [head, const Text('Aucun combat avec détail.')],
-      );
-    }
-    TableRow row(List<String> cells, {bool bold = false}) => TableRow(
+    final wins = (r['wins'] as Map?) ?? const {};
+    final losses = (r['losses'] as Map?) ?? const {};
+    num? med(Map side, String k) =>
+        ((side['metrics'] as Map?)?[k] as Map?)?['median'] as num?;
+    TableRow row(List<String> cells, {bool head = false}) => TableRow(
       children: [
         for (final (i, c) in cells.indexed)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2, horizontal: 4),
+            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 4),
             child: Text(
               c,
               textAlign: i == 0 ? TextAlign.start : TextAlign.end,
-              style: bold ? const TextStyle(fontWeight: FontWeight.bold) : null,
+              style: head
+                  ? TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: i == 1
+                          ? lw.winText
+                          : i == 2
+                          ? lw.lossText
+                          : null,
+                    )
+                  : null,
             ),
           ),
       ],
     );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        head,
-        const SizedBox(height: 4),
-        Table(
-          columnWidths: const {0: FlexColumnWidth(3)},
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            row(['', 'médiane', 'moyenne', 'combats'], bold: true),
-            for (final e in _metricLabels.entries)
-              if (metrics[e.key] is Map)
+            Text('${r['versionLabel']}', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              '$total combats : ${r['win']} victoires, ${r['draw']} nuls, ${r['loss']} défaites.',
+              style: theme.textTheme.bodyLarge,
+            ),
+            const SizedBox(height: 12),
+            Text('Ce qu\'on remarque', style: theme.textTheme.titleMedium),
+            const SizedBox(height: 4),
+            for (final c in constats(r))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text('• $c', style: theme.textTheme.bodyLarge),
+              ),
+            const SizedBox(height: 8),
+            Text('Un combat typique', style: theme.textTheme.titleMedium),
+            Text(
+              'Pour chaque chiffre, la moitié des combats sont au-dessus et la moitié en dessous.',
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 4),
+            Table(
+              columnWidths: const {0: FlexColumnWidth(3)},
+              children: [
                 row([
-                  e.value,
-                  nombre((metrics[e.key] as Map)['median']),
-                  nombre((metrics[e.key] as Map)['mean']),
-                  '${(metrics[e.key] as Map)['n']}',
-                ]),
+                  '',
+                  'Victoire (${wins['n'] ?? 0})',
+                  'Défaite (${losses['n'] ?? 0})',
+                ], head: true),
+                for (final e in _metricLabels.entries)
+                  if (med(wins, e.key) != null || med(losses, e.key) != null)
+                    row([
+                      e.value,
+                      nombre(med(wins, e.key)),
+                      nombre(med(losses, e.key)),
+                    ]),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Pour des conseils d\'équipement, utilise « Recommandations » dans la fiche du poireau.',
+              style: theme.textTheme.bodySmall,
+            ),
           ],
         ),
-      ],
+      ),
     );
   }
 }

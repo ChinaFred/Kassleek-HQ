@@ -34,8 +34,8 @@ class _RevueCombatsState extends State<RevueCombats> {
       context,
       title: 'Revue des combats de ${widget.leekName} ?',
       body:
-          'Envoie à Claude le verdict Elo, les indicateurs des 50 derniers combats de cette version et le journal de '
-          'décision réduit des 4 défaites les plus serrées. Réflexion élevée : une à trois minutes. Au plus 3 failles, '
+          'Envoie à Claude le bilan des 50 derniers combats de cette version, celui de la version précédente et le '
+          'journal de l\'IA des 4 défaites les plus serrées. Réflexion élevée : une à trois minutes. Au plus 3 failles, '
           'chacune avec un ticket que tu ouvres ou non.',
       ok: 'Lancer la revue',
     );
@@ -171,8 +171,9 @@ class _RevueCombatsState extends State<RevueCombats> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Elo : ${elo['observed']} victoires observées pour ${elo['expected']} attendues sur ${elo['n']} combats '
-              '(probabilité que le hasard l\'explique : ${elo['chance']}).',
+              '${elo['observed']} victoires sur ${elo['n']} combats, on en attendait ${elo['expected']} d\'après le '
+              'talent des adversaires. Un écart aussi grand arrive par hasard ${((elo['chance'] as num? ?? 1) * 100).round()} '
+              'fois sur 100.',
             ),
             const SizedBox(height: 6),
             SelectableText('${r['verdict'] ?? ''}'),
@@ -208,12 +209,19 @@ class _RevueCombatsState extends State<RevueCombats> {
                 'priorité ${f['priorite']}',
                 color: f['priorite'] == 'haute' ? lw.lossText : lw.draw,
               ),
-              Pastille('taille ${f['taille']}', color: scheme.onSurface),
+              Pastille(
+                'travail ${switch (f['taille']) {
+                  'S' => 'petit',
+                  'M' => 'moyen',
+                  _ => 'gros',
+                }}',
+                color: scheme.onSurface,
+              ),
               Pastille('${f['modele']}', color: scheme.onSurfaceVariant),
             ],
           ),
           const SizedBox(height: 4),
-          Text('Points perdus : ${f['pointsPerdus']}'),
+          Text('Ce que ça coûte : ${f['pointsPerdus']}'),
           for (final x in faits)
             Padding(
               padding: const EdgeInsets.only(top: 2),
@@ -223,7 +231,7 @@ class _RevueCombatsState extends State<RevueCombats> {
               ),
             ),
           const SizedBox(height: 4),
-          Text('Alternative : ${f['alternative']}'),
+          Text('Ce qu\'il faudrait faire : ${f['alternative']}'),
           ExpansionTile(
             tilePadding: EdgeInsets.zero,
             title: const Text('Ticket proposé'),

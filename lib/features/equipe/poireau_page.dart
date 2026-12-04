@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
 import '../combats/indicateurs.dart';
+import '../combats/versions_page.dart';
 import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
 import 'item_detail.dart';
@@ -416,7 +417,7 @@ class _PoireauPageState extends State<PoireauPage> {
   }
 }
 
-/// Accès aux ateliers du poireau : recommandations, IA, analyse des combats.
+/// Accès aux ateliers du poireau : recommandations, IA, versions, analyse des combats.
 class _AllerPlusLoin extends StatelessWidget {
   const _AllerPlusLoin({required this.leek});
   final Map<String, dynamic> leek;
@@ -447,6 +448,15 @@ class _AllerPlusLoin extends StatelessWidget {
               subtitle: const Text('Lu dans ton dépôt d\'IA'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _ouvrir(context, IaPoireauPage(leek: leek)),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.timeline),
+              title: const Text('Évolution des versions'),
+              subtitle: const Text('Victoires et talent, version par version'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  _ouvrir(context, VersionsPage(leekId: leek['id'] as int)),
             ),
           ],
         ),

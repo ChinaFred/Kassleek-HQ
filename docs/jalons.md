@@ -112,7 +112,7 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 
 | # | Étape | Problème résolu | Statut |
 |---|---|---|---|
-| J8 | Indicateurs de combat (sans Claude) | Voir sur chaque combat et sur les 50 derniers d'une version où le poireau perd : dégâts, soins, PT non dépensés, PV de l'adversaire à la défaite, tour de mort | à faire |
+| J8 | Indicateurs de combat (sans Claude) | Voir sur chaque combat et sur les 50 derniers d'une version où le poireau perd : dégâts, soins, PT non dépensés, PV de l'adversaire à la défaite, tour de mort | livré, à valider |
 | J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | à faire |
 | J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | à faire |
 | J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | à faire |
@@ -122,3 +122,22 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 Source des indicateurs : `data.actions` de `fight/get` (format : `src/model/action.ts` du front officiel ; END_TURN
 porte le total de PT/PM, pas le reste ; PT dépensés recalculés par le coût du catalogue, comme `statistics.ts`).
 Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
+
+## Notes J8
+
+- Calcul : `functions/src/indicators.ts` (fonction pure, `version: 1`), tests `functions/test/` (`npm test`).
+  Par poireau à nous : dégâts infligés et reçus (PV retirés, érosion exclue), soins reçus, PV fin et max, tour de mort,
+  PT utilisés par tour (moyenne, tours sous le total de PT du tour d'après END_TURN), PM par tour, usages par objet
+  (clé du catalogue). Par combat : PV restants de l'ennemi vivant le plus entamé (0 % s'ils sont tous morts), fin à
+  la limite de tours (aucune équipe entièrement morte).
+- Bulbes : leurs dégâts infligés comptent pour l'invocateur ; les dégâts qu'ils reçoivent ne comptent pas. Poison :
+  attribué au lanceur de l'effet le plus fort sur la cible ; renvoi : à la dernière cible touchée.
+- Coût en PT : `meta/catalog.templates` (template → id d'objet), écrit par la synchro ; un catalogue plus ancien est
+  resynchronisé au premier calcul. Coût inconnu : PT moyens absents (jamais estimés).
+- Écrits par `refreshFights` (même réponse `fight/get`) et `import-archive.js`. Rattrapage : `analyzeFights`
+  (50 derniers combats d'une version, test exclus, `fight/get` espacés de 250 ms), qui rend l'agrégat : bilan, puis
+  médiane et moyenne par indicateur pour défaites et victoires, chacune avec son échantillon.
+- Version d'un combat : `aiVersion.commit` ; les combats lancés depuis l'app n'en ont pas et forment la version
+  « inconnue ».
+- Fiche du poireau : bouton « Analyser les 50 derniers combats » (choix de la version), ligne d'indicateurs sous
+  chaque combat, section « Analyse » dans le détail. Écran Combats : même analyse par poireau (icône).

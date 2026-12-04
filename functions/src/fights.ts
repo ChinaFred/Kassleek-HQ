@@ -4,6 +4,8 @@ import { lwGet } from "./leekwars";
 import { lwAuth, LwError, NoCredentials } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
 import { requireMember, ownedDoc } from "./access";
+import { loadCostOf, safeIndicators } from "./analysis";
+import type { CostOf } from "./indicators";
 
 
 function toHttps(e: any): HttpsError {
@@ -177,11 +179,21 @@ export const refreshFights = onCall(async (req) => {
   const mine = await db.collection("accounts").where("ownerUid", "==", uid).get();
   const ourFarmers = new Set(mine.docs.map((d) => d.get("farmerId") as number));
   let done = 0;
+  let costOf: CostOf | null = null;
   for (const doc of pending.docs) {
     try {
       const f = await lwGet<any>(`fight/get/${doc.id}`);
       if (f.status !== 2) continue; // 2 : combat terminé
-      await doc.ref.set({ ...summarizeFight(f, ourFarmers), status: "done", doneAt: FieldValue.serverTimestamp() }, { merge: true });
+      const summary = summarizeFight(f, ourFarmers);
+      // Indicateurs (J8) calculés sur la même réponse : pas d'appel en plus. Leur échec ne bloque pas le résumé.
+      let indicators = null;
+      try {
+        costOf ??= await loadCostOf();
+        indicators = safeIndicators(f, summary.usNames, costOf);
+      } catch (e: any) {
+        console.error(`Combat ${doc.id} : catalogue des coûts illisible`, e?.message ?? e);
+      }
+      await doc.ref.set({ ...summary, indicators, status: "done", doneAt: FieldValue.serverTimestamp() }, { merge: true });
       done++;
     } catch (e: any) {
       console.error(`Combat ${doc.id} illisible`, e?.message);

@@ -9,6 +9,7 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
+import '../combats/indicateurs.dart';
 import 'caracteristiques.dart';
 import 'item_detail.dart';
 
@@ -254,6 +255,14 @@ class _PoireauPageState extends State<PoireauPage> {
                       ),
                     ),
                   _Titre('Derniers combats'),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: AnalyseBouton(
+                      leekId: widget.leekId,
+                      leekName: l['name'] as String,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   _DerniersCombats(leekName: l['name'] as String),
                 ];
                 return ListView(
@@ -626,7 +635,12 @@ class _DerniersCombatsState extends State<_DerniersCombats> {
         if (docs.isEmpty) {
           return const EtatVide('Aucun combat enregistré.');
         }
-        return Column(children: [for (final d in docs) FightTile(d.data())]);
+        return Column(
+          children: [
+            for (final d in docs)
+              FightTile(d.data(), leekName: widget.leekName),
+          ],
+        );
       },
     );
   }

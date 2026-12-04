@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/access.dart';
 import '../../core/etats.dart';
@@ -8,21 +9,29 @@ import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
 
-/// Profil (poids du livre) et répliques de l'IA d'un poireau (J11), lus dans le dépôt d'IA de l'éleveur
-/// (`leekAiSettings`). L'éleveur modifie dans l'app ; « Demander ce changement » ouvre une issue dans le dépôt
-/// (`requestAiChange`) : rien n'est écrit dans le code. Lecture à l'affichage.
-class ReglagesIa extends StatefulWidget {
-  const ReglagesIa({super.key, required this.leek});
+/// Page « IA de `nom` » (J11) : profil (poids du livre) et répliques de l'IA d'un poireau, lus à l'ouverture dans
+/// le dépôt d'IA de l'éleveur (`leekAiSettings`). L'éleveur modifie dans l'app ; « Demander ce changement » ouvre
+/// un ticket (issue GitHub) par changement dans le dépôt (`requestAiChange`) : rien n'est écrit dans le code.
+/// Les changements du profil et des répliques sont gardés ici, pour une seule barre d'envoi en bas de l'écran.
+class IaPoireauPage extends StatefulWidget {
+  const IaPoireauPage({super.key, required this.leek});
   final Map<String, dynamic> leek;
 
   @override
-  State<ReglagesIa> createState() => _ReglagesIaState();
+  State<IaPoireauPage> createState() => _IaPoireauPageState();
 }
 
-class _ReglagesIaState extends State<ReglagesIa> {
+class _IaPoireauPageState extends State<IaPoireauPage> {
   Map<String, dynamic>? _data;
   Object? _error;
   bool _loading = true;
+  bool _busy = false;
+
+  /// Profil : clé du poids → niveau voulu.
+  final _wanted = <String, String>{};
+
+  /// Répliques : nom du tableau → lignes voulues.
+  final _edited = <String, List<String>>{};
 
   int get _leekId => widget.leek['id'] as int;
 
@@ -58,99 +67,257 @@ class _ReglagesIaState extends State<ReglagesIa> {
     }
   }
 
+  List<Map> get _weights => ((_data?['weights'] as List?) ?? []).cast();
+  List<Map> get _speeches => ((_data?['speeches'] as List?) ?? []).cast();
+
+  List<String> _original(String array) =>
+      ((_speeches.where((s) => s['name'] == array).firstOrNull?['lines']
+                  as List?) ??
+              const [])
+          .map((l) => '$l')
+          .toList();
+
+  /// Poids réellement changés : clé → niveau voulu.
+  Map<String, String> get _poids => {
+    for (final w in _weights)
+      if (_wanted[w['key']] != null && _wanted[w['key']] != w['level'])
+        w['key'] as String: _wanted[w['key']]!,
+  };
+
+  /// Tableaux de répliques réellement changés : nom → lignes voulues.
+  Map<String, List<String>> get _tableaux => {
+    for (final e in _edited.entries)
+      if (e.value.join('\n') != _original(e.key).join('\n')) e.key: e.value,
+  };
+
+  void _toutAnnuler() => setState(() {
+    _wanted.clear();
+    _edited.clear();
+  });
+
+  /// Un ticket pour le profil, un par tableau de répliques changé, après une seule confirmation.
+  Future<void> _envoyer() async {
+    final poids = _poids;
+    final tableaux = _tableaux;
+    final demandes = <(String?, Map<String, dynamic>, String)>[
+      if (poids.isNotEmpty)
+        (
+          null,
+          {'leekId': _leekId, 'kind': 'profil', 'weights': poids},
+          'Profil : ${poids.entries.map((e) => '${e.key} → ${e.value}').join(', ')}',
+        ),
+      for (final t in tableaux.entries)
+        (
+          t.key,
+          {
+            'leekId': _leekId,
+            'kind': 'speech',
+            'array': t.key,
+            'lines': t.value,
+          },
+          _resumeTableau(t.key, t.value),
+        ),
+    ];
+    if (demandes.isEmpty) return;
+    setState(() => _busy = true);
+    final ouverts = await _demander(context, [
+      for (final d in demandes) (d.$2, d.$3),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      for (final i in ouverts) {
+        final tableau = demandes[i].$1;
+        if (tableau == null) {
+          _wanted.clear();
+        } else {
+          _edited.remove(tableau);
+        }
+      }
+    });
+    if (ouverts.isNotEmpty) _load();
+  }
+
+  String _resumeTableau(String array, List<String> lines) {
+    final original = _original(array);
+    final added = lines.where((l) => !original.contains(l)).length;
+    final removed = original.where((l) => !lines.contains(l)).length;
+    final label =
+        _speeches.where((s) => s['name'] == array).firstOrNull?['label'] ??
+        array;
+    return 'Répliques « $label » : $added ligne(s) ajoutée(s) ou modifiée(s), $removed retirée(s)';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (_loading) {
-      return const EtatChargement(message: 'Lecture du dépôt d\'IA…');
-    }
-    if (_error != null) {
-      return EtatErreur(
-        'Dépôt d\'IA illisible.',
-        detail: _error,
-        onRetry: _load,
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Lus dans ton dépôt d\'IA ; un changement devient une issue.',
-          style: theme.textTheme.bodyMedium,
+    final leek = widget.leek;
+    final nPoids = _poids.length;
+    final nTableaux = _tableaux.length;
+    final n = nPoids + nTableaux;
+    Widget section(String titre, Widget child) => Card(
+      child: ExpansionTile(
+        title: Text(titre),
+        shape: const Border(),
+        collapsedShape: const Border(),
+        // Garde l'éditeur (tableau choisi, écriture en cours) quand la section se replie.
+        maintainState: true,
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [child],
+      ),
+    );
+    return Scaffold(
+      appBar: AppBar(
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('IA de ${leek['name']}'),
+            Text(
+              '${leek['farmerName']}${leek['teamName'] == null ? '' : ' · équipe ${leek['teamName']}'}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
         ),
-        Text(
-          '${_data!['repo']} · ${_data!['bookPath'] ?? 'aucun livre pour ce poireau'}',
-          style: theme.textTheme.bodySmall,
-        ),
-        const SizedBox(height: 8),
-        if (_data!['bookPath'] != null)
-          _Profil(leekId: _leekId, data: _data!, onSent: _load),
-        const SizedBox(height: 12),
-        _Repliques(
-          leekId: _leekId,
-          leekName: '${widget.leek['name']}',
-          data: _data!,
-          onSent: _load,
-        ),
-        const SizedBox(height: 12),
-        _Demandes(leekId: _leekId),
-      ],
+        actions: const [MenuCompte()],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: largeurLectureMax),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Lus dans ton dépôt d\'IA ; un changement devient un ticket.',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  if (_loading)
+                    const EtatChargement(message: 'Lecture du dépôt d\'IA…')
+                  else if (_error != null)
+                    EtatErreur(
+                      'Dépôt d\'IA illisible.',
+                      detail: _error,
+                      onRetry: _load,
+                    )
+                  else if (_data != null) ...[
+                    Text(
+                      '${_data!['repo']} · ${_data!['bookPath'] ?? 'aucun livre pour ce poireau'}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    if (_data!['bookPath'] != null)
+                      section(
+                        'Profil (poids du livre)${nPoids > 0 ? ' ($nPoids modifiés)' : ''}',
+                        _Profil(
+                          weights: _weights,
+                          groups: ((_data!['groups'] as List?) ?? [])
+                              .cast<Map>(),
+                          wanted: _wanted,
+                          busy: _busy,
+                          onChanged: (key, level) =>
+                              setState(() => _wanted[key] = level),
+                        ),
+                      ),
+                    section(
+                      'Répliques${nTableaux > 0 ? ' ($nTableaux tableaux modifiés)' : ''}',
+                      _Repliques(
+                        leekId: _leekId,
+                        leekName: '${leek['name']}',
+                        speeches: _speeches,
+                        edited: _edited,
+                        busy: _busy,
+                        onSet: (array, lines) => setState(() {
+                          if (lines == null ||
+                              lines.join('\n') == _original(array).join('\n')) {
+                            _edited.remove(array);
+                          } else {
+                            _edited[array] = lines;
+                          }
+                        }),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  Text(
+                    'Tickets ouverts',
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  _Tickets(leekId: _leekId),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: n == 0
+          ? null
+          : Material(
+              color: theme.colorScheme.surfaceContainer,
+              elevation: 3,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 8,
+                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      TextButton(
+                        onPressed: _busy ? null : _toutAnnuler,
+                        child: const Text('Tout annuler'),
+                      ),
+                      FilledButton.icon(
+                        icon: _busy
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.send),
+                        label: Text('Demander ce changement ($n)'),
+                        onPressed: _busy ? null : _envoyer,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
     );
   }
 }
 
-/// Page « IA de `nom` » ouverte depuis la fiche du poireau : profil et répliques, lus à l'ouverture.
-class IaPoireauPage extends StatelessWidget {
-  const IaPoireauPage({super.key, required this.leek});
-  final Map<String, dynamic> leek;
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('IA de ${leek['name']}'),
-          Text(
-            '${leek['farmerName']}${leek['teamName'] == null ? '' : ' · équipe ${leek['teamName']}'}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-      ),
-      actions: const [MenuCompte()],
-    ),
-    body: ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: largeurLectureMax),
-            child: ReglagesIa(leek: leek),
-          ),
-        ),
-      ],
-    ),
-  );
-}
-
-/// Envoie une demande de changement (issue) après confirmation ; rend vrai si l'issue est ouverte.
-Future<bool> _demander(
+/// Confirme puis ouvre un ticket par demande `(payload, résumé)` ; rend les indices des tickets ouverts.
+Future<List<int>> _demander(
   BuildContext context,
-  Map<String, dynamic> payload,
-  String resume,
+  List<(Map<String, dynamic>, String)> demandes,
 ) async {
   final note = TextEditingController();
+  final un = demandes.length == 1;
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
-      title: const Text('Ouvrir une issue ?'),
+      title: Text(
+        un ? 'Ouvrir un ticket ?' : 'Ouvrir ${demandes.length} tickets ?',
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '$resume\n\nL\'issue est ouverte dans ton dépôt d\'IA. Le code ne change qu\'une fois l\'issue traitée et '
-            'la version déployée.',
+            '${demandes.map((d) => d.$2).join('\n')}\n\n'
+            '${un ? 'Le ticket est ouvert' : 'Les tickets sont ouverts'} dans ton dépôt d\'IA. Le code ne change '
+            'qu\'une fois le ticket traité et la version déployée.',
           ),
           const SizedBox(height: 8),
           TextField(
@@ -171,172 +338,149 @@ Future<bool> _demander(
         ),
         FilledButton(
           onPressed: () => Navigator.pop(ctx, true),
-          child: const Text('Ouvrir l\'issue'),
+          child: Text(un ? 'Ouvrir le ticket' : 'Ouvrir les tickets'),
         ),
       ],
     ),
   );
-  if (ok != true || !context.mounted) return false;
+  if (ok != true || !context.mounted) return const [];
   final messenger = ScaffoldMessenger.of(context);
-  try {
-    final r = await callServer('requestAiChange', {
-      ...payload,
-      'note': note.text,
-    });
+  final ouverts = <int>[];
+  final numeros = <Object?>[];
+  for (final (i, d) in demandes.indexed) {
+    try {
+      final r = await callServer('requestAiChange', {
+        ...d.$1,
+        'note': note.text,
+      });
+      ouverts.add(i);
+      numeros.add(r is Map ? r['number'] : '?');
+    } on ServerException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('${d.$2} : ${e.message}')));
+    } catch (e) {
+      debugPrint('requestAiChange : $e');
+      messenger.showSnackBar(
+        SnackBar(content: Text('${d.$2} : envoi impossible, réessaie.')),
+      );
+    }
+  }
+  if (numeros.isNotEmpty) {
     messenger.showSnackBar(
       SnackBar(
-        content: Text('Issue n° ${(r as Map)['number']} ouverte.'),
+        content: Text(
+          numeros.length == 1
+              ? 'Ticket n° ${numeros.first} ouvert.'
+              : 'Tickets n° ${numeros.join(', ')} ouverts.',
+        ),
         duration: const Duration(seconds: 6),
       ),
     );
-    return true;
-  } on ServerException catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    return false;
   }
+  return ouverts;
 }
 
-/// Poids du profil, chacun avec ses niveaux nommés (`WeightLevels.ts`) ; les poids changés sont marqués.
-class _Profil extends StatefulWidget {
+/// Poids du profil, chacun avec ses niveaux nommés (`WeightLevels.ts`) et leur explication ; les poids changés sont
+/// marqués. Le dépôt ne donne pas de libellé lisible : le nom de code reste le titre, l'explication est dessous.
+class _Profil extends StatelessWidget {
   const _Profil({
-    required this.leekId,
-    required this.data,
-    required this.onSent,
+    required this.weights,
+    required this.groups,
+    required this.wanted,
+    required this.busy,
+    required this.onChanged,
   });
-  final int leekId;
-  final Map<String, dynamic> data;
-  final VoidCallback onSent;
+  final List<Map> weights;
+  final List<Map> groups;
+  final Map<String, String> wanted;
+  final bool busy;
+  final void Function(String key, String level) onChanged;
 
-  @override
-  State<_Profil> createState() => _ProfilState();
-}
-
-class _ProfilState extends State<_Profil> {
-  final _wanted = <String, String>{};
-  bool _busy = false;
-
-  List<Map> get _weights => ((widget.data['weights'] as List?) ?? []).cast();
-  Map<String, Map> get _groups => {
-    for (final g in ((widget.data['groups'] as List?) ?? []).cast<Map>())
-      g['name'] as String: g,
-  };
-
-  String _num(Object? v) => '$v'.replaceAll('.', ',');
+  static String _num(Object? v) => '$v'.replaceAll('.', ',');
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final changed = {
-      for (final w in _weights)
-        if (_wanted[w['key']] != null && _wanted[w['key']] != w['level'])
-          w['key'] as String: _wanted[w['key']]!,
-    };
+    final small = theme.textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    final byName = {for (final g in groups) g['name']: g};
+    if (weights.isEmpty) {
+      return const Text('Aucun poids lisible dans le livre de ce poireau.');
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Profil (poids du livre)', style: theme.textTheme.titleSmall),
-        for (final w in _weights)
+        for (final w in weights)
           Builder(
             builder: (_) {
-              final group = _groups[w['group']];
+              final key = w['key'] as String;
+              final group = byName[w['group']];
               final levels = ((group?['levels'] as List?) ?? []).cast<Map>();
-              final current = _wanted[w['key']] ?? w['level'] as String?;
+              final current = wanted[key] ?? w['level'] as String?;
               final level = levels
                   .where((l) => l['name'] == current)
                   .firstOrNull;
-              final isChanged = changed.containsKey(w['key']);
+              final isChanged =
+                  wanted[key] != null && wanted[key] != w['level'];
+              final groupDoc = '${group?['doc'] ?? ''}'.trim();
+              final levelDoc = '${level?['doc'] ?? ''}'.trim();
               return Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Row(
+                padding: const EdgeInsets.only(top: 12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Expanded(
-                      flex: 2,
-                      child: Tooltip(
-                        message: '${group?['doc'] ?? ''}',
-                        triggerMode: TooltipTriggerMode.tap,
-                        showDuration: const Duration(seconds: 8),
-                        child: Text(
-                          '${w['key']}',
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontWeight: isChanged ? FontWeight.bold : null,
-                            color: isChanged ? scheme.primary : null,
+                    Row(
+                      children: [
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            key,
+                            style: TextStyle(
+                              fontFamily: 'monospace',
+                              fontWeight: isChanged ? FontWeight.bold : null,
+                              color: isChanged
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
                           ),
                         ),
+                        Expanded(
+                          flex: 3,
+                          child: levels.isEmpty || current == null
+                              ? Text(
+                                  '${w['level'] ?? w['value']} (non modifiable)',
+                                )
+                              : DropdownButton<String>(
+                                  isExpanded: true,
+                                  value: current,
+                                  onChanged: busy
+                                      ? null
+                                      : (v) => onChanged(key, v!),
+                                  items: [
+                                    for (final l in levels)
+                                      DropdownMenuItem(
+                                        value: l['name'] as String,
+                                        child: Text(
+                                          '${l['name']} (${_num(l['value'])})',
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                        ),
+                      ],
+                    ),
+                    if (levelDoc.isNotEmpty)
+                      Text(
+                        '$current : $levelDoc',
+                        style: theme.textTheme.bodySmall,
                       ),
-                    ),
-                    Expanded(
-                      flex: 3,
-                      child: levels.isEmpty || current == null
-                          ? Text('${w['level'] ?? w['value']} (non modifiable)')
-                          : Tooltip(
-                              message: '${level?['doc'] ?? ''}',
-                              child: DropdownButton<String>(
-                                isExpanded: true,
-                                value: current,
-                                onChanged: _busy
-                                    ? null
-                                    : (v) => setState(
-                                        () => _wanted[w['key'] as String] = v!,
-                                      ),
-                                items: [
-                                  for (final l in levels)
-                                    DropdownMenuItem(
-                                      value: l['name'] as String,
-                                      child: Text(
-                                        '${l['name']} (${_num(l['value'])})',
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                    ),
+                    if (groupDoc.isNotEmpty) Text(groupDoc, style: small),
                   ],
                 ),
               );
             },
-          ),
-        if (changed.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              children: [
-                TextButton(
-                  onPressed: _busy ? null : () => setState(_wanted.clear),
-                  child: const Text('Tout annuler'),
-                ),
-                FilledButton.icon(
-                  icon: const Icon(Icons.send),
-                  label: Text('Demander ce changement (${changed.length})'),
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          setState(() => _busy = true);
-                          final ok = await _demander(
-                            context,
-                            {
-                              'leekId': widget.leekId,
-                              'kind': 'profil',
-                              'weights': changed,
-                            },
-                            changed.entries
-                                .map((e) => '${e.key} → ${e.value}')
-                                .join('\n'),
-                          );
-                          if (!mounted) return;
-                          setState(() {
-                            _busy = false;
-                            if (ok) _wanted.clear();
-                          });
-                          if (ok) widget.onSent();
-                        },
-                ),
-              ],
-            ),
           ),
       ],
     );
@@ -344,18 +488,25 @@ class _ProfilState extends State<_Profil> {
 }
 
 /// Répliques d'un tableau de `Speeches.ts` : ajouter, modifier, supprimer une ligne, ou demander un texte
-/// thématique de x lignes à Claude (à ajouter ou à mettre à la place), puis demander le changement.
+/// thématique de x lignes à Claude (à ajouter ou à mettre à la place). Les lignes voulues sont gardées par la
+/// page (`edited`, `onSet`), qui envoie le changement.
 class _Repliques extends StatefulWidget {
   const _Repliques({
     required this.leekId,
     required this.leekName,
-    required this.data,
-    required this.onSent,
+    required this.speeches,
+    required this.edited,
+    required this.busy,
+    required this.onSet,
   });
   final int leekId;
   final String leekName;
-  final Map<String, dynamic> data;
-  final VoidCallback onSent;
+  final List<Map> speeches;
+  final Map<String, List<String>> edited;
+  final bool busy;
+
+  /// Nouvelles lignes d'un tableau ; null : revenir à celles du dépôt.
+  final void Function(String array, List<String>? lines) onSet;
 
   @override
   State<_Repliques> createState() => _RepliquesState();
@@ -363,22 +514,18 @@ class _Repliques extends StatefulWidget {
 
 class _RepliquesState extends State<_Repliques> {
   String? _array;
+  bool _writing = false;
 
-  /// Lignes en cours d'édition, par tableau ; absent : celles du dépôt.
-  final _edited = <String, List<String>>{};
-  bool _busy = false;
-
-  List<Map> get _speeches =>
-      ((widget.data['speeches'] as List?) ?? []).cast<Map>();
+  bool get _busy => widget.busy || _writing;
+  List<Map> get _speeches => widget.speeches;
   Map get _sp =>
       _speeches.where((s) => s['name'] == _array).firstOrNull ??
       _speeches.first;
   List<String> get _original =>
       ((_sp['lines'] as List?) ?? []).map((l) => '$l').toList();
-  List<String> get _lines => _edited[_sp['name']] ?? _original;
+  List<String> get _lines => widget.edited[_sp['name']] ?? _original;
 
-  void _set(List<String> lines) =>
-      setState(() => _edited[_sp['name'] as String] = lines);
+  void _set(List<String> lines) => widget.onSet(_sp['name'] as String, lines);
 
   Future<String?> _editLine(String initial) async {
     final c = TextEditingController(text: initial);
@@ -399,7 +546,7 @@ class _RepliquesState extends State<_Repliques> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, c.text.trim()),
-            child: const Text('OK'),
+            child: const Text('Enregistrer la ligne'),
           ),
         ],
       ),
@@ -476,7 +623,7 @@ class _RepliquesState extends State<_Repliques> {
       ok: 'Écrire',
     );
     if (!ok || !mounted) return;
-    setState(() => _busy = true);
+    setState(() => _writing = true);
     try {
       final r = await callServer('themedSpeech', {
         'leekId': widget.leekId,
@@ -486,18 +633,32 @@ class _RepliquesState extends State<_Repliques> {
       }, const Duration(minutes: 2));
       final lines = ((r as Map)['lines'] as List).map((l) => '$l').toList();
       if (!mounted) return;
-      _set(replace ? lines : [..._lines, ...lines]);
+      final tout = replace ? lines : [..._lines, ...lines];
+      if (tout.length > 60) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              '60 lignes au plus : les lignes en trop sont ignorées.',
+            ),
+          ),
+        );
+      }
+      _set(tout.take(60).toList());
     } on ServerException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      debugPrint('themedSpeech : $e');
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Réponse illisible, réessaie.')),
+      );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _writing = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
+    final scheme = Theme.of(context).colorScheme;
     if (_speeches.isEmpty) {
       return const Text('Aucun tableau de répliques lisible dans Speeches.ts.');
     }
@@ -507,7 +668,6 @@ class _RepliquesState extends State<_Repliques> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Répliques', style: theme.textTheme.titleSmall),
         DropdownButton<String>(
           isExpanded: true,
           value: _sp['name'] as String,
@@ -517,7 +677,8 @@ class _RepliquesState extends State<_Repliques> {
               DropdownMenuItem(
                 value: s['name'] as String,
                 child: Text(
-                  '${s['label']}${s['shared'] == true ? ' (commun à plusieurs poireaux)' : ''} · '
+                  '${widget.edited.containsKey(s['name']) ? '• ' : ''}${s['label']}'
+                  '${s['shared'] == true ? ' (commun à plusieurs poireaux)' : ''} · '
                   '${(s['lines'] as List).length} lignes',
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -569,6 +730,13 @@ class _RepliquesState extends State<_Repliques> {
           runSpacing: 6,
           alignment: WrapAlignment.end,
           children: [
+            if (dirty)
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => widget.onSet(_sp['name'] as String, null),
+                child: const Text('Annuler ce tableau'),
+              ),
             TextButton.icon(
               icon: const Icon(Icons.add),
               label: const Text('Ajouter une ligne'),
@@ -581,49 +749,9 @@ class _RepliquesState extends State<_Repliques> {
             ),
             TextButton.icon(
               icon: const Icon(Icons.auto_awesome),
-              label: Text(_busy ? 'Écriture…' : 'Texte thématique…'),
+              label: Text(_writing ? 'Écriture…' : 'Texte thématique…'),
               onPressed: _busy ? null : _theme,
             ),
-            if (dirty) ...[
-              TextButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() => _edited.remove(_sp['name'])),
-                child: const Text('Tout annuler'),
-              ),
-              FilledButton.icon(
-                icon: const Icon(Icons.send),
-                label: const Text('Demander ce changement'),
-                onPressed: _busy
-                    ? null
-                    : () async {
-                        final added = lines
-                            .where((l) => !original.contains(l))
-                            .length;
-                        final removed = original
-                            .where((l) => !lines.contains(l))
-                            .length;
-                        setState(() => _busy = true);
-                        final name = _sp['name'] as String;
-                        final ok = await _demander(
-                          context,
-                          {
-                            'leekId': widget.leekId,
-                            'kind': 'speech',
-                            'array': name,
-                            'lines': lines,
-                          },
-                          '${_sp['label']} : $added ligne(s) ajoutée(s) ou modifiée(s), $removed retirée(s).',
-                        );
-                        if (!mounted) return;
-                        setState(() {
-                          _busy = false;
-                          if (ok) _edited.remove(name);
-                        });
-                        if (ok) widget.onSent();
-                      },
-              ),
-            ],
           ],
         ),
       ],
@@ -631,9 +759,113 @@ class _RepliquesState extends State<_Repliques> {
   }
 }
 
-/// Demandes déjà ouvertes pour ce poireau (`aiRequests`), la plus récente en premier.
-class _Demandes extends StatelessWidget {
-  const _Demandes({required this.leekId});
+/// Origine d'un ticket (`aiRequests.kind`) : écrit par `requestAiChange` ou par la revue des combats.
+String _origine(Object? kind) => switch (kind) {
+  'profil' => 'Profil',
+  'speech' => 'Répliques',
+  'revue-ia' => 'Revue des combats · code de l\'IA',
+  'revue-profil' => 'Revue des combats · profil',
+  final String k when k.startsWith('revue') => 'Revue des combats',
+  _ => '$kind',
+};
+
+List<QueryDocumentSnapshot<Map<String, dynamic>>> _parDate(
+  List<QueryDocumentSnapshot<Map<String, dynamic>>> docs,
+) => [...docs]
+  ..sort(
+    (a, b) =>
+        ((b.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0)
+            .compareTo(
+              (a.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ??
+                  0,
+            ),
+  );
+
+/// Tickets déjà ouverts pour ce poireau (`aiRequests`), le plus récent en premier ; un appui ouvre l'issue GitHub.
+/// Indépendant de la lecture du dépôt.
+class _Tickets extends StatefulWidget {
+  const _Tickets({required this.leekId});
+  final int leekId;
+
+  @override
+  State<_Tickets> createState() => _TicketsState();
+}
+
+class _TicketsState extends State<_Tickets> {
+  int _essai = 0;
+
+  Future<void> _ouvrir(String url) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final uri = Uri.tryParse(url);
+    // Seuls les liens GitHub en https s'ouvrent.
+    final ok =
+        uri != null &&
+        uri.scheme == 'https' &&
+        uri.host == 'github.com' &&
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+    if (!ok) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Impossible d\'ouvrir le ticket.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    key: ValueKey(_essai),
+    stream: mine('aiRequests')
+        .where('leekId', isEqualTo: widget.leekId)
+        .snapshots(),
+    builder: (context, snap) {
+      if (snap.hasError) {
+        return EtatErreur(
+          'Tickets illisibles.',
+          detail: snap.error,
+          onRetry: () => setState(() => _essai++),
+        );
+      }
+      if (!snap.hasData) return const EtatChargement();
+      final docs = _parDate(snap.data!.docs);
+      if (docs.isEmpty) {
+        return const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text('Aucun ticket ouvert pour ce poireau.'),
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final d in docs)
+            Builder(
+              builder: (_) {
+                final t = d.data();
+                final url = t['issueUrl'] as String?;
+                final date = (t['createdAt'] as Timestamp?)?.toDate().toLocal();
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${t['title'] ?? ''}'),
+                  subtitle: Text(
+                    [
+                      'n° ${t['issueNumber']}',
+                      _origine(t['kind']),
+                      if (date != null)
+                        '${date.day}/${date.month}/${date.year}',
+                    ].join(' · '),
+                  ),
+                  trailing: url == null ? null : const Icon(Icons.open_in_new),
+                  onTap: url == null ? null : () => _ouvrir(url),
+                );
+              },
+            ),
+        ],
+      );
+    },
+  );
+}
+
+/// Résumé pour la fiche du poireau : nombre de tickets ouverts pour son IA.
+class ResumeIa extends StatelessWidget {
+  const ResumeIa({super.key, required this.leekId});
   final int leekId;
 
   @override
@@ -641,36 +873,17 @@ class _Demandes extends StatelessWidget {
     stream: mine('aiRequests').where('leekId', isEqualTo: leekId).snapshots(),
     builder: (context, snap) {
       if (snap.hasError) {
-        return EtatErreur('Demandes illisibles.', detail: snap.error);
-      }
-      final docs = [...?snap.data?.docs]
-        ..sort(
-          (a, b) =>
-              ((b.data()['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ??
-                      0)
-                  .compareTo(
-                    (a.data()['createdAt'] as Timestamp?)
-                            ?.millisecondsSinceEpoch ??
-                        0,
-                  ),
+        debugPrint('Résumé des tickets illisible : ${snap.error}');
+        return Text(
+          'Tickets illisibles : ouvre la page pour le détail.',
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
         );
-      if (docs.isEmpty) return const SizedBox.shrink();
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Demandes ouvertes',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          for (final d in docs.take(10))
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: SelectableText(
-                '#${d.data()['issueNumber']} · ${d.data()['title']}\n${d.data()['issueUrl']}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-        ],
+      }
+      final n = snap.data?.docs.length ?? 0;
+      return Text(
+        n == 0
+            ? 'Lu dans ton dépôt d\'IA'
+            : 'Lu dans ton dépôt d\'IA · $n ticket${n > 1 ? 's' : ''} ouvert${n > 1 ? 's' : ''}',
       );
     },
   );

@@ -182,8 +182,9 @@ class _PoireauPageState extends State<PoireauPage> {
     String kind,
     Map<String, dynamic> leek,
     Map<String, dynamic>? account,
-    Map<String, dynamic> cat,
-  ) async {
+    Map<String, dynamic> cat, {
+    required bool chargement,
+  }) async {
     final list = kind == 'weapon' ? 'weapons' : 'chips';
     final inv = List<Map<String, dynamic>>.from(
       (account?['inventory']?[list] as List?) ?? const [],
@@ -209,7 +210,7 @@ class _PoireauPageState extends State<PoireauPage> {
               Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
-                  error ?? 'Aucun objet libre de ce type dans l\'inventaire du compte.',
+                  chargement ? 'Inventaire en cours de chargement…' : error ?? 'Aucun objet libre de ce type dans l\'inventaire du compte.',
                 ),
               ),
               buy,
@@ -322,6 +323,7 @@ class _PoireauPageState extends State<PoireauPage> {
                 final wide =
                     MediaQuery.sizeOf(context).width >= largeurDeuxColonnes;
                 final invError = account?['inventoryError'] as String?;
+                final chargement = !accSnap.hasData && !accSnap.hasError;
 
                 final entete = [
                   _Entete(leek: l),
@@ -331,6 +333,12 @@ class _PoireauPageState extends State<PoireauPage> {
                   const SizedBox(height: 16),
                 ];
                 final equipement = [
+                  if (accSnap.hasError)
+                    EtatErreur(
+                      'Lecture du compte impossible : inventaire inconnu.',
+                      detail: accSnap.error,
+                      onRetry: () => setState(() => _essai++),
+                    ),
                   if (invError != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -349,7 +357,13 @@ class _PoireauPageState extends State<PoireauPage> {
                         leek: l,
                         cat: cat,
                         busy: busy,
-                        onAdd: () => _pick(kind, l, account, cat),
+                        onAdd: () => _pick(
+                          kind,
+                          l,
+                          account,
+                          cat,
+                          chargement: chargement,
+                        ),
                         onRemove: (item, name) =>
                             _remove(kind, item, name, l['farmerId'] as int),
                       ),
@@ -435,9 +449,7 @@ class _AllerPlusLoin extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.tips_and_updates_outlined),
               title: const Text('Recommandations'),
-              subtitle: const Text(
-                'Conseils de Claude : équipement et capital',
-              ),
+              subtitle: ResumeRecommandations(leekId: leek['id'] as int),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _ouvrir(context, RecommandationsPage(leek: leek)),
             ),
@@ -445,7 +457,7 @@ class _AllerPlusLoin extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.tune),
               title: const Text('Profil et répliques de l\'IA'),
-              subtitle: const Text('Lu dans ton dépôt d\'IA'),
+              subtitle: ResumeIa(leekId: leek['id'] as int),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => _ouvrir(context, IaPoireauPage(leek: leek)),
             ),
@@ -609,23 +621,22 @@ class _Equipement extends StatelessWidget {
                         (cat['${kind}_${it['template']}'] as Map?)?['name']
                             as String? ??
                         '#${it['template']}';
+                    final label = itemLabel(
+                      cat['${kind}_${it['template']}'] as Map?,
+                      it['template'],
+                    );
                     void detail() => showItemDetail(
                       context,
                       kind: kind,
                       template: it['template'] as int,
                       stats: (leek['stats'] as Map?) ?? const {},
                       farmerId: leek['farmerId'] as int?,
-                    );
-                    final label = itemLabel(
-                      cat['${kind}_${it['template']}'] as Map?,
-                      it['template'],
+                      onRemove: busy ? null : () => onRemove(it, label),
                     );
                     return _Case(
                       label: label,
-                      tooltip: 'Retirer $label',
+                      tooltip: 'Détail de $label',
                       onTap: detail,
-                      onInfo: detail,
-                      onRemove: busy ? null : () => onRemove(it, label),
                       child: ItemImage(kind: kind, name: name, size: 48),
                     );
                   },
@@ -650,104 +661,46 @@ class _Equipement extends StatelessWidget {
   }
 }
 
-/// Case d'équipement : 56 px carrés, nom dessous. Un objet porté a un bouton de retrait dans son coin.
+/// Case d'équipement : 56 px carrés, nom dessous. Appui : fiche de l'objet (qui porte « Retirer »), ou choix
+/// d'un objet pour une case vide.
 class _Case extends StatelessWidget {
   const _Case({
     required this.label,
     required this.tooltip,
     required this.child,
     this.onTap,
-    this.onInfo,
-    this.onRemove,
   });
   final String label;
   final String tooltip;
   final Widget child;
   final VoidCallback? onTap;
-  final VoidCallback? onRemove;
-  final VoidCallback? onInfo;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final empty = onRemove == null && label.isEmpty;
+    final empty = label.isEmpty;
     return SizedBox(
       width: 72,
       child: Column(
         children: [
-          Stack(
-            clipBehavior: Clip.none,
-            children: [
-              Tooltip(
-                message: tooltip,
-                child: InkWell(
-                  onTap: onTap,
-                  child: Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: empty
-                          ? scheme.surfaceContainerLowest
-                          : scheme.surface,
-                      border: Border.all(
-                        color: empty ? scheme.outlineVariant : scheme.outline,
-                        width: 1.5,
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: child,
+          Tooltip(
+            message: tooltip,
+            child: InkWell(
+              onTap: onTap,
+              child: Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: empty ? scheme.surfaceContainerLowest : scheme.surface,
+                  border: Border.all(
+                    color: empty ? scheme.outlineVariant : scheme.outline,
+                    width: 1.5,
                   ),
                 ),
+                alignment: Alignment.center,
+                child: child,
               ),
-              if (label.isNotEmpty)
-                Positioned(
-                  top: -6,
-                  right: -6,
-                  child: Material(
-                    color: scheme.surfaceContainerHigh,
-                    shape: Border.all(color: scheme.outline),
-                    child: InkWell(
-                      onTap: onRemove,
-                      child: Tooltip(
-                        message: tooltip,
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(
-                            Icons.close,
-                            size: 14,
-                            color: onRemove == null
-                                ? scheme.onSurfaceVariant
-                                : scheme.error,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              if (onInfo != null)
-                Positioned(
-                  bottom: -6,
-                  right: -6,
-                  child: Material(
-                    color: scheme.surfaceContainerHigh,
-                    shape: Border.all(color: scheme.outline),
-                    child: InkWell(
-                      onTap: onInfo,
-                      child: Tooltip(
-                        message: 'Détail de $label',
-                        child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(
-                            Icons.info_outline,
-                            size: 14,
-                            color: scheme.primary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
           const SizedBox(height: 4),
           Text(

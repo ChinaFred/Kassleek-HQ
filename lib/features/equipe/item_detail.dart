@@ -110,13 +110,14 @@ const _critical = 1.3;
 const _raw = {31, 32, 37, 38, 39, 40, 41, 42, 44, 52, 54, 57};
 
 /// Ouvre la fiche d'un objet : coût, portée, effets, et valeur de chaque effet selon les caractéristiques
-/// du poireau, modifiables pour simuler.
+/// du poireau, modifiables pour simuler. `onRemove` : objet équipé sur ce poireau, bouton « Retirer ».
 Future<void> showItemDetail(
   BuildContext context, {
   required String kind,
   required int template,
   required Map stats,
   int? farmerId,
+  VoidCallback? onRemove,
 }) => showDialog(
   context: context,
   builder: (_) => _ItemDetail(
@@ -124,6 +125,7 @@ Future<void> showItemDetail(
     template: template,
     stats: stats,
     farmerId: farmerId,
+    onRemove: onRemove,
   ),
 );
 
@@ -133,10 +135,14 @@ class _ItemDetail extends StatefulWidget {
     required this.template,
     required this.stats,
     this.farmerId,
+    this.onRemove,
   });
   final String kind;
   final int template;
   final Map stats;
+
+  /// Retire l'objet du poireau (fiche ouverte depuis une case équipée) ; null : pas de bouton.
+  final VoidCallback? onRemove;
 
   /// Compte qui achèterait l'objet (bouton « Acheter », J10) ; null : pas d'achat proposé.
   final int? farmerId;
@@ -255,6 +261,17 @@ class _ItemDetailState extends State<_ItemDetail> {
                 ),
         ),
         actions: [
+          if (widget.onRemove != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onRemove!();
+              },
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.error,
+              ),
+              child: const Text('Retirer'),
+            ),
           if (widget.farmerId != null)
             AcheterBouton(
               farmerId: widget.farmerId!,

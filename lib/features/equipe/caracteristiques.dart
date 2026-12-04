@@ -221,7 +221,6 @@ class _CaracteristiquesState extends State<Caracteristiques> {
           if (_capital > 0)
             IconButton(
               tooltip: 'Augmenter : ${statLabels[s]}',
-              visualDensity: VisualDensity.compact,
               iconSize: 18,
               isSelected: _open == s,
               icon: const Icon(Icons.add_box_outlined),

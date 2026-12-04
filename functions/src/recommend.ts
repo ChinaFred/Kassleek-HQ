@@ -6,9 +6,9 @@ import { callClaude, usageOf } from "./claude";
 import { gh, encPath, repoOf, requireRepo, LEEKWARS_GITHUB_TOKEN, type Repo } from "./github";
 
 const MAX_INPUT = 40_000;
-const KINDS_ALL = ["equipement", "profil", "config", "speech"] as const;
-const KINDS_MEMBER = ["equipement", "profil"] as const;
-const LABELS: Record<string, string> = { equipement: "Équipement", profil: "Profil (capital)", config: "Configuration de l'IA", speech: "Speechs" };
+/** Équipement et capital : recommandations de la fiche du poireau (`advice.ts`, J9). */
+const KINDS = ["config", "speech"] as const;
+const LABELS: Record<string, string> = { config: "Configuration de l'IA", speech: "Speechs" };
 
 const schema = (kinds: readonly string[]) => ({
   type: "object",
@@ -41,11 +41,8 @@ les plus utiles d'abord, en français simple et en phrases courtes. Chaque recom
 - facts : les chiffres des tableaux qui la motivent, avec le nombre de combats (moins de 20 : « fragile », pas de conclusion ferme) ;
 - hypothesis : pourquoi elle devrait aider, présenté comme une hypothèse, et comment vérifier après coup ;
 - action : ce que l'éleveur fait, concrètement ;
-- issueBody : pour config et speech, le texte d'un ticket GitHub (Markdown) que le développeur de l'IA implémentera ; sinon "".
+- issueBody : le texte d'un ticket GitHub (Markdown) que le développeur de l'IA implémentera.
 Règles par domaine :
-- equipement : seulement des objets du catalogue au niveau du poireau ; dis s'il est déjà dans l'inventaire ou à acheter ;
-  respecte le nombre d'emplacements.
-- profil : répartition du capital libre entre les caractéristiques ; s'il n'y a pas de capital libre, ne propose rien ici.
 - config : changer des poids du profil du livre (fichier *_Book.ts fourni), uniquement avec les niveaux nommés de
   WeightLevels.ts. Pas de nouvelle règle ni de seuil dans le code : le livre choisit ses actions par score, seuls les poids
   changent. issueBody donne le fichier, l'avant et l'après exacts, et le critère de réussite mesurable (taux corrigé du talent).
@@ -77,8 +74,10 @@ async function source(r: Repo, path: string): Promise<string> {
 }
 
 /**
- * Recommandations Claude pour un poireau, à partir des tableaux de l'écran Statistiques filtré sur ce poireau.
- * Tout membre : équipement et profil ; aussi configuration et speechs quand son dépôt d'IA a le livre de ce poireau. Un appel facturé sur la clé de l'appelant ; rien n'est appliqué sans décision de l'utilisateur.
+ * Recommandations Claude de configuration et de speechs pour un poireau dont le dépôt d'IA de l'appelant a le livre,
+ * à partir de tableaux de statistiques. Un appel facturé sur la clé de l'appelant ; rien n'est appliqué sans décision
+ * de l'utilisateur. Sans point d'entrée dans l'app depuis J9 (le bouton « Recommander » de Stats est retiré) : le
+ * circuit est gardé pour J11/J12.
  */
 export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
@@ -111,8 +110,8 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
       .map((i: any) => `${i.kind === "weapon" ? "arme" : "puce"} ${i.name} (niv ${i.level})`),
     statistiques: tables,
   };
-  let kinds: readonly string[] = KINDS_MEMBER;
-  // Code des IA lu dans le dépôt d'IA de l'appelant ; sans dépôt ou sans livre pour ce poireau : équipement et profil.
+  const kinds: readonly string[] = KINDS;
+  // Code des IA lu dans le dépôt d'IA de l'appelant ; sans dépôt ou sans livre pour ce poireau : rien à recommander.
   const repo = await repoOf(uid, admin);
   let codeRepo: string | null = null;
   if (repo) {
@@ -125,17 +124,18 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
           "src/Classes/Plannification/WeightLevels.ts": await source(repo, "src/Classes/Plannification/WeightLevels.ts"),
           "src/Toolbox/Speeches.ts": await source(repo, "src/Toolbox/Speeches.ts"),
         };
-        kinds = KINDS_ALL;
         codeRepo = repo.name;
       }
     } catch (e: any) {
-      console.error("Code des IA illisible", e?.code ?? e?.message); // recommandations limitées à l'équipement et au profil
+      console.error("Code des IA illisible", e?.code ?? e?.message);
     }
   }
+  if (!codeRepo) throw new HttpsError("failed-precondition", "Aucun livre de ce poireau lisible dans ton dépôt d'IA.");
   const input = JSON.stringify(context);
   if (input.length > MAX_INPUT * 2) throw new HttpsError("invalid-argument", "Trop de données pour une recommandation.");
 
   const msg = await callClaude(uid, {
+    costItem: "recommandations",
     system: SYSTEM,
     content: `Domaines autorisés : ${kinds.join(", ")}.\n\nDonnées (JSON) :\n${input}`,
     format: schema(kinds),

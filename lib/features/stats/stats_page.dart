@@ -6,7 +6,7 @@ import '../../core/etats.dart';
 import '../../core/items.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
-import '../optimisation/recommandations.dart';
+import '../reglages/cle_claude_dialog.dart';
 import 'stats.dart';
 
 /// Statistiques : % de victoire et écart au score attendu (pondéré par le talent), selon un critère au choix.
@@ -194,19 +194,6 @@ class _StatsPageState extends State<StatsPage> {
                             _dims[d]!: _rows(groupBy(fights, _key(d, cat))),
                         },
                       ),
-                      if (leek != null)
-                        Recommandations(
-                          key: ValueKey(leek),
-                          leekName: leek,
-                          tables: () => {
-                            for (final d in _dims.keys)
-                              _dims[d]!: _rows(groupBy(fights, _key(d, cat))),
-                          },
-                        )
-                      else
-                        const Text(
-                          'Choisis un poireau pour obtenir des recommandations.',
-                        ),
                       const SizedBox(height: 8),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -336,27 +323,14 @@ class _DecryptageState extends State<_Decryptage> {
   final _busy = ValueNotifier(false);
 
   Future<void> _run() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Décrypter avec Claude ?'),
-        content: Text(
-          'Envoie les tableaux de « ${widget.scope} » (tous critères) à Claude. '
-          'Un appel facturé sur ta clé Claude (quelques centimes), plafonné à 20 par jour.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Annuler'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Décrypter'),
-          ),
-        ],
-      ),
+    final ok = await confirmerAppelClaude(
+      context,
+      title: 'Décrypter avec Claude ?',
+      body:
+          'Envoie les tableaux de « ${widget.scope} » (tous critères) à Claude (quelques centimes).',
+      ok: 'Décrypter',
     );
-    if (ok != true || !mounted) return;
+    if (!ok || !mounted) return;
     _busy.value = true;
     try {
       await callServer('explainStats', {

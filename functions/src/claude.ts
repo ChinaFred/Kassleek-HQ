@@ -6,7 +6,18 @@ import { requireMember } from "./access";
 
 const MODEL = "claude-opus-5-5";
 /** Plafond d'appels facturés par jour (UTC) et par utilisateur, tous écrans confondus. */
-const DAILY_CAP = 20;
+const DAILY_CAP = 100;
+
+/**
+ * Catalogue des postes de coût : chaque appel facturé porte l'un d'eux, rangé avec sa consommation et compté par
+ * poste dans le compteur du jour (`usage/claude-{uid}-{jour}.byItem`).
+ * - decryptage-stats : « Décrypter avec Claude » (écran Statistiques) ;
+ * - recommandations : configuration et speechs (fonction `recommend`, sans point d'entrée dans l'app depuis J9) ;
+ * - recommandations-poireau : bouton « Recommandations » de la fiche du poireau, premier appel d'un fil ;
+ * - chat-poireau : question posée dans un fil de recommandations.
+ */
+export const COST_ITEMS = ["decryptage-stats", "recommandations", "recommandations-poireau", "chat-poireau"] as const;
+export type CostItem = (typeof COST_ITEMS)[number];
 /** Taille maximale des données envoyées au modèle, en caractères. */
 const MAX_INPUT = 40_000;
 
@@ -76,16 +87,28 @@ export const setClaudeKey = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
  * Entrée : `{scope, tables: {critère: lignes[]}}` calculés par l'écran Statistiques. Le résultat est rangé dans
  * `analyses` avec son poste de coût et sa consommation, pour être relu sans nouvel appel.
  */
-export const usageOf = (msg: Anthropic.Beta.BetaMessage) => ({ input: msg.usage.input_tokens, output: msg.usage.output_tokens });
+export const usageOf = (msg: Anthropic.Beta.BetaMessage) => ({
+  input: msg.usage.input_tokens, output: msg.usage.output_tokens,
+  cacheRead: msg.usage.cache_read_input_tokens ?? 0, cacheWrite: msg.usage.cache_creation_input_tokens ?? 0,
+});
 
 /**
  * Un appel facturé à Claude avec la clé de `uid` : vérifie la clé, compte l'appel dans le plafond journalier de
  * l'utilisateur (avant l'appel), traduit les erreurs et le refus, puis ajoute les jetons consommés au compteur du jour.
+ * `context` : données figées placées après le système et mises en cache (même préfixe à chaque question d'un fil).
+ * `messages` : conversation complète ; sinon `content` forme un seul message.
+ * Le compteur du jour est aussi recopié dans `users/{uid}.claudeUsage`, que l'app lit pour l'annoncer avant un appel.
  */
 export async function callClaude(
   uid: string,
-  p: { system: string; content: string; format?: Record<string, unknown>; effort?: "low" | "medium" | "high" },
+  p: {
+    costItem: CostItem; system: string; context?: string; content?: string; messages?: Anthropic.Beta.BetaMessageParam[];
+    format?: Record<string, unknown>; effort?: "low" | "medium" | "high"; maxTokens?: number;
+  },
 ): Promise<Anthropic.Beta.BetaMessage> {
+  if (!COST_ITEMS.includes(p.costItem)) throw new HttpsError("internal", `Poste de coût inconnu : ${p.costItem}`);
+  const messages = p.messages ?? (p.content ? [{ role: "user" as const, content: p.content }] : []);
+  if (!messages.length) throw new HttpsError("internal", "Aucun message pour Claude.");
   const db = getFirestore();
   const secret = (await db.doc(`userSecrets/${uid}`).get()).get("claudeKey") as string | undefined;
   if (!secret) throw new HttpsError("failed-precondition", "Aucune clé Claude : ajoute la tienne (menu ⋮ › Ma clé API Claude).");
@@ -96,19 +119,22 @@ export async function callClaude(
   await db.runTransaction(async (t) => {
     const n = ((await t.get(counter)).get("calls") as number | undefined) ?? 0;
     if (n >= DAILY_CAP) throw new HttpsError("resource-exhausted", `Plafond de ${DAILY_CAP} appels à Claude par jour atteint.`);
-    t.set(counter, { calls: n + 1, day, uid }, { merge: true });
+    t.set(counter, { calls: n + 1, day, uid, byItem: { [p.costItem]: FieldValue.increment(1) } }, { merge: true });
+    t.set(db.doc(`users/${uid}`), { claudeUsage: { day, calls: n + 1, cap: DAILY_CAP } }, { merge: true });
   });
 
   let msg: Anthropic.Beta.BetaMessage;
   try {
     msg = await api(key).beta.messages.create({
       model: MODEL,
-      max_tokens: 16000,
+      max_tokens: p.maxTokens ?? 16000,
       output_config: { effort: p.effort ?? "medium", ...(p.format ? { format: { type: "json_schema", schema: p.format } } : {}) },
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
-      system: p.system,
-      messages: [{ role: "user", content: p.content }],
+      system: p.context
+        ? [{ type: "text", text: p.system }, { type: "text", text: p.context, cache_control: { type: "ephemeral" } }]
+        : p.system,
+      messages,
     });
   } catch (e: any) {
     console.error("Appel Claude échoué", e?.status, e?.error?.type);
@@ -118,7 +144,10 @@ export async function callClaude(
   }
   if (msg.stop_reason === "refusal") throw new HttpsError("failed-precondition", "Claude a refusé cette demande.");
   const u = usageOf(msg);
-  await counter.set({ inputTokens: FieldValue.increment(u.input), outputTokens: FieldValue.increment(u.output) }, { merge: true });
+  await counter.set({
+    inputTokens: FieldValue.increment(u.input), outputTokens: FieldValue.increment(u.output),
+    cacheReadTokens: FieldValue.increment(u.cacheRead), cacheWriteTokens: FieldValue.increment(u.cacheWrite),
+  }, { merge: true });
   return msg;
 }
 
@@ -132,6 +161,7 @@ export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 30
   const input = JSON.stringify(tables);
   if (input.length > MAX_INPUT) throw new HttpsError("invalid-argument", "Trop de données : filtre sur un poireau.");
   const msg = await callClaude(uid, {
+    costItem: "decryptage-stats",
     system: SYSTEM,
     content: `Périmètre : ${scope}\n\nTableaux par critère (JSON) :\n${input}`,
   });

@@ -19,3 +19,4 @@ export { setMember } from "./members";
 export { recommend, decideRecommendation } from "./recommend";
 export { lwImage } from "./images";
 export { analyzeFights } from "./analysis";
+export { adviseLeek, askAdvice } from "./advice";

@@ -10,10 +10,10 @@ const MAX_FIGHTS = 50;
 /** Combats lus pour trouver ceux de la version demandée. */
 const SCAN = 500;
 
-/** Clé de version d'IA d'un combat : commit publié, ou « inconnue » (combat lancé depuis l'app, sans publication connue). */
 /** Délai avant de retenter un combat dont le détail n'a pas pu être lu ou analysé. */
 const RETRY_MS = 7 * 24 * 3600 * 1000;
 
+/** Clé de version d'IA d'un combat : commit publié, ou « inconnue » (combat lancé depuis l'app, sans publication connue). */
 const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
 
 const versionLabel = (v: any): string => (typeof v?.commit === "string" ? `${v.commit} · ${v.version ?? v.subject ?? ""}` : "version inconnue");
@@ -43,20 +43,15 @@ export function safeIndicators(f: any, names: string[], costOf: CostOf): FightIn
 }
 
 /**
- * Analyse les 50 derniers combats d'un poireau pour une version d'IA (par défaut la dernière jouée), combats de test
- * exclus. Rattrape les indicateurs manquants par `fight/get` (séquentiel, espacé par `lwGet`), les écrit, puis rend
- * l'agrégat par résultat. Pas de Claude.
+ * Combats d'un poireau pour une version d'IA, combats de test exclus : les 50 plus récents de `wanted`, par défaut de
+ * la dernière version connue (les combats lancés depuis l'app n'ont pas de version publiée). Rend aussi les versions
+ * jouées, de la plus récente à la plus ancienne. Lu par `analyzeFights` et par les recommandations (J9).
  */
-export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
-  const uid = await requireMember(req);
-  const leek = await ownedDoc(`leeks/${Number(req.data?.leekId)}`, uid, "Poireau inconnu : lance une synchro.");
-  const name = String(leek.name);
-  const db = getFirestore();
-  const snap = await db.collection("fights").where("ownerUid", "==", uid).where("usNames", "array-contains", name)
+export async function versionFights(uid: string, name: string, wanted?: string) {
+  const snap = await getFirestore().collection("fights").where("ownerUid", "==", uid).where("usNames", "array-contains", name)
     .orderBy("date", "desc").limit(SCAN).get();
   const done = snap.docs.filter((d) => d.get("status") === "done" && d.get("context") !== 0);
   if (!done.length) throw new HttpsError("failed-precondition", "Aucun combat terminé pour ce poireau.");
-  // Versions jouées, de la plus récente à la plus ancienne : le client les propose au choix.
   const versions = new Map<string, { key: string; label: string; count: number }>();
   for (const d of done) {
     const v = d.get("aiVersion");
@@ -65,27 +60,42 @@ export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
     e.count++;
     versions.set(key, e);
   }
-  // Par défaut : la dernière version connue (les combats lancés depuis l'app n'ont pas de version publiée).
   const latestKnown = done.find((d) => versionKey(d.get("aiVersion")) !== "inconnue");
-  const version = typeof req.data?.version === "string" && req.data.version
-    ? req.data.version
-    : versionKey((latestKnown ?? done[0]).get("aiVersion"));
+  const version = wanted || versionKey((latestKnown ?? done[0]).get("aiVersion"));
   const picked = done.filter((d) => versionKey(d.get("aiVersion")) === version).slice(0, MAX_FIGHTS);
   if (!picked.length) throw new HttpsError("not-found", "Aucun combat de cette version pour ce poireau.");
+  return { version, versionLabel: versionLabel(picked[0].get("aiVersion")), versions: [...versions.values()], picked };
+}
+
+/** Indicateurs rangés d'un combat, ou null s'ils manquent ou datent d'un calcul antérieur. */
+export const storedIndicators = (d: FirebaseFirestore.DocumentSnapshot): FightIndicators | null => {
+  const ind = d.get("indicators");
+  return ind?.version === INDICATORS_VERSION ? ind : null;
+};
+
+/**
+ * Analyse les 50 derniers combats d'un poireau pour une version d'IA (par défaut la dernière jouée), combats de test
+ * exclus. Rattrape les indicateurs manquants par `fight/get` (séquentiel, espacé par `lwGet`), les écrit, puis rend
+ * l'agrégat par résultat. Pas de Claude.
+ */
+export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
+  const uid = await requireMember(req);
+  const leek = await ownedDoc(`leeks/${Number(req.data?.leekId)}`, uid, "Poireau inconnu : lance une synchro.");
+  const name = String(leek.name);
+  const wanted = typeof req.data?.version === "string" ? req.data.version : undefined;
+  const { version, versionLabel: label, versions, picked } = await versionFights(uid, name, wanted);
 
   let costOf: CostOf | null = null;
   let fetched = 0;
   let failed = 0;
   const rows: { result: string | null; indicators: FightIndicators | null }[] = [];
   for (const d of picked) {
-    let ind: FightIndicators | null = d.get("indicators") ?? null;
+    let ind = storedIndicators(d);
     // Échec récent noté : pas de nouvel appel à leekwars.com avant RETRY_MS (évite de relire en boucle un combat purgé).
     const failedAt: number = d.get("indicatorsFailedAt")?.toMillis?.() ?? 0;
-    if (ind?.version !== INDICATORS_VERSION && Date.now() - failedAt < RETRY_MS) {
+    if (!ind && Date.now() - failedAt < RETRY_MS) {
       failed++;
-      ind = null;
-    } else if (ind?.version !== INDICATORS_VERSION) {
-      ind = null;
+    } else if (!ind) {
       try {
         costOf ??= await loadCostOf();
         const f = await lwGet<any>(`fight/get/${d.id}`);
@@ -107,7 +117,18 @@ export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
     rows.push({ result: d.get("result") ?? null, indicators: ind });
   }
   return {
-    leekName: name, version, versionLabel: versionLabel(picked[0].get("aiVersion")), versions: [...versions.values()],
+    leekName: name, version, versionLabel: label, versions,
     fetched, failed, ...aggregate(rows, name),
   };
 });
+
+/**
+ * Agrégat des indicateurs déjà rangés sur les 50 derniers combats de la dernière version connue, sans aucune lecture
+ * sur leekwars.com : les combats sans indicateurs à jour sont comptés dans `noDetail` (l'éleveur lance l'analyse
+ * depuis la fiche pour les rattraper). Lu par les recommandations (J9).
+ */
+export async function storedAggregate(uid: string, name: string) {
+  const { version, versionLabel: label, picked } = await versionFights(uid, name);
+  const rows = picked.map((d) => ({ result: (d.get("result") as string | undefined) ?? null, indicators: storedIndicators(d) }));
+  return { version, versionLabel: label, ...aggregate(rows, name) };
+}

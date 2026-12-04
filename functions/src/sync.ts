@@ -35,17 +35,18 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   return { name: session.farmer.name };
 });
 
-/** Noms français des objets, tirés des traductions publiques du front officiel (leek-wars/leek-wars). Lus à chaque
- * synchro, jamais copiés dans ce dépôt. En cas d'échec, l'app affiche le nom anglais du jeu. */
-async function frenchNames(kind: "weapon" | "chip"): Promise<Record<string, string>> {
+/** Traductions françaises publiques du front officiel (leek-wars/leek-wars, `src/lang/fr/{file}.json`), jamais copiées
+ * dans ce dépôt : noms des objets (lus à chaque synchro ; en cas d'échec, l'app affiche le nom anglais du jeu) et
+ * libellés des effets (recommandations, J9). Échec journalisé, rend un objet vide. */
+export async function frenchTexts(file: "weapon" | "chip" | "effect"): Promise<Record<string, string>> {
   try {
-    const r = await fetch(`https://raw.githubusercontent.com/leek-wars/leek-wars/master/src/lang/fr/${kind}.json`,
+    const r = await fetch(`https://raw.githubusercontent.com/leek-wars/leek-wars/master/src/lang/fr/${file}.json`,
       { signal: AbortSignal.timeout(10_000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const data = await r.json();
     return data && typeof data === "object" ? data : {};
   } catch (e) {
-    console.error(`Noms français des objets (${kind}) illisibles`, e);
+    console.error(`Traductions françaises (${file}) illisibles`, e);
     return {};
   }
 }
@@ -56,8 +57,8 @@ export async function syncCatalog() {
   const [{ weapons }, { chips }, frWeapons, frChips] = await Promise.all([
     lwGet<{ weapons: Record<string, any> }>("weapon/get-all"),
     lwGet<{ chips: Record<string, any> }>("chip/get-all"),
-    frenchNames("weapon"),
-    frenchNames("chip"),
+    frenchTexts("weapon"),
+    frenchTexts("chip"),
   ]);
   const items: Record<string, any> = {};
   // Les actions d'un combat portent le template de l'objet : index template -> id d'objet, pour les indicateurs (J8).

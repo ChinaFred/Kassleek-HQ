@@ -18,6 +18,14 @@ service cloud.firestore {
     match /fights/{id} { allow read: if mine(); }
     match /analyses/{id} { allow read: if mine(); }
     match /recommendations/{id} { allow read: if mine(); }
+    // Fils de recommandations (J9) : le propriétaire lit le fil et ses bulles ; seules les Functions écrivent.
+    match /advice/{id} {
+      allow read: if mine();
+      match /messages/{m} {
+        allow read: if isMember()
+          && get(/databases/$(database)/documents/advice/$(id)).data.ownerUid == request.auth.uid;
+      }
+    }
     match /users/{uid} { allow read: if signedIn() && request.auth.uid == uid; }
     match /teams/{id} { allow read: if isMember(); }
     match /meta/{id} { allow read: if isMember(); }

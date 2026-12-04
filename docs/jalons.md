@@ -44,7 +44,7 @@
   au plus chacun) à `claude-opus-5-5`. Réponse en trois sections : Faits, Hypothèses, À vérifier.
 - Chaque utilisateur saisit sa clé API Claude (icône 🔑) et paie ses appels. Clé vérifiée, chiffrée dans
   `userSecrets/{uid}` (fermé à tout client), jamais renvoyée ; `users/{uid}` garde ses 4 derniers caractères.
-- Plafond : 20 appels par jour (UTC) et par utilisateur, compteur `usage/claude-{uid}-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
+- Plafond : 100 appels par jour (UTC) et par utilisateur depuis J9 (20 avant), tous écrans confondus, compteur `usage/claude-{uid}-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
   `decryptage-stats` et jetons consommés rangés avec chaque analyse (`analyses`), relue sans nouvel appel.
 
 ## Espaces par utilisateur (2026-12-03)
@@ -113,7 +113,7 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 | # | Étape | Problème résolu | Statut |
 |---|---|---|---|
 | J8 | Indicateurs de combat (sans Claude) | Voir sur chaque combat et sur les 50 derniers d'une version où le poireau perd : dégâts, soins, PT non dépensés, PV de l'adversaire à la défaite, tour de mort | livré, à valider |
-| J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | à faire |
+| J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | livré, à valider |
 | J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | à faire |
 | J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | à faire |
 | J13 | Combats de test | Lancer des combats de test (bots, scénarios, poireau de test avec un capital ou un équipement proposé) et comparer leurs indicateurs ; étude : `docs/etude-combats-test.md` | à étudier |
@@ -141,3 +141,22 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
   « inconnue ».
 - Fiche du poireau : bouton « Analyser les 50 derniers combats » (choix de la version), ligne d'indicateurs sous
   chaque combat, section « Analyse » dans le détail. Écran Combats : même analyse par poireau (icône).
+
+## Notes J9
+
+- Fiche du poireau › « Recommandations » (sous Caractéristiques) : `adviseLeek` (poste `recommandations-poireau`) envoie
+  profil, `pointsAjoutes` par caractéristique, équipement, inventaire, catalogue accessible (nom français, PT, portée,
+  effets en libellés officiels `effect.json`) et l'agrégat J8 des 50 derniers combats de la dernière version connue,
+  lu sans `fight/get` (`storedAggregate`) : les combats sans indicateurs sont comptés « sans détail », avec une note qui
+  renvoie vers « Analyser ». Le bilan Elo n'est calculé que dans l'app (`stats.dart`) : il n'est pas envoyé.
+- Cibles vérifiées par `functions/src/targets.ts` contre l'état courant : capital (paliers de `capital.ts`, gain exact,
+  coût ≤ capital libre ; refusé si capital nul ou inconnu), arme et puce (catalogue, niveau, déjà équipé, emplacements,
+  `replaces` porté ; statut inventaire / à acheter). Une cible refusée est retirée et sa raison affichée dans la bulle.
+- Fil `advice/{id}` (contexte JSON figé, `questions`) et `advice/{id}/messages` (`seq`, rôle, genre, cible, jetons,
+  poste). `askAdvice` (poste `chat-poireau`) : 1 000 caractères, 15 questions par fil, système + contexte en cache de
+  prompt, tout le fil rejoué. Lecture : propriétaire seul ; écriture : Functions seules.
+- Confirmation avant chaque appel : 1 appel facturé, clé, compteur du jour (`users/{uid}.claudeUsage`) ; sans clé,
+  bouton vers la saisie. Postes de coût listés dans `COST_ITEMS` (`claude.ts`), comptés par poste dans `usage`.
+- Retirés : « Recommander » de Stats et `recommandations.dart` ; `recommend` ne propose plus que config et speechs et,
+  comme `decideRecommendation`, n'a plus de point d'entrée dans l'app (repris en J11/J12). Les anciennes
+  recommandations restent lisibles dans l'historique de la fiche.

@@ -9,6 +9,81 @@ import '../../core/server.dart';
 Future<void> showCleClaudeDialog(BuildContext context) =>
     showDialog(context: context, builder: (_) => const _CleClaudeDialog());
 
+/// Confirmation avant un appel facturé à Claude : annonce 1 appel sur la clé de l'utilisateur et le compteur du jour
+/// (`users/{uid}.claudeUsage`, recopié par le serveur à chaque appel). Sans clé : le message du serveur, avec un
+/// bouton vers la saisie. Rend `true` si l'utilisateur confirme.
+Future<bool> confirmerAppelClaude(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String ok,
+}) async {
+  final uid = FirebaseAuth.instance.currentUser?.uid;
+  Map<String, dynamic>? user;
+  try {
+    user = (await FirebaseFirestore.instance.doc('users/$uid').get()).data();
+  } on FirebaseException catch (e) {
+    debugPrint('Profil Claude illisible : ${e.code} ${e.message}');
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Lecture de ta clé Claude impossible : ${e.code}'),
+        ),
+      );
+    }
+    return false;
+  }
+  if (!context.mounted) return false;
+  final hint = user?['claudeKeyHint'] as String?;
+  if (hint == null) {
+    final saisir = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Aucune clé Claude'),
+        content: const Text(
+          'Aucune clé Claude : ajoute la tienne (menu ⋮ › Ma clé API Claude).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Fermer'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Saisir ma clé'),
+          ),
+        ],
+      ),
+    );
+    if (saisir == true && context.mounted) await showCleClaudeDialog(context);
+    return false;
+  }
+  final u = user?['claudeUsage'] as Map?;
+  final today = DateTime.now().toUtc().toIso8601String().substring(0, 10);
+  final calls = u?['day'] == today ? (u?['calls'] as num?)?.toInt() ?? 0 : 0;
+  final cap = (u?['cap'] as num?)?.toInt();
+  final compteur = cap == null
+      ? 'Aucun appel compté aujourd\'hui.'
+      : 'Aujourd\'hui : $calls / $cap appels.';
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(title),
+      content: Text(
+        '$body\n\n1 appel facturé sur ta clé Claude ($hint). $compteur',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(c, false),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(ok)),
+      ],
+    ),
+  );
+  return confirmed == true;
+}
+
 class _CleClaudeDialog extends StatefulWidget {
   const _CleClaudeDialog();
 

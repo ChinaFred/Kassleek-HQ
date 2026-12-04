@@ -6,6 +6,8 @@ import '../../core/theme.dart';
 
 /// Paliers de conversion capital → gain, repris du front officiel (`src/model/costs.ts`, miroir du serveur
 /// Leek Wars) : à partir de `step` points déjà ajoutés, `capital` points donnent `sup` points de caractéristique.
+/// Même table côté serveur (`functions/src/capital.ts`, vérification des recommandations) : un changement se fait
+/// des deux côtés, avec ses cas dans `test/capital_test.dart` et `functions/test/capital.test.js`.
 final _costs = <String, List<(int step, int capital, int sup)>>{
   'life': [(0, 1, 4), (1000, 1, 3), (2000, 1, 2)],
   'strength': [(0, 1, 2), (200, 1, 1), (400, 2, 1), (600, 3, 1)],

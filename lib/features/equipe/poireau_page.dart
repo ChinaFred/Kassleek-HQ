@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
 import '../combats/indicateurs.dart';
+import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
 import 'item_detail.dart';
 
@@ -229,6 +230,8 @@ class _PoireauPageState extends State<PoireauPage> {
                   const SizedBox(height: 16),
                   _Titre('Caractéristiques'),
                   Caracteristiques(leek: l, columns: wide ? 4 : 2),
+                  const SizedBox(height: 16),
+                  RecommandationsPoireau(leek: l),
                 ];
                 final right = [
                   if (invError != null)

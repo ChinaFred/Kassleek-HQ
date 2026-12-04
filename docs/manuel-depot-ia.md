@@ -5,9 +5,11 @@ L'app s'en sert pour trois choses :
 
 - **Déploiement des IA** : elle lance le workflow `deploy-leek.yml` du dépôt et suit ses runs et ses tags `leek-*`.
 - **Recommandations de configuration et de speechs** : elle lit `src/Main/<Poireau>_Book.ts`,
-  `src/Classes/Plannification/WeightLevels.ts` et `src/Toolbox/Speeches.ts`. Sans ces fichiers, seules les
-  recommandations d'équipement et de profil sont proposées.
-- **Tickets** : « Créer le ticket » ouvre une issue dans ce dépôt.
+  `src/Classes/Plannification/WeightLevels.ts` et `src/Toolbox/Speeches.ts`. Depuis J9, ce circuit n'a plus de
+  bouton dans l'app (il revient en J11/J12) ; les conseils de capital, d'arme et de puce de la fiche du poireau
+  n'utilisent pas le dépôt.
+- **Tickets** : une recommandation de configuration ou de speechs devient une issue dans ce dépôt (sans bouton
+  depuis J9, comme ci-dessus).
 
 L'administrateur garde `ChinaFred/Leekwars-AIs` et le jeton du serveur tant qu'il n'en choisit pas un autre.
 L'import quotidien de l'archive des combats ne lit que ce dépôt-là, pour les comptes de l'administrateur.

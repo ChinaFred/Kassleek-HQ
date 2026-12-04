@@ -253,6 +253,7 @@ class _ItemDetailState extends State<_ItemDetail> {
                       ],
                       const SizedBox(height: 12),
                       Text('Effets', style: theme.textTheme.titleSmall),
+                      if (used.contains('agility')) _critique(),
                       for (final e in effects) ..._effectLines(e),
                       if (passive.isNotEmpty) ...[
                         const SizedBox(height: 8),
@@ -334,6 +335,29 @@ class _ItemDetailState extends State<_ItemDetail> {
   );
 
   /// Une ligne par effet, puis une ligne par caractéristique qui le modifie.
+  /// Chances de coup critique, une fois pour tous les effets ; chaque effet affiche ensuite sa valeur critique.
+  Widget _critique() {
+    final a = _sim('agility');
+    final scheme = Theme.of(context).colorScheme;
+    final lw = LwColors.of(context);
+    final pct = a % 10 == 0 ? '${a ~/ 10}' : (a / 10).toStringAsFixed(1);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          StatIcon('agility', size: 16),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Coup critique : $pct % de chances (agilité $a), tous les effets ×$_critical',
+              style: TextStyle(color: lw.stat('agility', scheme)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _effectLines(Map e) {
     final scheme = Theme.of(context).colorScheme;
     final lw = LwColors.of(context);
@@ -415,11 +439,10 @@ class _ItemDetailState extends State<_ItemDetail> {
       );
     }
     if (stat != null || _raw.contains(id)) {
-      final a = _sim('agility');
       lines.add(
         sub(
           'agility',
-          'Coup critique : ${fmt(a / 10)} % de chances (agilité $a) → ×$_critical → ${range(lo * _critical, hi * _critical)}',
+          'En coup critique : ${range(lo * _critical, hi * _critical)}',
         ),
       );
     }

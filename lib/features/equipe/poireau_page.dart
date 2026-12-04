@@ -470,18 +470,19 @@ class _AllerPlusLoin extends StatelessWidget {
               onTap: () =>
                   _ouvrir(context, VersionsPage(leekId: leek['id'] as int)),
             ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.insights),
+              title: const Text('Analyse des 50 derniers combats'),
+              subtitle: const Text('Victoires, nuls et défaites comparés'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => ouvrirAnalyse(
+                context,
+                leekId: leek['id'] as int,
+                leekName: leek['name'] as String,
+              ),
+            ),
           ],
-        ),
-      ),
-      // indicateurs.dart n'expose pas l'ouverture de l'analyse : on garde son bouton.
-      Padding(
-        padding: const EdgeInsets.only(top: 8),
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: AnalyseBouton(
-            leekId: leek['id'] as int,
-            leekName: leek['name'] as String,
-          ),
         ),
       ),
     ],

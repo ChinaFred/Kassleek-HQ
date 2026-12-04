@@ -154,10 +154,10 @@ class _DeploiementPageState extends State<DeploiementPage> {
                     ),
                   ),
                 Text(
-                  'Déployé : ${deployed == null ? 'aucun tag' : '${deployed['tag']} (${deployed['sha']?.toString().substring(0, 7) ?? '?'})'}',
+                  'Déployé : ${deployed == null ? 'aucun tag' : '${_version(deployed['number'], deployed['sha']?.toString().substring(0, 7) ?? '?')} · ${deployed['tag']}'}',
                 ),
                 Text(
-                  '${s['repo']} · branche ${s['branch']} : ${s['head']['sha']} — ${s['head']['version'] ?? s['head']['subject']}',
+                  '${s['repo']} · branche ${s['branch']} : ${_version(s['head']['number'], s['head']['sha'])} — ${s['head']['version'] ?? s['head']['subject']}',
                 ),
                 const SizedBox(height: 8),
                 Text(
@@ -204,7 +204,9 @@ class _DeploiementPageState extends State<DeploiementPage> {
                       return ListTile(
                         dense: true,
                         leading: Icon(icon),
-                        title: Text('$label · ${r['sha']}'),
+                        title: Text(
+                          '$label · ${_version(r['number'], r['sha'])}',
+                        ),
                         subtitle: Text(
                           '${_date(r['createdAt'] as String?)} · ${r['event'] == 'workflow_dispatch' ? 'lancé à la main' : r['event']}',
                         ),
@@ -223,3 +225,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
     );
   }
 }
+
+/// « version N (commit) » quand la publication est numérotée, sinon le commit court.
+String _version(Object? number, Object? sha) =>
+    number is num ? 'version $number ($sha)' : '$sha';

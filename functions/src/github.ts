@@ -113,6 +113,29 @@ export const setGithubRepo = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => 
 const subject = (msg: string) => msg.split("\n")[0];
 const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() ?? null;
 
+const PUBLICATIONS = "LWGarden/Data/publications.json";
+
+/**
+ * Numéro de version lisible par commit court (« version N »), lu dans l'historique des publications Garden du dépôt
+ * d'IA (`number`, attribué au déploiement depuis le 3 décembre 2026). Vide si le fichier est absent ou illisible.
+ */
+async function versionNumbers(r: Repo, ref: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  try {
+    const pubs = await gh<unknown>(r, `/contents/${encPath(PUBLICATIONS)}?ref=${enc(ref)}`, {
+      headers: { Accept: "application/vnd.github.raw+json" },
+    });
+    if (!Array.isArray(pubs)) return out;
+    for (const p of pubs.slice(-1000)) {
+      const ok = typeof p?.commit === "string" && /^[0-9a-f]{7,40}$/.test(p.commit) && Number.isSafeInteger(p?.number) && p.number > 0;
+      if (ok) out.set(p.commit.slice(0, 7), p.number);
+    }
+  } catch {
+    // Pas d'historique de publications : les versions restent affichées par leur commit.
+  }
+  return out;
+}
+
 /** Ce qui est déployé, ce qui attend sur la branche par défaut, et les derniers déploiements. */
 export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
@@ -136,15 +159,22 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
     }));
   }
   const runs = await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);
+  const numbers = await versionNumbers(r, branch);
+  const num = (sha: string | null | undefined) => (sha ? numbers.get(sha.slice(0, 7)) ?? null : null);
+  if (deployed) deployed.number = num(deployed.sha);
   return {
     repo: r.name,
     branch,
-    head: { sha: head.sha.slice(0, 7), subject: subject(head.commit.message), version: strategy(head.commit.message), date: head.commit.committer?.date },
+    head: {
+      sha: head.sha.slice(0, 7), number: num(head.sha), subject: subject(head.commit.message), version: strategy(head.commit.message),
+      date: head.commit.committer?.date,
+    },
     deployed,
     pending,
     srcChanged,
     runs: runs.workflow_runs.map((r: any) => ({
-      id: r.id, status: r.status, conclusion: r.conclusion, createdAt: r.created_at, url: r.html_url, sha: r.head_sha.slice(0, 7), event: r.event,
+      id: r.id, status: r.status, conclusion: r.conclusion, createdAt: r.created_at, url: r.html_url, sha: r.head_sha.slice(0, 7),
+      number: num(r.head_sha), event: r.event,
     })),
   };
 });

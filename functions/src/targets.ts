@@ -1,4 +1,5 @@
 import { baseStat, capitalPrice, COSTS } from "./capital";
+import { replacementProblem, usageByItem } from "./gameRules";
 
 /**
  * Vérification des cibles structurées proposées par Claude (J9). Fonction pure, testée par `test/targets.test.js`.
@@ -63,7 +64,12 @@ function checkCapital(raw: RawTarget, leek: LeekState): Checked {
   return { target: { type: "capital", gains, cost, capital: leek.capital! } };
 }
 
-function checkItem(type: "arme" | "puce", raw: RawTarget, leek: LeekState, inventory: any, catalog: Record<string, any>): Checked {
+/** Garde du remplacement : usage réel des objets et caractéristiques du poireau (`gameRules.replacementProblem`). */
+export type Guard = { usage: ReturnType<typeof usageByItem> | null; stats: Record<string, number> };
+
+function checkItem(
+  type: "arme" | "puce", raw: RawTarget, leek: LeekState, inventory: any, catalog: Record<string, any>, guard?: Guard,
+): Checked {
   const kind = type === "arme" ? "weapon" : "chip";
   const label = type === "arme" ? "arme" : "puce";
   const item = raw.item;
@@ -81,6 +87,13 @@ function checkItem(type: "arme" | "puce", raw: RawTarget, leek: LeekState, inven
     replaces = raw.replaces!;
     replacesName = nameOf(catalog[`${kind}_${replaces}`], replaces);
     if (!worn.some((x) => x.template === replaces)) return { error: `${replacesName} n'est pas équipée sur ce poireau` };
+    if (guard) {
+      const problem = replacementProblem(
+        { key: `${kind}_${replaces}`, name: replacesName, info: catalog[`${kind}_${replaces}`] },
+        { name, info }, guard.usage, guard.stats,
+      );
+      if (problem) return { error: problem };
+    }
   }
   const max = kind === "weapon" ? leek.maxWeapons : leek.maxChips;
   if (typeof max === "number" && replaces === null && worn.length >= max) {
@@ -94,7 +107,8 @@ function checkItem(type: "arme" | "puce", raw: RawTarget, leek: LeekState, inven
 /** Vérifie la cible d'une recommandation ou d'une réponse contre l'état du poireau, l'inventaire et le catalogue. */
 export function checkTarget(
   type: AdviceType, raw: RawTarget | null | undefined, leek: LeekState, inventory: any, catalog: Record<string, any>,
+  guard?: Guard,
 ): Checked {
   if (!raw || typeof raw !== "object") return { error: "cible absente" };
-  return type === "capital" ? checkCapital(raw, leek) : checkItem(type, raw, leek, inventory, catalog);
+  return type === "capital" ? checkCapital(raw, leek) : checkItem(type, raw, leek, inventory, catalog, guard);
 }

@@ -201,3 +201,17 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
   `docs/etude-revue-combats.md`), rangée dans `reviews` (lecture : propriétaire).
 - « Ouvrir le ticket » : `reviewIssue`, une issue par faille (réservation en transaction), avertissement « texte écrit
   par Claude, à relire », @ neutralisés, plafond commun de 20 issues par jour ; trace aussi dans `aiRequests`.
+
+## Recommandations : règles du jeu (2026-12-04)
+
+Constat de l'éleveur : un conseil remplaçait une puce utile par une puce inutile, faute de connaître les règles.
+- Système de `adviseLeek` et `askAdvice` = format des conseils + `RULES` (`functions/src/gameRules.ts`) : formules du
+  moteur (multiplicateur de la caractéristique du lanceur par type d'effet, effets bruts, critique agilité/1000 × 1,3,
+  vol de vie par la sagesse, boucliers, PT, récupération, emplacements), jeu par score du livre, méthode obligatoire
+  (valeur réelle, comparaison chiffrée de l'objet retiré et du proposé, effet utile au profil).
+- Données ajoutées : `valeurs` de chaque objet du catalogue avec les caractéristiques du poireau (moyenne par effet,
+  critique moyen compris, effet principal par PT) ; `usage` de chaque objet équipé (part des combats analysés, usages par
+  combat, victoires et défaites) ; `profil` (poids du livre lus dans le dépôt d'IA).
+- Garde serveur (`replacementProblem`) : un objet servi dans au moins 50 % d'au moins 10 combats analysés ne se retire
+  que pour un objet de même effet principal et de meilleure valeur par PT ; sinon la cible est refusée avec sa raison.
+- Les formules de `gameRules.ts` sont celles de la fiche d'un objet (`item_detail.dart`) : un changement des deux côtés.

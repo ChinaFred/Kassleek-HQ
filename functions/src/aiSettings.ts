@@ -15,7 +15,7 @@ const MAX_LINE = 200;
 const MAX_LINES = 60;
 
 /** Réglages d'IA d'un poireau lus dans le dépôt de l'appelant : livre, niveaux nommés, répliques. */
-async function readSettings(uid: string, admin: boolean, leekId: number) {
+export async function readSettings(uid: string, admin: boolean, leekId: number) {
   const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
   const name = String(leek.name);
   const repo = await requireRepo(uid, admin);

@@ -74,6 +74,8 @@ const _labels = <int, String>{
 
 /// Caractéristique qui multiplie chaque type d'effet : valeur × (1 + carac / 100), comme le front officiel
 /// (`src/component/market/effect.vue`). Les types absents ne dépendent d'aucune caractéristique.
+/// Même table côté serveur (`functions/src/gameRules.ts`, valeurs envoyées aux recommandations) : un changement se
+/// fait des deux côtés.
 const _scaling = <int, String>{
   1: 'strength',
   2: 'wisdom',

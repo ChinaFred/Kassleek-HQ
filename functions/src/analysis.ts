@@ -3,6 +3,7 @@ import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
 import { requireMember, ownedDoc } from "./access";
 import { syncCatalog } from "./sync";
+import { usageByItem } from "./gameRules";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
 /** Plafond de combats analysés par appel (et donc de `fight/get` de rattrapage). */
@@ -135,7 +136,9 @@ export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
 export async function storedAggregate(uid: string, name: string) {
   const { version, versionLabel: label, picked } = await versionFights(uid, name);
   const rows = picked.map((d) => ({ result: (d.get("result") as string | undefined) ?? null, indicators: storedIndicators(d) }));
-  return { version, versionLabel: label, ...aggregate(rows, name) };
+  // Usage réel de chaque objet du poireau (recommandations : garde du remplacement, méthode de Claude).
+  const usages = usageByItem(rows.map((r) => ({ result: r.result, uses: r.indicators?.leeks?.find((l) => l.name === name)?.uses ?? null })));
+  return { version, versionLabel: label, ...aggregate(rows, name), usages };
 }
 
 /**

@@ -379,6 +379,19 @@ Future<List<int>> _demander(
   return ouverts;
 }
 
+/// Noms lisibles des poids du livre (`PlanWeights` de `BookObjective.ts`, dépôt d'IA) ; un poids inconnu garde sa clé.
+const _poidsLabels = {
+  'attack': 'Attaque',
+  'kill': 'Mise à mort',
+  'defense': 'Défense',
+  'shield': 'Bouclier',
+  'selfHeal': 'Soin personnel',
+  'allyHeal': 'Soin des alliés',
+  'allyBoost': 'Renfort des alliés',
+  'progress': 'Progrès',
+  'survival': 'Survie',
+};
+
 /// Poids du profil, chacun avec ses niveaux nommés (`WeightLevels.ts`) et leur explication ; les poids changés sont
 /// marqués. Le dépôt ne donne pas de libellé lisible : le nom de code reste le titre, l'explication est dessous.
 class _Profil extends StatelessWidget {
@@ -434,15 +447,28 @@ class _Profil extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 2,
-                          child: Text(
-                            key,
-                            style: TextStyle(
-                              fontFamily: 'monospace',
-                              fontWeight: isChanged ? FontWeight.bold : null,
-                              color: isChanged
-                                  ? scheme.primary
-                                  : scheme.onSurfaceVariant,
-                            ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _poidsLabels[key] ?? key,
+                                style: TextStyle(
+                                  fontWeight: isChanged
+                                      ? FontWeight.bold
+                                      : null,
+                                  color: isChanged ? scheme.primary : null,
+                                ),
+                              ),
+                              if (_poidsLabels[key] != null)
+                                Text(
+                                  key,
+                                  style: Theme.of(context).textTheme.bodySmall
+                                      ?.copyWith(
+                                        fontFamily: 'monospace',
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                ),
+                            ],
                           ),
                         ),
                         Expanded(
@@ -896,7 +922,13 @@ class ResumeIa extends StatelessWidget {
           style: TextStyle(color: Theme.of(context).colorScheme.error),
         );
       }
-      final n = snap.data?.docs.length ?? 0;
+      // Les tickets terminés (`FINAL` de functions/src/tickets.ts) ne comptent pas.
+      const fini = {'applique', 'refuse', 'traite', 'ferme'};
+      final n =
+          snap.data?.docs
+              .where((d) => !fini.contains(d.get('status')))
+              .length ??
+          0;
       return Text(
         n == 0
             ? 'Lu dans ton dépôt d\'IA'

@@ -271,3 +271,20 @@ Décision de l'éleveur : un changement de profil ou de répliques demandé dans
   pas encore connue (import et archivage, `fightVersion`) ; publications relues sur GitHub à chaque passage ;
   `repairVersions` corrige 300 combats par passage ; `fight/get` lu avec la session du compte (sans elle : 409
   `fight_with_secret_trophy`) ; export : curseur `after`/`next` et `folders` au format de l'archive Garden.
+
+## Fiche du poireau allégée (2026-12-04)
+
+- Fiche : en-tête, caractéristiques, armes et puces, « Aller plus loin », 10 derniers combats (« Voir les 20 derniers »).
+  « Aller plus loin » ouvre des pages dédiées : Recommandations (équipement actuel rappelé en haut), Profil et répliques
+  de l'IA (`IaPoireauPage`), Évolution des versions, Analyse des 50 derniers combats (`ouvrirAnalyse`). Résumés vivants :
+  titres du dernier fil, nombre de tickets non terminés.
+- Armes et puces : × de retrait dans le coin (retrait annulable, message effacé après 6 s), appui sur l'objet : sa fiche
+  avec « Remplacer… » (retrait puis choix d'un autre objet) et « Retirer ». Cases pleines : phrase d'aide sous le titre.
+- Fiche d'un objet : chances de coup critique une fois sous « Effets », valeur critique sous chaque effet.
+- Page IA : Profil et Répliques repliables (compteur de modifications), une barre « Demander ce changement » en bas,
+  tickets listés même si le dépôt est illisible (liens limités à `https://github.com`). Poids affichés par leur nom
+  lisible (Attaque, Mise à mort…), clé en second.
+- Déploiement des IA : « version N (commit) », numéro lu dans `LWGarden/Data/publications.json` du dépôt d'IA par
+  `deployStatus` ; sans ce fichier, le commit seul.
+- Web : polices et ressources (`otf`, `ttf`, `bin`, `frag`) en `no-cache`, pour que les nouvelles icônes s'affichent
+  dès la mise à jour.

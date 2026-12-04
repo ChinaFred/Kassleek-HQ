@@ -92,6 +92,20 @@ async function syncOne(farmerId: number) {
   const team = farmer.team ? { id: farmer.team.id, name: farmer.team.name } : null;
   const batch = db.batch();
   if (team) batch.set(db.doc(`teams/${team.id}`), { ...team, syncedAt: FieldValue.serverTimestamp() }, { merge: true });
+  // Inventaire : il appartient au fermier et exige une session. Son échec n'annule pas la partie publique.
+  // Lu avant les poireaux : la même réponse donne leur capital.
+  let inventory: any = null;
+  let inventoryError: string | null = null;
+  // Poireaux vus par leur propriétaire : seuls à porter le capital libre (absent de leek/get public).
+  let privateLeeks: Record<string, any> | null = null;
+  try {
+    const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
+    privateLeeks = self.farmer.leeks ?? {};
+    inventory = { weapons: stock(self.farmer.weapons), chips: stock(self.farmer.chips), fights: self.farmer.fights ?? null };
+  } catch (e: any) {
+    if (!(e instanceof NoCredentials)) console.error(`Inventaire du fermier ${farmerId} illisible`, e?.message);
+    inventoryError = String(e?.message ?? e);
+  }
   for (const id of Object.keys(farmer.leeks ?? {})) {
     const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
     const stats: Record<string, number> = {};
@@ -102,7 +116,7 @@ async function syncOne(farmerId: number) {
       baseStats[s] = leek[s] ?? 0;
     }
     batch.set(db.doc(`leeks/${leek.id}`), {
-      id: leek.id, name: leek.name, level: leek.level, talent: leek.talent, capital: leek.capital ?? 0,
+      id: leek.id, name: leek.name, level: leek.level, talent: leek.talent, capital: privateLeeks?.[id]?.capital ?? null, // null : inconnu (pas de session)
       farmerId, ownerUid, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
       skin: leek.skin ?? null, // numéro de skin (avatar) ; `hat` ignoré
       stats, baseStats, weapons: owned(leek.weapons), chips: owned(leek.chips),
@@ -110,16 +124,6 @@ async function syncOne(farmerId: number) {
       victories: leek.victories, defeats: leek.defeats, draws: leek.draws,
       syncedAt: FieldValue.serverTimestamp(),
     });
-  }
-  // Inventaire : il appartient au fermier et exige une session. Son échec n'annule pas la partie publique.
-  let inventory: any = null;
-  let inventoryError: string | null = null;
-  try {
-    const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
-    inventory = { weapons: stock(self.farmer.weapons), chips: stock(self.farmer.chips), fights: self.farmer.fights ?? null };
-  } catch (e: any) {
-    if (!(e instanceof NoCredentials)) console.error(`Inventaire du fermier ${farmerId} illisible`, e?.message);
-    inventoryError = String(e?.message ?? e);
   }
   batch.set(ref, {
     name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,

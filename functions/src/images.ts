@@ -1,7 +1,7 @@
 import { onRequest } from "firebase-functions/v2/https";
 
-/** Chemin accepté : dossiers et nom en minuscules, chiffres et `_`, sous `/lwimg/`. Rien d'autre n'est relayé. */
-const PATH = /^\/lwimg\/((?:[a-z0-9_]+\/){1,3}[a-z0-9_]+\.png)$/;
+/** Chemin accepté : dossiers éventuels et nom en minuscules, chiffres et `_`, sous `/lwimg/`. Rien d'autre n'est relayé. */
+const PATH = /^\/lwimg\/((?:[a-z0-9_]+\/){0,3}[a-z0-9_]+\.png)$/;
 
 /**
  * Relais des images de leekwars.com, servi par Hosting sous `/lwimg/…`. Leek Wars n'envoie pas d'en-tête CORS :

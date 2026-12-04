@@ -45,12 +45,13 @@ class LwImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Sur le web, relais de même origine (`/lwimg`, fonction lwImage) : Leek Wars n'envoie pas d'en-tête CORS,
+    // et une image sans CORS devient un élément HTML qui passe devant les fenêtres.
     final image = Image.network(
-      'https://leekwars.com/image/$path.png',
+      kIsWeb ? '/lwimg/$path.png' : 'https://leekwars.com/image/$path.png',
       width: size,
       height: size,
       fit: BoxFit.contain,
-      webHtmlElementStrategy: WebHtmlElementStrategy.fallback,
       errorBuilder: (_, _, _) => SizedBox(
         width: size,
         height: size,

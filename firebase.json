@@ -20,6 +20,13 @@
     ],
     "rewrites": [
       {
+        "source": "/lwimg/**",
+        "function": {
+          "functionId": "lwImage",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

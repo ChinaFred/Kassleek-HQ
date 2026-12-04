@@ -18,5 +18,5 @@ export { explainStats, setClaudeKey } from "./claude";
 export { setMember } from "./members";
 export { recommend, decideRecommendation } from "./recommend";
 export { lwImage } from "./images";
-export { analyzeFights } from "./analysis";
+export { analyzeFights, analyzeFight } from "./analysis";
 export { adviseLeek, askAdvice } from "./advice";

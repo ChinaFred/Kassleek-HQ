@@ -64,21 +64,68 @@ class IndicateursLigne extends StatelessWidget {
   }
 }
 
-/// Section « Analyse » du détail d'un combat : indicateurs de chacun de nos poireaux.
-class AnalyseCombat extends StatelessWidget {
+/// Section « Analyse » du détail d'un combat : indicateurs de chacun de nos poireaux. Sans indicateurs rangés, un
+/// bouton « Analyser ce combat » télécharge le détail (`analyzeFight`) et l'affiche.
+class AnalyseCombat extends StatefulWidget {
   const AnalyseCombat(this.f, {super.key, required this.catalog});
   final Map f;
   final Map<String, dynamic> catalog;
 
   @override
+  State<AnalyseCombat> createState() => _AnalyseCombatState();
+}
+
+class _AnalyseCombatState extends State<AnalyseCombat> {
+  Map? _fetched;
+  bool _loading = false;
+  Object? _error;
+
+  Future<void> _analyze() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await callServer('analyzeFight', {'fightId': widget.f['id']});
+      if (!mounted) return;
+      setState(() {
+        _fetched = Map<String, dynamic>.from((res as Map)['indicators'] as Map);
+        _loading = false;
+      });
+    } catch (e) {
+      // Journalisé par EtatErreur à l'affichage (et par callServer pour une erreur de la fonction).
+      if (!mounted) return;
+      setState(() {
+        _error = e;
+        _loading = false;
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final ind = f['indicators'] as Map?;
+    final ind = _fetched ?? widget.f['indicators'] as Map?;
     final leeks = ((ind?['leeks'] as List?) ?? []).cast<Map>();
     if (ind == null || leeks.isEmpty) {
-      return Text(
-        'Pas de détail pour ce combat. « Analyser les 50 derniers combats » sur la fiche du poireau le télécharge.',
-        style: theme.textTheme.bodySmall,
+      if (_loading) {
+        return const EtatChargement(
+          message: 'Téléchargement du détail du combat…',
+        );
+      }
+      if (_error != null) {
+        return EtatErreur(
+          'Analyse impossible.',
+          detail: _error,
+          onRetry: _analyze,
+        );
+      }
+      return Align(
+        alignment: Alignment.centerLeft,
+        child: FilledButton.tonalIcon(
+          icon: const Icon(Icons.insights),
+          label: const Text('Analyser ce combat'),
+          onPressed: _analyze,
+        ),
       );
     }
     final enemy = ind['enemyLifePct'];
@@ -168,7 +215,7 @@ class AnalyseCombat extends StatelessWidget {
   /// Objet utilisé et son nombre d'usages ; une clé `chip_t<template>` (objet absent du catalogue) s'affiche en texte.
   Widget _use(String key, Object? count) {
     final kind = key.startsWith('weapon') ? 'weapon' : 'chip';
-    final info = catalog[key] as Map?;
+    final info = widget.catalog[key] as Map?;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -334,6 +381,86 @@ const _metricLabels = {
   'mpAvg': 'PM utilisés par tour',
 };
 
+/// Constats en phrases tirés de l'agrégat d'`analyzeFights`, sans Claude : des faits chiffrés (médianes et
+/// échantillons), jamais une interprétation. Un côté de moins de 20 combats est signalé comme fragile.
+List<String> constats(Map r) {
+  final out = <String>[];
+  final wins = (r['wins'] as Map?) ?? const {};
+  final losses = (r['losses'] as Map?) ?? const {};
+  final nW = (wins['n'] as num?)?.toInt() ?? 0;
+  final nL = (losses['n'] as num?)?.toInt() ?? 0;
+  num? med(Map side, String k) =>
+      ((side['metrics'] as Map?)?[k] as Map?)?['median'] as num?;
+  String ech(int n) => n < 20 ? '$n combats, fragile' : '$n combats';
+
+  final total = (r['total'] as num?)?.toInt() ?? 0;
+  final win = (r['win'] as num?)?.toInt() ?? 0;
+  if (total > 0) {
+    out.add(
+      '${(100 * win / total).round()} % de victoires sur $total combats.',
+    );
+  }
+  final noDetail = (r['noDetail'] as num?)?.toInt() ?? 0;
+  if (noDetail > 0) {
+    out.add(
+      '$noDetail combat${noDetail > 1 ? 's' : ''} sans détail : leekwars.com ne le rend plus, '
+      'ou le combat n\'implique pas ce poireau sous ce nom. Les chiffres portent sur les autres.',
+    );
+  }
+  if (nL > 0) {
+    final enemy = med(losses, 'enemyLifePct');
+    if (enemy != null) {
+      out.add(
+        'Dans les défaites, l\'adversaire le plus entamé garde ${nombre(enemy)} % de ses PV '
+                '(médiane, ${ech(nL)}). ${enemy <= 20
+                    ? 'Les défaites se jouent de peu : il manque la fin.'
+                    : enemy >= 60
+                    ? 'Les défaites sont nettes : l\'adversaire est peu entamé.'
+                    : ''}'
+            .trim(),
+      );
+    }
+    final death = med(losses, 'deathTurn');
+    if (death != null) {
+      out.add(
+        'Dans les défaites, le poireau meurt au tour ${nombre(death)} (médiane).',
+      );
+    }
+  }
+  for (final (k, label) in [
+    ('dmgOut', 'Dégâts infligés'),
+    ('dmgIn', 'Dégâts reçus'),
+    ('healIn', 'Soins reçus'),
+  ]) {
+    final w = med(wins, k), l = med(losses, k);
+    if (w != null && l != null && nW > 0 && nL > 0) {
+      out.add(
+        '$label : ${nombre(w)} dans les victoires, ${nombre(l)} dans les défaites (médianes).',
+      );
+    }
+  }
+  final tpW = med(wins, 'tpAvg'), tpL = med(losses, 'tpAvg');
+  if (tpW != null && tpL != null) {
+    out.add(
+      'PT utilisés par tour : ${nombre(tpW)} dans les victoires, ${nombre(tpL)} dans les défaites (médianes).',
+    );
+  }
+  final under = med(losses, 'tpUnderPct') ?? med(wins, 'tpUnderPct');
+  if (under != null && under > 0) {
+    out.add(
+      'Le poireau finit ${nombre(under)} % de ses tours sans dépenser tous ses PT (médiane, '
+      '${med(losses, 'tpUnderPct') != null ? 'défaites' : 'victoires'}).',
+    );
+  }
+  final limit = (r['turnLimit'] as num?)?.toInt() ?? 0;
+  if (limit > 0) {
+    out.add(
+      '$limit combat${limit > 1 ? 's' : ''} fini${limit > 1 ? 's' : ''} à la limite de tours.',
+    );
+  }
+  return out;
+}
+
 /// Agrégat rendu par `analyzeFights` : bilan, puis médiane et moyenne de chaque indicateur pour les défaites et les
 /// victoires, chacune avec son échantillon (« fragile » sous 20).
 class AgregatCarte extends StatelessWidget {
@@ -373,6 +500,18 @@ class AgregatCarte extends StatelessWidget {
                 if (limit > 0)
                   Pastille('$limit à la limite de tours', color: lw.draw),
               ],
+            ),
+            const SizedBox(height: 12),
+            Text('Constats', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 4),
+            for (final c in constats(r))
+              Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('• $c'),
+              ),
+            Text(
+              'Les recommandations (talents, armes, puces) se demandent avec le bouton « Recommandations » de la fiche du poireau.',
+              style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
             _side(context, 'Défaites', r['losses'] as Map?, lw.lossText),

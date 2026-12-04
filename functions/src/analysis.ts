@@ -132,3 +132,34 @@ export async function storedAggregate(uid: string, name: string) {
   const rows = picked.map((d) => ({ result: (d.get("result") as string | undefined) ?? null, indicators: storedIndicators(d) }));
   return { version, versionLabel: label, ...aggregate(rows, name) };
 }
+
+/**
+ * Analyse un seul combat de l'appelant (bouton « Analyser ce combat » du détail d'un combat) : lit `fight/get`,
+ * calcule et range ses indicateurs, puis les rend. Un combat déjà analysé rend ses indicateurs sans appel. Pas de Claude.
+ */
+export const analyzeFight = onCall(async (req) => {
+  const uid = await requireMember(req);
+  const id = Number(req.data?.fightId);
+  if (!Number.isInteger(id) || id <= 0) throw new HttpsError("invalid-argument", "Combat inconnu.");
+  const ref = getFirestore().doc(`fights/${id}`);
+  const d = await ref.get();
+  if (!d.exists || d.get("ownerUid") !== uid) throw new HttpsError("not-found", "Combat inconnu.");
+  if (d.get("status") !== "done") throw new HttpsError("failed-precondition", "Combat pas encore terminé.");
+  const stored = storedIndicators(d);
+  if (stored) return { indicators: stored };
+  let f: any;
+  try {
+    f = await lwGet<any>(`fight/get/${id}`);
+  } catch (e: any) {
+    console.error(`Combat ${id} : détail illisible`, e?.message ?? e);
+    await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });
+    throw new HttpsError("unavailable", "Leek Wars ne rend pas le détail de ce combat.");
+  }
+  const ind = safeIndicators(f, d.get("usNames") ?? [], await loadCostOf());
+  if (!ind) {
+    await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });
+    throw new HttpsError("internal", "Détail du combat illisible : indicateurs incalculables.");
+  }
+  await ref.update({ indicators: ind, indicatorsFailedAt: FieldValue.delete() });
+  return { indicators: ind };
+});

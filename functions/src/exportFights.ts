@@ -1,0 +1,119 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { onRequest } from "firebase-functions/v2/https";
+import { defineSecret } from "firebase-functions/params";
+import { getFirestore } from "firebase-admin/firestore";
+import { loadRaw } from "./rawStore";
+
+/**
+ * Export en lecture seule des combats rangés des comptes de l'administrateur (`config/admin`, écrit par le workflow),
+ * pour la session de développement de son IA (banc de rejeu, analyses) : jamais ceux des autres membres. Adresse : `https://leekwars-ais-prod.web.app/api/export` (réécriture Hosting). Jeton fixe `EXPORT_TOKEN`
+ * (Secret Manager, créé par le workflow de déploiement) en `Authorization: Bearer`. Requêtes (GET) :
+ * - `?list=1[&since=<date unix>][&version=<N>]` : combats rangés (id, date, type, contexte, fermiers dont le journal est
+ *   rangé, version), 2 000 au plus, du plus ancien au plus récent ;
+ * - `?fights=<id>,<id>…` (5 au plus) : par combat, `fight` (`fight/get`) et `logs` (`{fermier: fight/get-logs}`) tels que
+ *   Leek Wars les rend, plus `meta` (champs de `meta.json` de l'archive Garden) et la version ;
+ * - `?publications=1` : publications (champs de `publications.json`).
+ * Réponse JSON, compressée si le client l'accepte.
+ */
+export const EXPORT_TOKEN = defineSecret("EXPORT_TOKEN");
+
+const MAX_FIGHTS = 5;
+const MAX_LIST = 2000;
+
+/** Jeton comparé en temps constant, sur l'empreinte SHA-256 (même longueur quel que soit le texte reçu). */
+function authorized(header: string | undefined): boolean {
+  const token = EXPORT_TOKEN.value();
+  const given = /^Bearer (.+)$/.exec(header ?? "")?.[1] ?? "";
+  if (token.length < 32) return false;
+  const h = (s: string) => createHash("sha256").update(s, "utf8").digest();
+  return timingSafeEqual(h(given), h(token));
+}
+
+const versionOf = (v: any) =>
+  v && typeof v.commit === "string" ? { number: Number.isInteger(v.number) ? v.number : null, commit: v.commit, title: v.version ?? v.subject ?? null } : null;
+
+export const exportFights = onRequest(
+  { secrets: [EXPORT_TOKEN], invoker: "public", maxInstances: 2, concurrency: 1, memory: "512MiB", timeoutSeconds: 60 },
+  async (req, res) => {
+    res.set("Cache-Control", "private, no-store");
+    if (req.method !== "GET") {
+      res.status(405).json({ error: "GET seulement" });
+      return;
+    }
+    if (!authorized(req.get("authorization"))) {
+      console.warn(`Export : jeton refusé (${req.ip})`);
+      res.status(401).json({ error: "Jeton absent ou refusé" });
+      return;
+    }
+    const db = getFirestore();
+    let body: unknown;
+    try {
+      const adminUid = (await db.doc("config/admin").get()).get("uid");
+      if (typeof adminUid !== "string") {
+        res.status(503).json({ error: "Administrateur inconnu : relancer le workflow de déploiement" });
+        return;
+      }
+      // Fermiers de l'administrateur : seuls leurs combats et leurs journaux sortent.
+      const names = new Map((await db.collection("accounts").where("ownerUid", "==", adminUid).get()).docs
+        .map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
+      if (req.query.publications) {
+        const snap = await db.collection("publications").get();
+        body = { publications: snap.docs.map((d) => d.data()).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
+      } else if (req.query.list) {
+        const since = Number(req.query.since ?? 0) || 0;
+        const wanted = req.query.version != null ? Number(req.query.version) : null;
+        const snap = await db.collection("fightRaw").where("date", ">=", since).orderBy("date").limit(MAX_LIST)
+          .select("id", "date", "type", "context", "logsFarmers").get();
+        const summaries = snap.empty ? [] : await db.getAll(...snap.docs.map((d) => db.doc(`fights/${d.id}`)), { fieldMask: ["aiVersion", "ownerUid"] });
+        const fights = snap.docs.map((d, i) => ({
+          id: d.get("id"), date: d.get("date"), type: d.get("type"), context: d.get("context"),
+          logsFarmers: ((d.get("logsFarmers") ?? []) as number[]).filter((f) => names.has(f)),
+          version: versionOf(summaries[i]?.get("aiVersion")), owner: summaries[i]?.get("ownerUid"),
+        }))
+          .filter((f) => f.owner === adminUid || f.logsFarmers.length > 0)
+          .filter((f) => wanted == null || f.version?.number === wanted)
+          .map(({ owner, ...f }) => f);
+        body = { fights, truncated: snap.size === MAX_LIST };
+      } else if (req.query.fights) {
+        const ids = String(req.query.fights).split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+        if (!ids.length || ids.length > MAX_FIGHTS) {
+          res.status(400).json({ error: `De 1 à ${MAX_FIGHTS} identifiants de combat` });
+          return;
+        }
+        const fights = [];
+        for (const id of ids) {
+          const [raw, summary] = await Promise.all([loadRaw(id), db.doc(`fights/${id}`).get()]);
+          const farmers = Object.keys(raw?.logs ?? {}).map(Number).filter((f) => names.has(f));
+          if (!raw || (summary.get("ownerUid") !== adminUid && !farmers.length)) {
+            fights.push({ id, missing: true });
+            continue;
+          }
+          fights.push({
+            id, fight: raw.fight, logs: Object.fromEntries(farmers.map((f) => [String(f), raw.logs[String(f)]])),
+            meta: {
+              fight_id: id, date: raw.fight?.date ?? null, farmer_ids: farmers, accounts: farmers.map((f) => names.get(f) ?? null),
+              fetched_at: raw.savedAt, logs_status: farmers.length ? "ok" : "absent",
+            },
+            version: versionOf(summary.get("aiVersion")),
+          });
+        }
+        body = { fights };
+      } else {
+        res.status(400).json({ error: "Paramètre attendu : list, fights ou publications" });
+        return;
+      }
+    } catch (e) {
+      console.error("Export des combats impossible", e);
+      res.status(500).json({ error: "Export impossible" });
+      return;
+    }
+    const json = Buffer.from(JSON.stringify(body), "utf8");
+    res.set("Content-Type", "application/json; charset=utf-8");
+    if (/\bgzip\b/.test(req.get("accept-encoding") ?? "")) {
+      res.set("Content-Encoding", "gzip").send(gzipSync(json));
+    } else {
+      res.send(json);
+    }
+  },
+);

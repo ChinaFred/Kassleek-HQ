@@ -24,3 +24,4 @@ export { reviewFights, reviewIssue } from "./review";
 export { analyzeFights, analyzeFight } from "./analysis";
 export { adviseLeek, askAdvice } from "./advice";
 export { versionHistory } from "./versions";
+export { exportFights } from "./exportFights";

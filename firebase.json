@@ -35,6 +35,13 @@
         }
       },
       {
+        "source": "/api/export",
+        "function": {
+          "functionId": "exportFights",
+          "region": "us-central1"
+        }
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

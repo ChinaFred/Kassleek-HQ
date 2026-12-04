@@ -73,6 +73,21 @@ jobs:
             exit 1
           fi
 
+      - name: Créer le jeton de l'export des combats si absent
+        # Lu par exportFights (/api/export) ; l'éleveur le copie depuis Secret Manager dans la session du dépôt d'IA.
+        # Ne le crée que si Secret Manager répond NOT_FOUND. Jamais affiché.
+        run: |
+          set -o pipefail
+          if err=$(gcloud secrets describe EXPORT_TOKEN --project "$PROJECT_ID" --format='value(name)' 2>&1 >/dev/null); then
+            echo "EXPORT_TOKEN existe."
+          elif echo "$err" | grep -qE "NOT_FOUND: Secret \[[^]]*EXPORT_TOKEN\] not found"; then
+            openssl rand -hex 32 | tr -d '\n' | gcloud secrets create EXPORT_TOKEN --project "$PROJECT_ID" --replication-policy=automatic --data-file=- >/dev/null
+            echo "EXPORT_TOKEN créé."
+          else
+            echo "::error::Lecture de EXPORT_TOKEN impossible : $err"
+            exit 1
+          fi
+
       - name: Reporter le jeton GitHub de Leekwars-AIs dans Secret Manager
         # Source : secret GitHub de ce dépôt. Les clés Claude, elles, sont propres à chaque utilisateur (saisies dans l'app).
         # Absent : valeur « absent » (les Functions le disent).

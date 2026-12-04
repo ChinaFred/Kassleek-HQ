@@ -6,6 +6,7 @@ import { ACCOUNTS_KEY } from "./crypto";
 import { requireMember, ownedDoc } from "./access";
 import { loadCostOf, safeIndicators } from "./analysis";
 import type { CostOf } from "./indicators";
+import { saveFightRaw } from "./rawStore";
 
 
 function toHttps(e: any): HttpsError {
@@ -194,6 +195,8 @@ export const refreshFights = onCall(async (req) => {
         console.error(`Combat ${doc.id} : catalogue des coûts illisible`, e?.message ?? e);
       }
       await doc.ref.set({ ...summary, indicators, status: "done", doneAt: FieldValue.serverTimestamp() }, { merge: true });
+      // Détail complet rangé pour l'export et les analyses ; le journal de l'IA l'est à la première analyse du combat.
+      await saveFightRaw(f, "app").catch((e) => console.error(`Combat ${doc.id} : détail non rangé`, e?.message ?? e));
       done++;
     } catch (e: any) {
       console.error(`Combat ${doc.id} illisible`, e?.message);

@@ -202,6 +202,22 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
 - « Ouvrir le ticket » : `reviewIssue`, une issue par faille (réservation en transaction), avertissement « texte écrit
   par Claude, à relire », @ neutralisés, plafond commun de 20 issues par jour ; trace aussi dans `aiRequests`.
 
+## Combats complets dans HQ (2026-12-04)
+
+Demande de l'éleveur, préparée avec la session du dépôt d'IA : HQ remplace l'archive Git `LWGarden/Data/fights`.
+Ordre : 1) HQ range combats, journaux et publications, import initial ; 2) export lisible par la session du dépôt d'IA,
+testé par elle ; 3) une analyse de HQ comparée à la sienne ; 4) seulement alors, arrêt de `archive-leek.yml` (décision
+de l'éleveur). D'ici là, l'import quotidien lit toujours l'archive Git et `publications.json`.
+- `fightRaw/{id}` : `fight/get` compressé (gzip, 24 Ko au plus mesuré) ; `fightRaw/{id}/logs/{fermier}` :
+  `fight/get-logs` vu par ce fermier (60 Ko au plus compressé). `publications/{compte}-{commit}` : `publications.json`.
+  Aucun accès client. Sources : import de l'archive (ce qui manque seulement), combats lancés depuis l'app, première
+  analyse d'un combat (journal lu par la session du compte, puis gardé).
+- Export : `GET https://leekwars-ais-prod.web.app/api/export` (`exportFights`), jeton `EXPORT_TOKEN` en
+  `Authorization: Bearer` (créé par le workflow de déploiement dans Secret Manager ; l'éleveur le copie de la console
+  Google Cloud dans la session du dépôt d'IA, jamais par le chat). `?list=1[&since=][&version=]`,
+  `?fights=<ids>` (20 au plus), `?publications=1`.
+- Reste à faire avant l'étape 4 : archivage par HQ lui-même (`history/get-farmer-history`, session de chaque compte).
+
 ## Analyses lisibles (2026-12-04)
 
 Demande de l'éleveur : des pages entières plutôt que des fenêtres, en français simple, une analyse par combat, et la

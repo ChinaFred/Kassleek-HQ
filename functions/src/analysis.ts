@@ -6,6 +6,7 @@ import { frenchTexts, syncCatalog } from "./sync";
 import { ACCOUNTS_KEY } from "./crypto";
 import { lwAuth } from "./session";
 import { fightReport, RawFightLogs, REPORT_VERSION } from "./fightReport";
+import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { usageByItem } from "./gameRules";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
@@ -169,9 +170,14 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   if (stored && Date.now() - failedAt < LOGS_RETRY_MS) {
     return { indicators: stored, report: null, logsError: d.get("fightReportError") ?? "Journal de l'IA illisible : réessaie dans une heure." };
   }
-  let f: any;
+  // Combat déjà rangé (archive ou app) : pas d'appel à Leek Wars pour le détail, ni pour le journal s'il y est.
+  const raw = await loadRaw(id).catch((e) => {
+    console.error(`Combat ${id} : rangement illisible`, e?.message ?? e);
+    return null;
+  });
+  let f: any = raw?.fight;
   try {
-    f = await lwGet<any>(`fight/get/${id}`);
+    f ??= await lwGet<any>(`fight/get/${id}`);
   } catch (e: any) {
     console.error(`Combat ${id} : détail illisible`, e?.message ?? e);
     await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });
@@ -185,11 +191,20 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   }
   let logs: RawFightLogs | null = null;
   let logsError: string | null = null;
+  const fid = Number(d.get("farmerId"));
   try {
-    // Session du compte du combat, revérifié : il doit appartenir à l'appelant.
-    const fid = Number(d.get("farmerId"));
+    if (!raw) await saveFightRaw(f, "app");
+  } catch (e: any) {
+    console.error(`Combat ${id} : rangement du détail impossible`, e?.message ?? e);
+  }
+  try {
+    // Session et journal du compte du combat seulement, revérifié : il doit appartenir à l'appelant.
     await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
-    logs = await lwAuth<RawFightLogs>(fid, "GET", `fight/get-logs/${id}`);
+    const stored = raw?.logs?.[String(fid)];
+    logs = (stored as RawFightLogs | undefined) ?? await lwAuth<RawFightLogs>(fid, "GET", `fight/get-logs/${id}`);
+    if (!stored) {
+      await saveLogsRaw(id, fid, logs, "app").catch((e) => console.error(`Combat ${id} : journal non rangé`, e?.message ?? e));
+    }
   } catch (e: any) {
     console.error(`Combat ${id} : journal de l'IA illisible`, e?.message ?? e);
     logsError = "Journal de l'IA illisible : session du compte refusée, ou combat trop ancien.";

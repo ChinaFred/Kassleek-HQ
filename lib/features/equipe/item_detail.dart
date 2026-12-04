@@ -99,8 +99,12 @@ const _scaling = <int, String>{
   28: 'life',
 };
 
-/// Facteur d'un coup critique (`CRITICAL_FACTOR` du front et du moteur).
+/// Facteur d'un coup critique (`Effect.CRITICAL_FACTOR` du moteur leek-wars-generator). Chance : agilité / 1000
+/// (`Fight.generateCritical`). Le facteur s'applique à la valeur de l'effet, brute ou multipliée par la carac.
 const _critical = 1.3;
+
+/// Effets bruts (« fixes ») : valeur appliquée telle quelle, sans caractéristique (`EffectRaw*` du moteur).
+const _raw = {31, 32, 37, 38, 39, 40, 41, 42, 44, 52, 54, 57};
 
 /// Ouvre la fiche d'un objet : coût, portée, effets, et valeur de chaque effet selon les caractéristiques
 /// du poireau, modifiables pour simuler.
@@ -157,7 +161,12 @@ class _ItemDetailState extends State<_ItemDetail> {
       final used = {
         for (final e in [...effects, ...passive])
           if (_scaling[e['id']] != null) _scaling[e['id']]!,
-        if (effects.any((e) => e['id'] == 1)) ...['agility', 'wisdom'],
+        if ([
+          ...effects,
+          ...passive,
+        ].any((e) => _scaling[e['id']] != null || _raw.contains(e['id'])))
+          'agility',
+        if (effects.any((e) => e['id'] == 1)) 'wisdom',
       }.toList();
       final theme = Theme.of(context);
       return AlertDialog(
@@ -309,39 +318,69 @@ class _ItemDetailState extends State<_ItemDetail> {
       ),
     );
     final stat = _scaling[id];
+    final mods = (e['modifiers'] as num?)?.toInt() ?? 0;
     final lines = <Widget>[
       Padding(
         padding: const EdgeInsets.only(top: 6),
         child: Text(head, style: const TextStyle(fontWeight: FontWeight.bold)),
       ),
+      if (mods & ~4 != 0)
+        Padding(
+          padding: const EdgeInsets.only(left: 20, top: 2),
+          child: Text(
+            [
+              if (mods & 1 != 0) 'cumulable',
+              if (mods & 2 != 0) 'multiplié par le nombre de cibles',
+              if (mods & 8 != 0) 'non remplaçable',
+              if (mods & 16 != 0) 'irréductible',
+            ].join(' · '),
+            style: const TextStyle(fontStyle: FontStyle.italic),
+          ),
+        ),
     ];
+    // Valeur avant critique : carac du lanceur (force, sagesse…), ou valeur brute pour un effet « fixe ».
+    num lo = v1, hi = v1 + v2;
     if (stat != null) {
       final c = _sim(stat);
       final boost = stat == 'life' ? c / 100 : 1 + c / 100;
-      final lo = v1 * boost, hi = (v1 + v2) * boost;
+      lo = v1 * boost;
+      hi = (v1 + v2) * boost;
       lines.add(
         sub(
           stat,
           stat == 'life'
               ? '${statLabels[stat]} $c → dégâts ${range(lo, hi)}'
-              : '${statLabels[stat]} $c → ×${fmt(boost * 100)} % → ${range(lo, hi)}',
+              : '${statLabels[stat]} $c → ×${fmt(boost)} → ${range(lo, hi)}',
         ),
       );
-      if (id == 1) {
-        lines.add(
-          sub(
-            'agility',
-            'Coup critique (×$_critical, chance selon l\'agilité ${_sim('agility')}) → ${range(lo * _critical, hi * _critical)}',
+    } else if (_raw.contains(id)) {
+      lines.add(
+        Padding(
+          padding: const EdgeInsets.only(left: 20, top: 2),
+          child: Text(
+            'Effet brut : aucune caractéristique ne le modifie.',
+            style: TextStyle(color: scheme.onSurfaceVariant),
           ),
-        );
-        final w = _sim('wisdom');
-        lines.add(
-          sub(
-            'wisdom',
-            'Vol de vie, sagesse $w → soin ${range(lo * w / 1000, hi * w / 1000)} (formule supposée : dégâts × sagesse / 1000)',
-          ),
-        );
-      }
+        ),
+      );
+    }
+    if (stat != null || _raw.contains(id)) {
+      final a = _sim('agility');
+      lines.add(
+        sub(
+          'agility',
+          'Coup critique : ${fmt(a / 10)} % de chances (agilité $a) → ×$_critical → ${range(lo * _critical, hi * _critical)}',
+        ),
+      );
+    }
+    if (id == 1) {
+      final w = _sim('wisdom');
+      lines.add(
+        sub(
+          'wisdom',
+          'Vol de vie, sagesse $w → soin ${range(lo * w / 1000, hi * w / 1000)} (dégâts infligés après boucliers × sagesse / 1000)',
+        ),
+      );
     }
     return lines;
   }

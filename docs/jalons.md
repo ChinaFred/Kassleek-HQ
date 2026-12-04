@@ -101,3 +101,23 @@
   coût, portée, effets ; une ligne par caractéristique qui modifie un effet, valeurs simulables.
 - Web : images servies par le relais `/lwimg` (fonction `lwImage`, cache CDN) ; sans en-tête CORS chez Leek Wars,
   Flutter les posait en éléments HTML au-dessus du canvas (images mélangées, fenêtres recouvertes).
+
+## Évolution du poireau (décidé le 2026-12-04)
+
+Sur la fiche du poireau. Décisions de l'utilisateur : combats analysés = les 50 derniers au plus, **tous de la même
+version d'IA** (par défaut la dernière jouée) ; détail des anciens combats rattrapé (1 `fight/get` public par combat,
+une fois) ; plafond Claude 100 appels par jour et par utilisateur, 15 questions par fil ; achat d'armes et puces
+dans l'app (habs seulement) ; anciennes recommandations gardées en lecture seule ; tous les fils gardés, le dernier
+ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-même.
+
+| # | Étape | Problème résolu | Statut |
+|---|---|---|---|
+| J8 | Indicateurs de combat (sans Claude) | Voir sur chaque combat et sur les 50 derniers d'une version où le poireau perd : dégâts, soins, PT non dépensés, PV de l'adversaire à la défaite, tour de mort | à faire |
+| J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | à faire |
+| J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | à faire |
+| J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | à faire |
+| J12 | Revue des 50 combats | Revue par Claude sur le modèle du stratège de Leekwars-AIs (ressources, choix, chaîne d'actions), depuis la fiche et l'écran Combats ; peut mener à un ticket IA ou profil | à faire |
+
+Source des indicateurs : `data.actions` de `fight/get` (format : `src/model/action.ts` du front officiel ; END_TURN
+porte le total de PT/PM, pas le reste ; PT dépensés recalculés par le coût du catalogue, comme `statistics.ts`).
+Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.

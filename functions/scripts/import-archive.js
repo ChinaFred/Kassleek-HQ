@@ -25,10 +25,10 @@ async function main() {
   // Coûts en PT par template, pour les indicateurs de combat (J8) calculés sur les actions archivées.
   const costOf = await loadCostOf();
 
-  // Version d'IA d'un combat : dernière publication du compte avant le combat (sinon, dernière publication tous comptes).
+  // Version d'IA d'un combat (`number` : numéro de version lisible, publications depuis le 3 décembre 2026) : dernière publication du compte avant le combat (sinon, dernière publication tous comptes).
   const pubs = JSON.parse(fs.readFileSync(path.join(data, "publications.json"), "utf8"))
     .map((p) => ({
-      account: p.account, at: p.published_at, commit: p.commit.slice(0, 7),
+      account: p.account, at: p.published_at, commit: p.commit.slice(0, 7), number: Number.isInteger(p.number) ? p.number : null,
       subject: p.subject, version: (p.message.split("\n").find((l) => l.startsWith("Version:")) || "").slice(8).trim() || null,
     }))
     .sort((a, b) => a.at - b.at);
@@ -40,7 +40,7 @@ async function main() {
       if (p.account === account) own = p;
     }
     const p = own || any;
-    return p ? { commit: p.commit, subject: p.subject, version: p.version, publishedAt: p.at } : null;
+    return p ? { commit: p.commit, number: p.number, subject: p.subject, version: p.version, publishedAt: p.at } : null;
   };
 
   const dir = path.join(data, "fights");

@@ -1,3 +1,5 @@
+import '../../core/versions.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -248,7 +250,7 @@ class FightDetail extends StatelessWidget {
               ),
               if (version != null)
                 Text(
-                  'IA : ${version['commit']} · ${version['version'] ?? version['subject'] ?? ''}',
+                  'IA : ${versionIa(version)}',
                   style: theme.textTheme.bodySmall,
                 ),
               SelectableText(

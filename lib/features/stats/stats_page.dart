@@ -1,3 +1,5 @@
+import '../../core/versions.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -51,10 +53,7 @@ class _StatsPageState extends State<StatsPage> {
       // Combat d'équipe ou fermier : compté pour chacun de nos poireaux.
       'leek' => (f) => (f['us'] as List?)?.map((x) => (x as Map)['name']),
       'version' => (f) {
-        final v = f['aiVersion'] as Map?;
-        return v == null
-            ? 'version inconnue'
-            : '${v['commit']} · ${v['version'] ?? v['subject']}';
+        return versionIa(f['aiVersion'] as Map?);
       },
       'gap' => (f) {
         final a = us(f)?['level'] as num?;

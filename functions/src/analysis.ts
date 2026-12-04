@@ -16,7 +16,12 @@ const RETRY_MS = 7 * 24 * 3600 * 1000;
 /** Clé de version d'IA d'un combat : commit publié, ou « inconnue » (combat lancé depuis l'app, sans publication connue). */
 const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
 
-const versionLabel = (v: any): string => (typeof v?.commit === "string" ? `${v.commit} · ${v.version ?? v.subject ?? ""}` : "version inconnue");
+/** Libellé d'une version : « version N (commit) » pour une publication numérotée, sinon le commit court. */
+const versionLabel = (v: any): string => {
+  if (typeof v?.commit !== "string") return "version inconnue";
+  const head = Number.isInteger(v.number) ? `version ${v.number} (${v.commit})` : v.commit;
+  return `${head} · ${v.version ?? v.subject ?? ""}`;
+};
 
 /**
  * Coûts en PT des objets, par template. Le catalogue écrit avant J8 n'a pas l'index des templates : on le

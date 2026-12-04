@@ -378,7 +378,7 @@ class _ItemDetailState extends State<_ItemDetail> {
       lines.add(
         sub(
           'wisdom',
-          'Vol de vie, sagesse $w → soin ${range(lo * w / 1000, hi * w / 1000)} (dégâts infligés après boucliers × sagesse / 1000)',
+          'Vol de vie (vient de la sagesse du poireau, pas de l\'objet) : sagesse $w → soin ${range(lo * w / 1000, hi * w / 1000)} (dégâts infligés après boucliers × sagesse / 1000)',
         ),
       );
     }

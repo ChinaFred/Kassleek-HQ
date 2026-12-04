@@ -116,6 +116,7 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 | J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | à faire |
 | J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | à faire |
 | J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | à faire |
+| J13 | Combats de test | Lancer des combats de test (bots, scénarios, poireau de test avec un capital ou un équipement proposé) et comparer leurs indicateurs ; étude : `docs/etude-combats-test.md` | à étudier |
 | J12 | Revue des 50 combats | Revue par Claude sur le modèle du stratège de Leekwars-AIs (ressources, choix, chaîne d'actions), depuis la fiche et l'écran Combats ; peut mener à un ticket IA ou profil | à faire |
 
 Source des indicateurs : `data.actions` de `fight/get` (format : `src/model/action.ts` du front officiel ; END_TURN

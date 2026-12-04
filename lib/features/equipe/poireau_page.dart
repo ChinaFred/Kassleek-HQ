@@ -101,6 +101,80 @@ class _PoireauPageState extends State<PoireauPage> {
     }
   }
 
+  /// Choix « Acheter… » de la liste d'équipement : ouvre le marché (`_marche`).
+  static const _market = -1;
+
+  /// Marché (J10) : armes ou puces achetables en habs, au niveau du poireau, de la plus haute à la plus basse.
+  /// Un objet ouvre sa fiche, qui porte le bouton « Acheter ». Prix recopiés du marché par la synchro.
+  Future<void> _marche(
+    String kind,
+    Map<String, dynamic> leek,
+    Map<String, dynamic>? account,
+    Map<String, dynamic> cat,
+  ) async {
+    final level = leek['level'] as int;
+    final habs = (account?['habs'] as num?)?.toInt();
+    final items = [
+      for (final e in cat.entries)
+        if (e.key.startsWith('${kind}_') &&
+            e.value is Map &&
+            (e.value as Map)['buyable'] == true &&
+            (e.value as Map)['price'] is num &&
+            ((e.value as Map)['level'] as int? ?? 999) <= level)
+          (int.parse(e.key.substring(kind.length + 1)), e.value as Map),
+    ]..sort((a, b) => (b.$2['level'] as int).compareTo(a.$2['level'] as int));
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        maxChildSize: 0.95,
+        builder: (ctx, scroll) => ListView(
+          controller: scroll,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                items.isEmpty
+                    ? 'Prix du marché inconnus : lance une synchro du compte.'
+                    : '${kind == 'weapon' ? 'Armes' : 'Puces'} au niveau ${leek['name']} (niv. $level)'
+                          '${habs == null ? '' : ' · $habs habs sur le compte'}',
+                style: Theme.of(ctx).textTheme.titleSmall,
+              ),
+            ),
+            for (final (id, info) in items)
+              ListTile(
+                leading: ItemImage(
+                  kind: kind,
+                  name: info['name'] as String,
+                  size: 40,
+                ),
+                title: Text(itemLabel(info, id)),
+                subtitle: Text('Niveau ${info['level']}'),
+                trailing: Text(
+                  '${info['price']} habs',
+                  style: TextStyle(
+                    color: habs != null && habs < (info['price'] as num)
+                        ? Theme.of(ctx).colorScheme.error
+                        : null,
+                  ),
+                ),
+                onTap: () => showItemDetail(
+                  ctx,
+                  kind: kind,
+                  template: id,
+                  stats: (leek['stats'] as Map?) ?? const {},
+                  farmerId: leek['farmerId'] as int?,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _pick(
     String kind,
     Map<String, dynamic> leek,
@@ -117,12 +191,26 @@ class _PoireauPageState extends State<PoireauPage> {
       context: context,
       showDragHandle: true,
       builder: (ctx) {
+        final buy = ListTile(
+          leading: const Icon(Icons.shopping_cart_outlined),
+          title: Text(
+            kind == 'weapon' ? 'Acheter une arme…' : 'Acheter une puce…',
+          ),
+          subtitle: const Text('Marché de Leek Wars, en habs'),
+          onTap: () => Navigator.pop(ctx, _market),
+        );
         if (inv.isEmpty) {
-          return Padding(
-            padding: const EdgeInsets.all(24),
-            child: Text(
-              error ?? 'Aucun objet libre de ce type dans l\'inventaire du compte. Lance une synchro si tu viens d\'en acheter.',
-            ),
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(24),
+                child: Text(
+                  error ?? 'Aucun objet libre de ce type dans l\'inventaire du compte.',
+                ),
+              ),
+              buy,
+            ],
           );
         }
         inv.sort(
@@ -160,17 +248,23 @@ class _PoireauPageState extends State<PoireauPage> {
                         kind: kind,
                         template: it['template'] as int,
                         stats: (leek['stats'] as Map?) ?? const {},
+                        farmerId: leek['farmerId'] as int?,
                       ),
                     ),
                     onTap: () => Navigator.pop(ctx, it['id'] as int),
                   );
                 },
               ),
+            buy,
           ],
         );
       },
     );
-    if (chosen != null) await _equip(kind, 'add', chosen);
+    if (chosen == _market) {
+      if (mounted) await _marche(kind, leek, account, cat);
+    } else if (chosen != null) {
+      await _equip(kind, 'add', chosen);
+    }
   }
 
   @override
@@ -456,6 +550,7 @@ class _Equipement extends StatelessWidget {
                       kind: kind,
                       template: it['template'] as int,
                       stats: (leek['stats'] as Map?) ?? const {},
+                      farmerId: leek['farmerId'] as int?,
                     );
                     final label = itemLabel(
                       cat['${kind}_${it['template']}'] as Map?,

@@ -6,6 +6,7 @@ import '../../core/etats.dart';
 import '../../core/items.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import '../equipe/achat.dart';
 import '../reglages/cle_claude_dialog.dart';
 
 /// Bouton « Recommandations » de la fiche du poireau et ses fils (J9). Chaque clic ouvre un fil `advice/{id}` :
@@ -108,6 +109,7 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
                     id: fils.first.id,
                     data: fils.first.data(),
                     readOnly: false,
+                    farmerId: widget.leek['farmerId'] as int?,
                   ),
                 _Historique(leekId: _leekId, fils: fils.skip(1).toList()),
               ],
@@ -214,10 +216,14 @@ class _Fil extends StatefulWidget {
     required this.id,
     required this.data,
     required this.readOnly,
+    this.farmerId,
   });
   final String id;
   final Map<String, dynamic> data;
   final bool readOnly;
+
+  /// Compte du poireau : bouton « Acheter » sur une arme ou une puce à acheter (fil actif seulement).
+  final int? farmerId;
 
   @override
   State<_Fil> createState() => _FilState();
@@ -320,7 +326,13 @@ class _FilState extends State<_Fil> {
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final m in msgs) _Message(m)],
+                children: [
+                  for (final m in msgs)
+                    _Message(
+                      m,
+                      farmerId: widget.readOnly ? null : widget.farmerId,
+                    ),
+                ],
               );
             },
           ),
@@ -369,8 +381,9 @@ class _FilState extends State<_Fil> {
 
 /// Bulle d'un message du fil, selon son rôle et son genre.
 class _Message extends StatelessWidget {
-  const _Message(this.m);
+  const _Message(this.m, {this.farmerId});
   final Map<String, dynamic> m;
+  final int? farmerId;
 
   static const _types = {'capital': 'Capital', 'arme': 'Arme', 'puce': 'Puce'};
 
@@ -398,7 +411,7 @@ class _Message extends StatelessWidget {
           ] else
             SelectableText(m['text'] as String? ?? ''),
           if (m['target'] is Map)
-            _Cible(Map<String, dynamic>.from(m['target'])),
+            _Cible(Map<String, dynamic>.from(m['target']), farmerId: farmerId),
           if (m['targetError'] != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -486,8 +499,9 @@ class _Conseil extends StatelessWidget {
 
 /// Cible vérifiée par le serveur : gains de capital et coût, ou objet avec son statut et l'objet remplacé.
 class _Cible extends StatelessWidget {
-  const _Cible(this.t);
+  const _Cible(this.t, {this.farmerId});
   final Map<String, dynamic> t;
+  final int? farmerId;
 
   @override
   Widget build(BuildContext context) {
@@ -542,6 +556,12 @@ class _Cible extends StatelessWidget {
                   '${t['replacesName'] == null ? '' : ' · remplace ${t['replacesName']}'}',
                 ),
               ),
+              if (farmerId != null && t['status'] != 'inventaire')
+                AcheterBouton(
+                  farmerId: farmerId!,
+                  kind: t['kind'] as String,
+                  itemId: t['item'] as int,
+                ),
             ],
           );
         },

@@ -114,7 +114,7 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 |---|---|---|---|
 | J8 | Indicateurs de combat (sans Claude) | Voir sur chaque combat et sur les 50 derniers d'une version où le poireau perd : dégâts, soins, PT non dépensés, PV de l'adversaire à la défaite, tour de mort | livré, à valider |
 | J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | livré, à valider |
-| J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | à faire |
+| J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | livré, à valider |
 | J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | à faire |
 | J13 | Combats de test | Lancer des combats de test (bots, scénarios, poireau de test avec un capital ou un équipement proposé) et comparer leurs indicateurs ; étude : `docs/etude-combats-test.md` | à étudier |
 | J12 | Revue des 50 combats | Revue par Claude sur le modèle du stratège de Leekwars-AIs (ressources, choix, chaîne d'actions), depuis la fiche et l'écran Combats ; peut mener à un ticket IA ou profil | à faire |
@@ -160,3 +160,15 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
 - Retirés : « Recommander » de Stats et `recommandations.dart` ; `recommend` ne propose plus que config et speechs et,
   comme `decideRecommendation`, n'a plus de point d'entrée dans l'app (repris en J11/J12). Les anciennes
   recommandations restent lisibles dans l'historique de la fiche.
+
+## Notes J10
+
+- Prix : la synchro d'un compte lit `market/get-item-templates` (session) au plus toutes les 6 h et recopie `price` et
+  `buyable` dans `meta/catalog.items` (fusion : la resynchro publique du catalogue les garde). Habs : `accounts.habs`.
+- `buyItem` (`functions/src/market.ts`) : propriétaire du compte, arme ou puce seulement, quantité 1, jamais de
+  cristaux ; relit prix et habs juste avant, refuse si le prix diffère de celui affiché ; plafond de 30 achats faits
+  par jour (compté après le POST). Réponse perdue après le POST : message « vérifie l'inventaire avant de racheter ».
+  Synchro après achat : son échec n'annule pas l'achat (`synced: false`).
+- App : bouton « Acheter · N habs » avec confirmation dans la fiche d'un objet ouverte depuis la fiche du poireau,
+  « Acheter une arme/puce… » dans le choix d'équipement (objets au niveau du poireau, prix en rouge si les habs
+  manquent), et sur une cible « à acheter » du fil de recommandations actif.

@@ -4,6 +4,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet, lwLogin } from "./leekwars";
 import { lwAuth, LwError, NoCredentials } from "./session";
 import { ACCOUNTS_KEY, encrypt } from "./crypto";
+import { syncMarket } from "./market";
 
 
 const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science", "magic", "frequency", "tp", "mp", "cores", "ram"];
@@ -82,14 +83,15 @@ export async function syncCatalog() {
     if (c.template != null) templates.chip[c.template] = c.item ?? c.id;
     items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, fr: fr(frChips, c.name), level: c.level, cooldown: c.cooldown ?? null, ...details(c) };
   }
-  await getFirestore().doc("meta/catalog").set({ items, templates, syncedAt: FieldValue.serverTimestamp() });
+  // Fusion : les prix du marché (`price`, `buyable`, écrits par `syncMarket`) restent d'une resynchro à l'autre.
+  await getFirestore().doc("meta/catalog").set({ items, templates, syncedAt: FieldValue.serverTimestamp() }, { merge: true });
 }
 
 const owned = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template }));
 const stock = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template, quantity: x.quantity ?? 1 }));
 
 /** Synchronise un compte : équipe, poireaux (public) puis inventaire (session). Lève en cas d'échec de la partie publique. */
-async function syncOne(farmerId: number) {
+export async function syncOne(farmerId: number) {
   const db = getFirestore();
   const ref = db.doc(`accounts/${farmerId}`);
   const ownerUid = (await ref.get()).get("ownerUid") ?? null;
@@ -101,12 +103,14 @@ async function syncOne(farmerId: number) {
   // Lu avant les poireaux : la même réponse donne leur capital.
   let inventory: any = null;
   let inventoryError: string | null = null;
+  let habs: number | null = null; // habs du fermier (session), pour l'achat dans l'app (J10)
   // Poireaux vus par leur propriétaire : seuls à porter le capital libre (absent de leek/get public).
   let privateLeeks: Record<string, any> | null = null;
   try {
     const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
     privateLeeks = self.farmer.leeks ?? {};
     inventory = { weapons: stock(self.farmer.weapons), chips: stock(self.farmer.chips), fights: self.farmer.fights ?? null };
+    habs = typeof self.farmer.habs === "number" ? self.farmer.habs : null;
   } catch (e: any) {
     if (!(e instanceof NoCredentials)) console.error(`Inventaire du fermier ${farmerId} illisible`, e?.message);
     inventoryError = String(e?.message ?? e);
@@ -132,10 +136,13 @@ async function syncOne(farmerId: number) {
   }
   batch.set(ref, {
     name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,
-    ...(inventory ? { inventory, inventoryAt: FieldValue.serverTimestamp() } : {}),
+    ...(inventory ? { inventory, habs, inventoryAt: FieldValue.serverTimestamp() } : {}),
     inventoryError, syncedAt: FieldValue.serverTimestamp(), lastError: null,
   }, { merge: true });
   await batch.commit();
+  if (inventory) {
+    await syncMarket(farmerId).catch((e: any) => console.error(`Prix du marché illisibles (fermier ${farmerId})`, e?.message ?? e));
+  }
 }
 
 /** Synchronise le catalogue puis les comptes de l'appelant. L'échec d'un compte n'arrête pas les autres. */

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/items.dart';
 import '../../core/theme.dart';
+import 'achat.dart';
 
 /// Libellé d'un type d'effet (texte du front officiel, `src/lang/fr/effect.json`). `{0}`/`{1}` : bornes.
 const _labels = <int, String>{
@@ -113,9 +114,15 @@ Future<void> showItemDetail(
   required String kind,
   required int template,
   required Map stats,
+  int? farmerId,
 }) => showDialog(
   context: context,
-  builder: (_) => _ItemDetail(kind: kind, template: template, stats: stats),
+  builder: (_) => _ItemDetail(
+    kind: kind,
+    template: template,
+    stats: stats,
+    farmerId: farmerId,
+  ),
 );
 
 class _ItemDetail extends StatefulWidget {
@@ -123,10 +130,14 @@ class _ItemDetail extends StatefulWidget {
     required this.kind,
     required this.template,
     required this.stats,
+    this.farmerId,
   });
   final String kind;
   final int template;
   final Map stats;
+
+  /// Compte qui achèterait l'objet (bouton « Acheter », J10) ; null : pas d'achat proposé.
+  final int? farmerId;
 
   @override
   State<_ItemDetail> createState() => _ItemDetailState();
@@ -242,6 +253,12 @@ class _ItemDetailState extends State<_ItemDetail> {
                 ),
         ),
         actions: [
+          if (widget.farmerId != null)
+            AcheterBouton(
+              farmerId: widget.farmerId!,
+              kind: widget.kind,
+              itemId: widget.template,
+            ),
           if (_fields.values.any((c) => c.text != '${_real(_key(c))}'))
             TextButton(
               onPressed: () => setState(() {

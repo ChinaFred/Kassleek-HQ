@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
 import 'capital_dialog.dart';
+import 'item_detail.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
 class PoireauPage extends StatefulWidget {
@@ -149,6 +150,16 @@ class _PoireauPageState extends State<PoireauPage> {
                       '${tooHigh ? ' · trop élevé pour ce poireau' : ''}',
                     ),
                     enabled: !tooHigh,
+                    trailing: IconButton(
+                      tooltip: 'Détail de $name',
+                      icon: const Icon(Icons.info_outline),
+                      onPressed: () => showItemDetail(
+                        ctx,
+                        kind: kind,
+                        template: it['template'] as int,
+                        stats: (leek['stats'] as Map?) ?? const {},
+                      ),
+                    ),
                     onTap: () => Navigator.pop(ctx, it['id'] as int),
                   );
                 },
@@ -491,9 +502,17 @@ class _Equipement extends StatelessWidget {
                         (cat['${kind}_${it['template']}'] as Map?)?['name']
                             as String? ??
                         '#${it['template']}';
+                    void detail() => showItemDetail(
+                      context,
+                      kind: kind,
+                      template: it['template'] as int,
+                      stats: (leek['stats'] as Map?) ?? const {},
+                    );
                     return _Case(
                       label: name,
                       tooltip: 'Retirer $name',
+                      onTap: detail,
+                      onInfo: detail,
                       onRemove: busy ? null : () => onRemove(it, name),
                       child: ItemImage(kind: kind, name: name, size: 48),
                     );
@@ -526,6 +545,7 @@ class _Case extends StatelessWidget {
     required this.tooltip,
     required this.child,
     this.onTap,
+    this.onInfo,
     this.onRemove,
   });
   final String label;
@@ -533,6 +553,7 @@ class _Case extends StatelessWidget {
   final Widget child;
   final VoidCallback? onTap;
   final VoidCallback? onRemove;
+  final VoidCallback? onInfo;
 
   @override
   Widget build(BuildContext context) {
@@ -585,6 +606,29 @@ class _Case extends StatelessWidget {
                             color: onRemove == null
                                 ? scheme.onSurfaceVariant
                                 : scheme.error,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (onInfo != null)
+                Positioned(
+                  bottom: -6,
+                  right: -6,
+                  child: Material(
+                    color: scheme.surfaceContainerHigh,
+                    shape: Border.all(color: scheme.outline),
+                    child: InkWell(
+                      onTap: onInfo,
+                      child: Tooltip(
+                        message: 'Détail de $label',
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            Icons.info_outline,
+                            size: 14,
+                            color: scheme.primary,
                           ),
                         ),
                       ),

@@ -1,0 +1,336 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/items.dart';
+import '../../core/theme.dart';
+
+/// Libellé d'un type d'effet (texte du front officiel, `src/lang/fr/effect.json`). `{0}`/`{1}` : bornes.
+const _labels = <int, String>{
+  1: 'Dégâts',
+  2: 'Soin',
+  3: 'Force',
+  4: 'Agilité',
+  5: 'Bouclier relatif (%)',
+  6: 'Bouclier absolu',
+  7: 'PM',
+  8: 'PT',
+  9: 'Diminue tous les effets (%)',
+  10: 'Téléporte le lanceur',
+  11: 'Échange deux entités de place',
+  12: 'Vie maximum et soin',
+  13: 'Poison',
+  14: 'Invocation',
+  15: 'Résurrection',
+  16: 'Tue les cibles',
+  17: 'Retire des PM',
+  18: 'Retire des PT',
+  19: 'Retire de la force',
+  20: 'Renvoi de dégâts (%)',
+  21: 'Résistance',
+  22: 'Sagesse',
+  23: 'Retire tous les poisons',
+  24: 'Retire de la magie',
+  25: 'Séquelles',
+  26: 'Vulnérabilité (%)',
+  27: 'Vulnérabilité absolue',
+  28: 'Dégâts (% de la vie du lanceur)',
+  29: 'Vole les boucliers absolus',
+  30: 'Dégâts nova',
+  31: 'PM (fixe)',
+  32: 'PT (fixe)',
+  33: 'Poison reçu converti en science (%)',
+  34: 'Dégâts reçus convertis en bouclier absolu (%)',
+  35: 'Dégâts reçus convertis en force (%)',
+  36: 'Dégâts nova reçus convertis en magie (%)',
+  37: 'Bouclier absolu (fixe)',
+  38: 'Force (fixe)',
+  39: 'Magie (fixe)',
+  40: 'Science (fixe)',
+  41: 'Agilité (fixe)',
+  42: 'Résistance (fixe)',
+  43: 'Propagation (cases)',
+  44: 'Sagesse (fixe)',
+  45: 'Vie maximum',
+  46: 'Attire vers la cellule cible',
+  47: 'Retire de l\'agilité',
+  48: 'Retire de la sagesse',
+  49: 'Retire toutes les entraves',
+  50: 'PM par déplacement subi',
+  51: 'Repousse vers la cellule cible',
+  52: 'Puissance',
+  53: 'Repousse (cases)',
+  54: 'Bouclier relatif (fixe, %)',
+  55: 'Agilité par allié mort',
+  56: 'PT par entité tuée',
+  57: 'Soin (fixe)',
+  58: 'Soin par coup critique',
+  59: 'Ajoute un état',
+  60: 'Retire tous les effets',
+  61: 'Soigne du total de l\'effet précédent',
+  63: 'Dégâts reçus convertis en résistance (%)',
+  64: 'Fait détoner les poisons (%)',
+};
+
+/// Caractéristique qui multiplie chaque type d'effet : valeur × (1 + carac / 100), comme le front officiel
+/// (`src/component/market/effect.vue`). Les types absents ne dépendent d'aucune caractéristique.
+const _scaling = <int, String>{
+  1: 'strength',
+  2: 'wisdom',
+  12: 'wisdom',
+  5: 'resistance',
+  6: 'resistance',
+  20: 'agility',
+  3: 'science',
+  4: 'science',
+  7: 'science',
+  8: 'science',
+  21: 'science',
+  22: 'science',
+  25: 'science',
+  30: 'science',
+  45: 'science',
+  13: 'magic',
+  17: 'magic',
+  18: 'magic',
+  19: 'magic',
+  24: 'magic',
+  47: 'magic',
+  48: 'magic',
+  28: 'life',
+};
+
+/// Facteur d'un coup critique (`CRITICAL_FACTOR` du front et du moteur).
+const _critical = 1.3;
+
+/// Ouvre la fiche d'un objet : coût, portée, effets, et valeur de chaque effet selon les caractéristiques
+/// du poireau, modifiables pour simuler.
+Future<void> showItemDetail(
+  BuildContext context, {
+  required String kind,
+  required int template,
+  required Map stats,
+}) => showDialog(
+  context: context,
+  builder: (_) => _ItemDetail(kind: kind, template: template, stats: stats),
+);
+
+class _ItemDetail extends StatefulWidget {
+  const _ItemDetail({
+    required this.kind,
+    required this.template,
+    required this.stats,
+  });
+  final String kind;
+  final int template;
+  final Map stats;
+
+  @override
+  State<_ItemDetail> createState() => _ItemDetailState();
+}
+
+class _ItemDetailState extends State<_ItemDetail> {
+  final _fields = <String, TextEditingController>{};
+
+  int _real(String s) => (widget.stats[s] as num?)?.toInt() ?? 0;
+  int _sim(String s) => int.tryParse(_fields[s]?.text ?? '') ?? _real(s);
+
+  TextEditingController _field(String s) =>
+      _fields.putIfAbsent(s, () => TextEditingController(text: '${_real(s)}'));
+
+  @override
+  void dispose() {
+    for (final c in _fields.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: catalog,
+    builder: (context, cat, _) {
+      final item = cat['${widget.kind}_${widget.template}'] as Map?;
+      final name = item?['name'] as String? ?? '#${widget.template}';
+      final effects = ((item?['effects'] as List?) ?? const []).cast<Map>();
+      final passive = ((item?['passiveEffects'] as List?) ?? const [])
+          .cast<Map>();
+      final used = {
+        for (final e in [...effects, ...passive])
+          if (_scaling[e['id']] != null) _scaling[e['id']]!,
+        if (effects.any((e) => e['id'] == 1)) ...['agility', 'wisdom'],
+      }.toList();
+      final theme = Theme.of(context);
+      return AlertDialog(
+        title: Row(
+          children: [
+            ItemImage(kind: widget.kind, name: name, size: 40),
+            const SizedBox(width: 12),
+            Expanded(child: Text(name)),
+          ],
+        ),
+        content: SizedBox(
+          width: 520,
+          child: item == null || item['effects'] == null
+              ? const Text(
+                  'Effets inconnus : lance une synchro pour mettre à jour le catalogue.',
+                )
+              : SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        [
+                          'Niveau ${item['level']}',
+                          if (item['cost'] != null) '${item['cost']} PT',
+                          if (item['minRange'] != null)
+                            'portée ${item['minRange']}–${item['maxRange']}',
+                          if (item['cooldown'] != null && item['cooldown'] != 0)
+                            'recharge ${item['cooldown']} tour(s)',
+                          if (item['maxUses'] != null && item['maxUses'] != -1)
+                            '${item['maxUses']} utilisation(s) par tour',
+                        ].join(' · '),
+                        style: theme.textTheme.bodySmall,
+                      ),
+                      if (used.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          'Simulation : modifie une caractéristique pour voir l\'effet.',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [for (final s in used) _statField(s)],
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      Text('Effets', style: theme.textTheme.titleSmall),
+                      for (final e in effects) ..._effectLines(e),
+                      if (passive.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          'Effets passifs',
+                          style: theme.textTheme.titleSmall,
+                        ),
+                        for (final e in passive) ..._effectLines(e),
+                      ],
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          if (_fields.values.any((c) => c.text != '${_real(_key(c))}'))
+            TextButton(
+              onPressed: () => setState(() {
+                for (final e in _fields.entries) {
+                  e.value.text = '${_real(e.key)}';
+                }
+              }),
+              child: const Text('Valeurs du poireau'),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Fermer'),
+          ),
+        ],
+      );
+    },
+  );
+
+  String _key(TextEditingController c) =>
+      _fields.entries.firstWhere((e) => e.value == c).key;
+
+  Widget _statField(String s) => SizedBox(
+    width: 120,
+    child: TextField(
+      controller: _field(s),
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      decoration: InputDecoration(
+        isDense: true,
+        prefixIcon: Padding(
+          padding: const EdgeInsets.all(8),
+          child: StatIcon(s, size: 18),
+        ),
+        prefixIconConstraints: const BoxConstraints(),
+        labelText: statLabels[s],
+        helperText: _sim(s) == _real(s) ? 'poireau' : 'réel : ${_real(s)}',
+      ),
+      onChanged: (_) => setState(() {}),
+    ),
+  );
+
+  /// Une ligne par effet, puis une ligne par caractéristique qui le modifie.
+  List<Widget> _effectLines(Map e) {
+    final scheme = Theme.of(context).colorScheme;
+    final lw = LwColors.of(context);
+    final id = e['id'] as int?;
+    final v1 = (e['value1'] as num?) ?? 0;
+    final v2 = (e['value2'] as num?) ?? 0;
+    final turns = (e['turns'] as num?)?.toInt() ?? 0;
+    final caster = ((e['modifiers'] as num?)?.toInt() ?? 0) & 4 != 0;
+    String fmt(num n) =>
+        n == n.roundToDouble() ? '${n.round()}' : n.toStringAsFixed(1);
+    String range(num a, num b) =>
+        fmt(a) == fmt(b) ? fmt(a) : '${fmt(a)} à ${fmt(b)}';
+    final head = [
+      _labels[id] ?? 'Effet n°$id',
+      if (id != 14 && id != 59 && (v1 != 0 || v2 != 0)) range(v1, v1 + v2),
+      if (turns == -1)
+        'à l\'infini'
+      else if (turns > 0)
+        'pendant $turns tour(s)',
+      if (caster) 'sur le lanceur',
+    ].join(' · ');
+    Widget sub(String stat, String text) => Padding(
+      padding: const EdgeInsets.only(left: 20, top: 2),
+      child: Row(
+        children: [
+          StatIcon(stat, size: 16),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(text, style: TextStyle(color: lw.stat(stat, scheme))),
+          ),
+        ],
+      ),
+    );
+    final stat = _scaling[id];
+    final lines = <Widget>[
+      Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Text(head, style: const TextStyle(fontWeight: FontWeight.bold)),
+      ),
+    ];
+    if (stat != null) {
+      final c = _sim(stat);
+      final boost = stat == 'life' ? c / 100 : 1 + c / 100;
+      final lo = v1 * boost, hi = (v1 + v2) * boost;
+      lines.add(
+        sub(
+          stat,
+          stat == 'life'
+              ? '${statLabels[stat]} $c → dégâts ${range(lo, hi)}'
+              : '${statLabels[stat]} $c → ×${fmt(boost * 100)} % → ${range(lo, hi)}',
+        ),
+      );
+      if (id == 1) {
+        lines.add(
+          sub(
+            'agility',
+            'Coup critique (×$_critical, chance selon l\'agilité ${_sim('agility')}) → ${range(lo * _critical, hi * _critical)}',
+          ),
+        );
+        final w = _sim('wisdom');
+        lines.add(
+          sub(
+            'wisdom',
+            'Vol de vie, sagesse $w → soin ${range(lo * w / 1000, hi * w / 1000)} (formule supposée : dégâts × sagesse / 1000)',
+          ),
+        );
+      }
+    }
+    return lines;
+  }
+}

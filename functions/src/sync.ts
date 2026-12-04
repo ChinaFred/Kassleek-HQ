@@ -43,8 +43,20 @@ async function syncCatalog() {
     lwGet<{ chips: Record<string, any> }>("chip/get-all"),
   ]);
   const items: Record<string, any> = {};
-  for (const w of Object.values(weapons)) items[`weapon_${w.item}`] = { kind: "weapon", name: w.name, level: w.level };
-  for (const c of Object.values(chips)) items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, level: c.level };
+  // Effets et portée : la fiche d'un objet les affiche et simule leur valeur selon les caractéristiques.
+  const effects = (l: any) => (Array.isArray(l) ? l : []).map((e: any) => ({
+    id: e.id ?? null, value1: e.value1 ?? 0, value2: e.value2 ?? 0, turns: e.turns ?? 0, targets: e.targets ?? 0,
+    modifiers: e.modifiers ?? 0,
+  }));
+  const details = (o: any) => ({
+    cost: o.cost ?? null, minRange: o.min_range ?? null, maxRange: o.max_range ?? null, los: o.los ?? null,
+    maxUses: o.max_uses ?? null,
+    effects: effects(o.effects), passiveEffects: effects(o.passive_effects),
+  });
+  for (const w of Object.values(weapons)) items[`weapon_${w.item}`] = { kind: "weapon", name: w.name, level: w.level, ...details(w) };
+  for (const c of Object.values(chips)) {
+    items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, level: c.level, cooldown: c.cooldown ?? null, ...details(c) };
+  }
   await getFirestore().doc("meta/catalog").set({ items, syncedAt: FieldValue.serverTimestamp() });
 }
 

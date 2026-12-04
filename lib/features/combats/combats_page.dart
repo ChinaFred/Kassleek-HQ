@@ -339,7 +339,25 @@ class _CombatsPageState extends State<CombatsPage> {
                       child: const Text('Combattre'),
                     ),
                   ),
-                // Combats fermier (tous les poireaux du compte) et d'équipe (par composition).
+                // Combats fermier (tous les poireaux du compte) et d'équipe (par composition), séparés des
+                // combats de poireau par un trait et un intitulé, dans le même cadre.
+                if (g['farmerEnabled'] == true ||
+                    g['teamEnabled'] == true ||
+                    comps.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                    child: Row(
+                      children: [
+                        Text(
+                          'Fermier et équipe',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(child: Divider(color: scheme.outline)),
+                      ],
+                    ),
+                  ),
                 if (g['farmerEnabled'] == true)
                   ListTile(
                     dense: true,

@@ -3,13 +3,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/items.dart';
 import '../../core/theme.dart';
+import 'indicateurs.dart';
 
 const _types = {0: 'solo', 1: 'fermier', 2: 'équipe', 3: 'battle royale'};
 
-/// Une ligne de combat : barre et fond de la couleur du résultat, camps, durée, date. Un appui ouvre le détail.
+/// Une ligne de combat : barre et fond de la couleur du résultat, camps, durée, date, indicateurs s'il y en a
+/// (ceux de `leekName`, sinon de notre premier poireau). Un appui ouvre le détail.
 class FightTile extends StatelessWidget {
-  const FightTile(this.f, {super.key});
+  const FightTile(this.f, {super.key, this.leekName});
   final Map<String, dynamic> f;
+  final String? leekName;
 
   @override
   Widget build(BuildContext context) {
@@ -75,6 +78,7 @@ class FightTile extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodySmall
                             ?.copyWith(color: scheme.onSurfaceVariant),
                       ),
+                      if (done) IndicateursLigne(f, leekName: leekName),
                     ],
                   ),
                 ),
@@ -257,6 +261,10 @@ class FightDetail extends StatelessWidget {
               const SizedBox(height: 12),
               Text('Adversaires', style: theme.textTheme.titleMedium),
               for (final x in them) leek(x),
+              const SizedBox(height: 12),
+              Text('Analyse', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 4),
+              AnalyseCombat(f, catalog: cat),
             ],
           );
         },

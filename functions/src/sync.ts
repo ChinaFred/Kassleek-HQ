@@ -52,7 +52,7 @@ async function frenchNames(kind: "weapon" | "chip"): Promise<Record<string, stri
 
 /** Catalogue indexé par id d'objet (« item ») : c'est ce que renvoient leek/get (champ `template`), l'inventaire et les
  * combats (`equipment`). Pour une arme, l'id d'objet est `item` (≠ `id`, ≠ `template`) ; pour une puce, c'est `id`. */
-async function syncCatalog() {
+export async function syncCatalog() {
   const [{ weapons }, { chips }, frWeapons, frChips] = await Promise.all([
     lwGet<{ weapons: Record<string, any> }>("weapon/get-all"),
     lwGet<{ chips: Record<string, any> }>("chip/get-all"),
@@ -60,6 +60,8 @@ async function syncCatalog() {
     frenchNames("chip"),
   ]);
   const items: Record<string, any> = {};
+  // Les actions d'un combat portent le template de l'objet : index template -> id d'objet, pour les indicateurs (J8).
+  const templates: Record<"weapon" | "chip", Record<string, number>> = { weapon: {}, chip: {} };
   // Effets et portée : la fiche d'un objet les affiche et simule leur valeur selon les caractéristiques.
   const effects = (l: any) => (Array.isArray(l) ? l : []).map((e: any) => ({
     id: e.id ?? null, value1: e.value1 ?? 0, value2: e.value2 ?? 0, turns: e.turns ?? 0, targets: e.targets ?? 0,
@@ -72,12 +74,14 @@ async function syncCatalog() {
   });
   const fr = (names: Record<string, string>, name: string) => (typeof names[name] === "string" ? names[name] : null);
   for (const w of Object.values(weapons)) {
+    if (w.template != null) templates.weapon[w.template] = w.item;
     items[`weapon_${w.item}`] = { kind: "weapon", name: w.name, fr: fr(frWeapons, w.name), level: w.level, ...details(w) };
   }
   for (const c of Object.values(chips)) {
+    if (c.template != null) templates.chip[c.template] = c.item ?? c.id;
     items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, fr: fr(frChips, c.name), level: c.level, cooldown: c.cooldown ?? null, ...details(c) };
   }
-  await getFirestore().doc("meta/catalog").set({ items, syncedAt: FieldValue.serverTimestamp() });
+  await getFirestore().doc("meta/catalog").set({ items, templates, syncedAt: FieldValue.serverTimestamp() });
 }
 
 const owned = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template }));

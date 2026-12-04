@@ -9,6 +9,7 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
+import 'indicateurs.dart';
 
 /// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu).
 class CombatsPage extends StatefulWidget {
@@ -328,16 +329,26 @@ class _CombatsPageState extends State<CombatsPage> {
                         TalentPastille(l['talent']),
                       ],
                     ),
-                    trailing: FilledButton.tonal(
-                      onPressed: busy
-                          ? null
-                          : () => _launch(
-                              {'kind': 'solo', 'leekId': l['id']},
-                              l['name'] as String,
-                              farmerId,
-                              remaining,
-                            ),
-                      child: const Text('Combattre'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnalyseBouton(
+                          leekId: l['id'] as int,
+                          leekName: l['name'] as String,
+                          compact: true,
+                        ),
+                        FilledButton.tonal(
+                          onPressed: busy
+                              ? null
+                              : () => _launch(
+                                  {'kind': 'solo', 'leekId': l['id']},
+                                  l['name'] as String,
+                                  farmerId,
+                                  remaining,
+                                ),
+                          child: const Text('Combattre'),
+                        ),
+                      ],
                     ),
                   ),
                 // Combats fermier (tous les poireaux du compte) et d'équipe (par composition), séparés des

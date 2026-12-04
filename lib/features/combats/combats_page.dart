@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'indicateurs.dart';
+import 'versions_page.dart';
 import '../reglages/menu_compte.dart';
 
 /// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu).
@@ -139,6 +140,13 @@ class _CombatsPageState extends State<CombatsPage> {
             tooltip: 'Actualiser',
             icon: const Icon(Icons.refresh),
             onPressed: _refresh,
+          ),
+          IconButton(
+            tooltip: 'Évolution des versions',
+            icon: const Icon(Icons.timeline),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(builder: (_) => const VersionsPage()),
+            ),
           ),
           const MenuCompte(),
         ],

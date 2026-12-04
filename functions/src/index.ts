@@ -23,3 +23,4 @@ export { leekAiSettings, requestAiChange, themedSpeech } from "./aiSettings";
 export { reviewFights, reviewIssue } from "./review";
 export { analyzeFights, analyzeFight } from "./analysis";
 export { adviseLeek, askAdvice } from "./advice";
+export { versionHistory } from "./versions";

@@ -202,6 +202,24 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
 - « Ouvrir le ticket » : `reviewIssue`, une issue par faille (réservation en transaction), avertissement « texte écrit
   par Claude, à relire », @ neutralisés, plafond commun de 20 issues par jour ; trace aussi dans `aiRequests`.
 
+## Analyses lisibles (2026-12-04)
+
+Demande de l'éleveur : des pages entières plutôt que des fenêtres, en français simple, une analyse par combat, et la
+comparaison des versions sur l'historique depuis la reprise (27 novembre 2026).
+- Page « Analyse du combat » (bouton du détail d'un combat) : `analyzeFight` range les indicateurs et un rapport tiré du
+  journal de l'IA (`fightReport.ts` : lignes `[History]` par tour, lignes `COUPURE`, erreur 101 du jeu = IA interrompue
+  pour trop d'opérations, autres erreurs et avertissements traduits par `leekscript.json`). Journal illisible : nouvel
+  essai au plus une fois par heure. La page en tire des phrases (`lireCombat`) : résumé, ce qui a marché, ce qui a moins
+  bien marché, coupures, bugs possibles, tour par tour.
+- Page « Analyse de <poireau> » (ancienne fenêtre des 50 derniers combats) : constats et « combat typique » (médiane)
+  sans jargon.
+- Page « Évolution des versions » (écran Combats, fiche du poireau) : `versionHistory` (`versions.ts`) compte, par
+  version et depuis la reprise, les victoires obtenues face aux victoires attendues d'après le talent avant combat (solo,
+  équipe), la marge du hasard à 95 %, la comparaison avec la version précédente pour 10 combats ; combats de test,
+  battle royales et combats internes exclus ; courbe du talent avec les périodes des versions ; bloc « Comment lire ces
+  chiffres ». Il faut 20 combats par version pour juger. La revue par Claude est sur cette page, pour la dernière
+  version, et reçoit le verdict de la version précédente.
+
 ## Recommandations : règles du jeu (2026-12-04)
 
 Constat de l'éleveur : un conseil remplaçait une puce utile par une puce inutile, faute de connaître les règles.

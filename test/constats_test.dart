@@ -32,7 +32,9 @@ void main() {
     expect(
       c.any(
         (s) =>
-            s.contains('15 % de ses PV (médiane, 17 combats, fragile)') &&
+            s.contains(
+              '15 % de ses PV en général (sur 17 combats seulement, à prendre avec prudence)',
+            ) &&
             s.contains('de peu'),
       ),
       isTrue,
@@ -40,13 +42,13 @@ void main() {
     expect(
       c,
       contains(
-        'Dégâts infligés : 900 dans les victoires, 600 dans les défaites (médianes).',
+        'Dégâts infligés : 900 dans une victoire, 600 dans une défaite, en général.',
       ),
     );
     expect(
       c,
       contains(
-        'PT utilisés par tour : 12 dans les victoires, 11,5 dans les défaites (médianes).',
+        'PT dépensés par tour : 12 dans une victoire, 11,5 dans une défaite, en général.',
       ),
     );
     expect(c.any((s) => s.contains('40 % de ses tours')), isTrue);

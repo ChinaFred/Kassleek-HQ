@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
 import '../combats/indicateurs.dart';
+import '../combats/versions_page.dart';
 import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
 import 'item_detail.dart';
@@ -357,12 +358,24 @@ class _PoireauPageState extends State<PoireauPage> {
                       ),
                     ),
                   _Titre('Derniers combats'),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: AnalyseBouton(
-                      leekId: widget.leekId,
-                      leekName: l['name'] as String,
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      AnalyseBouton(
+                        leekId: widget.leekId,
+                        leekName: l['name'] as String,
+                      ),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.timeline),
+                        label: const Text('Évolution des versions'),
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => VersionsPage(leekId: widget.leekId),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 8),
                   _DerniersCombats(leekName: l['name'] as String),

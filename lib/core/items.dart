@@ -27,6 +27,14 @@ ValueListenable<Map<String, dynamic>> get catalog {
   return _catalog;
 }
 
+/// Nom affiché d'un objet du catalogue : nom français du jeu, sinon nom anglais, sinon `#id`.
+String itemLabel(Map? info, Object id) =>
+    (info?['fr'] as String?) ?? (info?['name'] as String?) ?? '#$id';
+
+/// Constante LeekScript d'un objet (`WEAPON_DOUBLE_GUN`, `CHIP_SPARK`), formée comme dans la documentation du jeu.
+String itemConstant(String kind, String name) =>
+    '${kind == 'weapon' ? 'WEAPON' : 'CHIP'}_${name.toUpperCase()}';
+
 /// Image officielle de Leek Wars, chargée depuis leekwars.com (pas de copie des assets).
 /// `path` : chemin sous `/image/`, sans extension (ex. `charac/life`, `weapon/pistol`).
 /// En cas d'échec de chargement, affiche `fallback` (par défaut une icône).

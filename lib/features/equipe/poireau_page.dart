@@ -144,14 +144,14 @@ class _PoireauPageState extends State<PoireauPage> {
                   final tooHigh = need != null && need > level;
                   return ListTile(
                     leading: ItemImage(kind: kind, name: name, size: 40),
-                    title: Text(name),
+                    title: Text(itemLabel(info, it['template'])),
                     subtitle: Text(
                       'Niveau ${need ?? '?'}${(it['quantity'] as int? ?? 1) > 1 ? ' · ×${it['quantity']}' : ''}'
                       '${tooHigh ? ' · trop élevé pour ce poireau' : ''}',
                     ),
                     enabled: !tooHigh,
                     trailing: IconButton(
-                      tooltip: 'Détail de $name',
+                      tooltip: 'Détail de ${itemLabel(info, it['template'])}',
                       icon: const Icon(Icons.info_outline),
                       onPressed: () => showItemDetail(
                         ctx,
@@ -508,12 +508,16 @@ class _Equipement extends StatelessWidget {
                       template: it['template'] as int,
                       stats: (leek['stats'] as Map?) ?? const {},
                     );
+                    final label = itemLabel(
+                      cat['${kind}_${it['template']}'] as Map?,
+                      it['template'],
+                    );
                     return _Case(
-                      label: name,
-                      tooltip: 'Retirer $name',
+                      label: label,
+                      tooltip: 'Retirer $label',
                       onTap: detail,
                       onInfo: detail,
-                      onRemove: busy ? null : () => onRemove(it, name),
+                      onRemove: busy ? null : () => onRemove(it, label),
                       child: ItemImage(kind: kind, name: name, size: 48),
                     );
                   },

@@ -165,7 +165,19 @@ class _ItemDetailState extends State<_ItemDetail> {
           children: [
             ItemImage(kind: widget.kind, name: name, size: 40),
             const SizedBox(width: 12),
-            Expanded(child: Text(name)),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(itemLabel(item, widget.template)),
+                  SelectableText(
+                    itemConstant(widget.kind, name),
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(fontFamily: 'monospace'),
+                  ),
+                ],
+              ),
+            ),
           ],
         ),
         content: SizedBox(

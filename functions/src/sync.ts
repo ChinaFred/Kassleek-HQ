@@ -35,12 +35,29 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   return { name: session.farmer.name };
 });
 
+/** Noms français des objets, tirés des traductions publiques du front officiel (leek-wars/leek-wars). Lus à chaque
+ * synchro, jamais copiés dans ce dépôt. En cas d'échec, l'app affiche le nom anglais du jeu. */
+async function frenchNames(kind: "weapon" | "chip"): Promise<Record<string, string>> {
+  try {
+    const r = await fetch(`https://raw.githubusercontent.com/leek-wars/leek-wars/master/src/lang/fr/${kind}.json`,
+      { signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const data = await r.json();
+    return data && typeof data === "object" ? data : {};
+  } catch (e) {
+    console.error(`Noms français des objets (${kind}) illisibles`, e);
+    return {};
+  }
+}
+
 /** Catalogue indexé par id d'objet (« item ») : c'est ce que renvoient leek/get (champ `template`), l'inventaire et les
  * combats (`equipment`). Pour une arme, l'id d'objet est `item` (≠ `id`, ≠ `template`) ; pour une puce, c'est `id`. */
 async function syncCatalog() {
-  const [{ weapons }, { chips }] = await Promise.all([
+  const [{ weapons }, { chips }, frWeapons, frChips] = await Promise.all([
     lwGet<{ weapons: Record<string, any> }>("weapon/get-all"),
     lwGet<{ chips: Record<string, any> }>("chip/get-all"),
+    frenchNames("weapon"),
+    frenchNames("chip"),
   ]);
   const items: Record<string, any> = {};
   // Effets et portée : la fiche d'un objet les affiche et simule leur valeur selon les caractéristiques.
@@ -53,9 +70,12 @@ async function syncCatalog() {
     maxUses: o.max_uses ?? null,
     effects: effects(o.effects), passiveEffects: effects(o.passive_effects),
   });
-  for (const w of Object.values(weapons)) items[`weapon_${w.item}`] = { kind: "weapon", name: w.name, level: w.level, ...details(w) };
+  const fr = (names: Record<string, string>, name: string) => (typeof names[name] === "string" ? names[name] : null);
+  for (const w of Object.values(weapons)) {
+    items[`weapon_${w.item}`] = { kind: "weapon", name: w.name, fr: fr(frWeapons, w.name), level: w.level, ...details(w) };
+  }
   for (const c of Object.values(chips)) {
-    items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, level: c.level, cooldown: c.cooldown ?? null, ...details(c) };
+    items[`chip_${c.item ?? c.id}`] = { kind: "chip", name: c.name, fr: fr(frChips, c.name), level: c.level, cooldown: c.cooldown ?? null, ...details(c) };
   }
   await getFirestore().doc("meta/catalog").set({ items, syncedAt: FieldValue.serverTimestamp() });
 }

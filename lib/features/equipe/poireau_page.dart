@@ -9,6 +9,7 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
+import 'capital_dialog.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
 class PoireauPage extends StatefulWidget {
@@ -367,6 +368,12 @@ class _Entete extends StatelessWidget {
                     ],
                   ),
                   CapitalPastille(l['capital']),
+                  if (((l['capital'] as num?) ?? 0) > 0)
+                    TextButton.icon(
+                      onPressed: () => showCapitalDialog(context, l),
+                      icon: const Icon(Icons.add_chart, size: 18),
+                      label: const Text('Répartir'),
+                    ),
                 ],
               ),
             ],
@@ -407,7 +414,10 @@ class _Caracteristiques extends StatelessWidget {
                       child: c >= rows[r].length
                           ? const SizedBox.shrink()
                           : Tooltip(
-                              message: statLabels[rows[r][c]]!,
+                              message:
+                                  '${statLabels[rows[r][c]]} : ${statHelp[rows[r][c]]}',
+                              triggerMode: TooltipTriggerMode.tap,
+                              showDuration: const Duration(seconds: 5),
                               child: Row(
                                 children: [
                                   StatIcon(rows[r][c]),

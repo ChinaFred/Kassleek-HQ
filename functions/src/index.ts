@@ -5,7 +5,7 @@ import { requireMember } from "./access";
 
 initializeApp();
 
-export { addAccount, syncAccounts, equip } from "./sync";
+export { addAccount, syncAccounts, equip, spendCapital } from "./sync";
 export { deployStatus, deployAIs, setGithubRepo } from "./github";
 export { gardenStatus, fightOpponents, startFights, refreshFights } from "./fights";
 

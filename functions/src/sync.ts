@@ -63,12 +63,17 @@ async function syncOne(farmerId: number) {
   for (const id of Object.keys(farmer.leeks ?? {})) {
     const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
     const stats: Record<string, number> = {};
-    for (const s of STATS) stats[s] = leek[`total_${s}`] ?? leek[s] ?? 0;
+    // stats : avec équipement (total_*) ; baseStats : niveau + capital investi, ce que répartit le capital.
+    const baseStats: Record<string, number> = {};
+    for (const s of STATS) {
+      stats[s] = leek[`total_${s}`] ?? leek[s] ?? 0;
+      baseStats[s] = leek[s] ?? 0;
+    }
     batch.set(db.doc(`leeks/${leek.id}`), {
       id: leek.id, name: leek.name, level: leek.level, talent: leek.talent, capital: leek.capital ?? 0,
       farmerId, ownerUid, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
       skin: leek.skin ?? null, // numéro de skin (avatar) ; `hat` ignoré
-      stats, weapons: owned(leek.weapons), chips: owned(leek.chips),
+      stats, baseStats, weapons: owned(leek.weapons), chips: owned(leek.chips),
       maxWeapons: leek.max_weapons, maxChips: leek.max_chips,
       victories: leek.victories, defeats: leek.defeats, draws: leek.draws,
       syncedAt: FieldValue.serverTimestamp(),
@@ -164,6 +169,39 @@ export const equip = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   const body = op === "add" ? { leek_id: leekId, [`${kind}_id`]: itemId } : { [`${kind}_id`]: itemId };
   try {
     await lwAuth(farmerId, op === "add" ? "POST" : "DELETE", path, body);
+  } catch (e: any) {
+    if (e instanceof LwError) throw new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
+    if (e instanceof NoCredentials) throw new HttpsError("failed-precondition", e.message);
+    throw new HttpsError("unavailable", String(e?.message ?? e));
+  }
+  await syncOne(farmerId);
+  return { ok: true };
+});
+
+/**
+ * Répartit du capital libre d'un poireau de l'appelant. `bonuses` : gain voulu par caractéristique (et non points de
+ * capital), format de `leek/spend-capital` relevé dans le front officiel. Irréversible ; Leek Wars refuse si le
+ * capital ne suffit pas. Puis resynchronise le compte.
+ */
+export const spendCapital = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  const leekId = Number(req.data?.leekId);
+  const raw = req.data?.bonuses;
+  if (!Number.isInteger(leekId) || leekId <= 0 || typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    throw new HttpsError("invalid-argument", "Répartition invalide.");
+  }
+  const bonuses: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!STATS.includes(k) || !Number.isInteger(v) || (v as number) < 0 || (v as number) > 100000) {
+      throw new HttpsError("invalid-argument", "Répartition invalide.");
+    }
+  }
+  for (const s of STATS) bonuses[s] = (raw as Record<string, number>)[s] ?? 0;
+  if (!Object.values(bonuses).some((v) => v > 0)) throw new HttpsError("invalid-argument", "Rien à répartir.");
+  const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
+  const farmerId = leek.farmerId as number;
+  try {
+    await lwAuth(farmerId, "POST", "leek/spend-capital", { leek_id: leekId, characteristics: JSON.stringify(bonuses) });
   } catch (e: any) {
     if (e instanceof LwError) throw new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
     if (e instanceof NoCredentials) throw new HttpsError("failed-precondition", e.message);

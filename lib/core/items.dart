@@ -131,6 +131,24 @@ class TalentIcon extends StatelessWidget {
   );
 }
 
+/// Effet de chaque caractéristique en combat (aide des infobulles).
+const statHelp = {
+  'life': 'Dégâts que le poireau encaisse avant de mourir.',
+  'strength': 'Augmente les dégâts des armes et des puces.',
+  'wisdom': 'Augmente les soins et le vol de vie.',
+  'agility': 'Augmente les chances de coup critique et le renvoi de dégâts.',
+  'resistance': 'Augmente les boucliers.',
+  'science': 'Augmente les boosts et les dégâts nova.',
+  'magic': 'Augmente les entraves et les dégâts de poison.',
+  'frequency':
+      'Plus elle est haute, plus le poireau a de chances de jouer en premier.',
+  'tp': 'Points de tour : actions possibles par tour (armes, puces).',
+  'mp': 'Points de mouvement : cases parcourues par tour.',
+  'cores': 'Chaque cœur ajoute 1 million d\'opérations à l\'IA par tour.',
+  'ram':
+      'Chaque unité ajoute 1 emplacement de puce et de la mémoire pour l\'IA.',
+};
+
 /// Libellés des caractéristiques d'un poireau (clés de `leeks.stats` et des résumés de combat).
 const statLabels = {
   'life': 'Vie',

@@ -118,6 +118,7 @@ Future<void> showItemDetail(
   required Map stats,
   int? farmerId,
   VoidCallback? onRemove,
+  VoidCallback? onReplace,
 }) => showDialog(
   context: context,
   builder: (_) => _ItemDetail(
@@ -126,6 +127,7 @@ Future<void> showItemDetail(
     stats: stats,
     farmerId: farmerId,
     onRemove: onRemove,
+    onReplace: onReplace,
   ),
 );
 
@@ -136,6 +138,7 @@ class _ItemDetail extends StatefulWidget {
     required this.stats,
     this.farmerId,
     this.onRemove,
+    this.onReplace,
   });
   final String kind;
   final int template;
@@ -143,6 +146,9 @@ class _ItemDetail extends StatefulWidget {
 
   /// Retire l'objet du poireau (fiche ouverte depuis une case équipée) ; null : pas de bouton.
   final VoidCallback? onRemove;
+
+  /// Objet équipé : « Remplacer… » le retire puis ouvre le choix d'un autre objet.
+  final VoidCallback? onReplace;
 
   /// Compte qui achèterait l'objet (bouton « Acheter », J10) ; null : pas d'achat proposé.
   final int? farmerId;
@@ -271,6 +277,14 @@ class _ItemDetailState extends State<_ItemDetail> {
                 foregroundColor: theme.colorScheme.error,
               ),
               child: const Text('Retirer'),
+            ),
+          if (widget.onReplace != null)
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                widget.onReplace!();
+              },
+              child: const Text('Remplacer…'),
             ),
           if (widget.farmerId != null)
             AcheterBouton(

@@ -57,13 +57,13 @@ class _PoireauPageState extends State<PoireauPage> {
 
   /// Retire un objet, puis propose de le ré-équiper : le retrait resynchronise le compte, l'objet revient dans
   /// une pile de l'inventaire de même modèle, que « Annuler » équipe à nouveau.
-  Future<void> _remove(
+  Future<bool> _remove(
     String kind,
     Map<String, dynamic> item,
     String name,
     int farmerId,
   ) async {
-    if (!await _equip(kind, 'remove', item['id'] as int)) return;
+    if (!await _equip(kind, 'remove', item['id'] as int)) return false;
     _snack(
       SnackBar(
         content: Text('Retiré : $name'),
@@ -73,6 +73,24 @@ class _PoireauPageState extends State<PoireauPage> {
         ),
       ),
     );
+    return true;
+  }
+
+  /// Remplacer un objet : le retire (case libérée), puis ouvre le choix d'objet sur l'inventaire relu.
+  Future<void> _replace(
+    String kind,
+    Map<String, dynamic> item,
+    String name,
+    Map<String, dynamic> leek,
+    Map<String, dynamic> cat,
+  ) async {
+    final farmerId = leek['farmerId'] as int;
+    if (!await _remove(kind, item, name, farmerId)) return;
+    final account =
+        (await FirebaseFirestore.instance.doc('accounts/$farmerId').get())
+            .data();
+    if (!mounted) return;
+    await _pick(kind, leek, account, cat, chargement: false);
   }
 
   Future<void> _undoRemove(
@@ -366,6 +384,8 @@ class _PoireauPageState extends State<PoireauPage> {
                         ),
                         onRemove: (item, name) =>
                             _remove(kind, item, name, l['farmerId'] as int),
+                        onReplace: (item, name) =>
+                            _replace(kind, item, name, l, cat),
                       ),
                     ),
                 ];
@@ -585,6 +605,7 @@ class _Equipement extends StatelessWidget {
     required this.busy,
     required this.onAdd,
     required this.onRemove,
+    required this.onReplace,
   });
   final String kind;
   final Map<String, dynamic> leek;
@@ -592,6 +613,7 @@ class _Equipement extends StatelessWidget {
   final bool busy;
   final VoidCallback onAdd;
   final void Function(Map<String, dynamic> item, String name) onRemove;
+  final void Function(Map<String, dynamic> item, String name) onReplace;
 
   @override
   Widget build(BuildContext context) {
@@ -611,6 +633,14 @@ class _Equipement extends StatelessWidget {
           _Titre(
             '${kind == 'weapon' ? 'Armes' : 'Puces'} (${list.length}${max == null ? '' : ' / $max'})',
           ),
+          if (free == 0 && list.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(
+                'Complet : touche ${kind == 'weapon' ? 'une arme' : 'une puce'} pour la remplacer ou la retirer.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -633,6 +663,7 @@ class _Equipement extends StatelessWidget {
                       stats: (leek['stats'] as Map?) ?? const {},
                       farmerId: leek['farmerId'] as int?,
                       onRemove: busy ? null : () => onRemove(it, label),
+                      onReplace: busy ? null : () => onReplace(it, label),
                     );
                     return _Case(
                       label: label,

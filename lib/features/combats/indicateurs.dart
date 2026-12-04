@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/etats.dart';
-import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import 'analyse_combat_page.dart';
 import 'revue.dart';
 
 /// Nombre à la française : entier sans décimale, sinon une décimale avec virgule ; « ? » s'il manque.
@@ -65,169 +65,25 @@ class IndicateursLigne extends StatelessWidget {
   }
 }
 
-/// Section « Analyse » du détail d'un combat : indicateurs de chacun de nos poireaux. Sans indicateurs rangés, un
-/// bouton « Analyser ce combat » télécharge le détail (`analyzeFight`) et l'affiche.
-class AnalyseCombat extends StatefulWidget {
+/// Bouton du détail d'un combat : ouvre la page « Analyse du combat ».
+class AnalyseCombat extends StatelessWidget {
   const AnalyseCombat(this.f, {super.key, required this.catalog});
   final Map f;
   final Map<String, dynamic> catalog;
 
   @override
-  State<AnalyseCombat> createState() => _AnalyseCombatState();
-}
-
-class _AnalyseCombatState extends State<AnalyseCombat> {
-  Map? _fetched;
-  bool _loading = false;
-  Object? _error;
-
-  Future<void> _analyze() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final res = await callServer('analyzeFight', {'fightId': widget.f['id']});
-      if (!mounted) return;
-      setState(() {
-        _fetched = Map<String, dynamic>.from((res as Map)['indicators'] as Map);
-        _loading = false;
-      });
-    } catch (e) {
-      // Journalisé par EtatErreur à l'affichage (et par callServer pour une erreur de la fonction).
-      if (!mounted) return;
-      setState(() {
-        _error = e;
-        _loading = false;
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final ind = _fetched ?? widget.f['indicators'] as Map?;
-    final leeks = ((ind?['leeks'] as List?) ?? []).cast<Map>();
-    if (ind == null || leeks.isEmpty) {
-      if (_loading) {
-        return const EtatChargement(
-          message: 'Téléchargement du détail du combat…',
-        );
-      }
-      if (_error != null) {
-        return EtatErreur(
-          'Analyse impossible.',
-          detail: _error,
-          onRetry: _analyze,
-        );
-      }
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: FilledButton.tonalIcon(
-          icon: const Icon(Icons.insights),
-          label: const Text('Analyser ce combat'),
-          onPressed: _analyze,
-        ),
-      );
-    }
-    final enemy = ind['enemyLifePct'];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          [
-            if (enemy is num)
-              'Adversaire le plus entamé : $enemy % de ses PV à la fin',
-            if (ind['turnLimit'] == true) 'fin à la limite de tours',
-          ].join(' · '),
-        ),
-        for (final l in leeks) _leek(context, l),
-      ],
-    );
-  }
-
-  Widget _leek(BuildContext context, Map l) {
-    final theme = Theme.of(context);
-    final turns = l['turns'];
-    final uses = ((l['uses'] as Map?) ?? {}).entries.toList()
-      ..sort((a, b) => (b.value as num).compareTo(a.value as num));
-    final rows = <(String, String)>[
-      ('Dégâts infligés', nombre(l['dmgOut'])),
-      ('Dégâts reçus', nombre(l['dmgIn'])),
-      ('Soins reçus', nombre(l['healIn'])),
-      ('PV à la fin', '${nombre(l['life'])} / ${nombre(l['lifeMax'])}'),
-      (
-        'Mort',
-        l['deathTurn'] == null ? 'vivant à la fin' : 'tour ${l['deathTurn']}',
-      ),
-      (
-        'PT utilisés par tour',
-        l['tpAvg'] == null
-            ? 'coût d\'un objet inconnu'
-            : '${nombre(l['tpAvg'])} / ${nombre(l['tpMax'])}',
-      ),
-      if (l['tpUnder'] != null)
-        ('Tours sous le max de PT', '${l['tpUnder']} sur $turns'),
-      ('PM utilisés par tour', nombre(l['mpAvg'])),
-    ];
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('${l['name']}', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 6),
-            Table(
-              columnWidths: const {0: IntrinsicColumnWidth()},
-              children: [
-                for (final (k, v) in rows)
-                  TableRow(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(right: 16, bottom: 2),
-                        child: Text(k),
-                      ),
-                      Text(
-                        v,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-            if (uses.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text('Objets utilisés', style: theme.textTheme.labelMedium),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  for (final u in uses) _use(u.key as String, u.value),
-                ],
-              ),
-            ],
-          ],
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    child: FilledButton.tonalIcon(
+      icon: const Icon(Icons.insights),
+      label: const Text('Analyser ce combat'),
+      onPressed: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AnalyseCombatPage(f, catalog: catalog),
         ),
       ),
-    );
-  }
-
-  /// Objet utilisé et son nombre d'usages ; une clé `chip_t<template>` (objet absent du catalogue) s'affiche en texte.
-  Widget _use(String key, Object? count) {
-    final kind = key.startsWith('weapon') ? 'weapon' : 'chip';
-    final info = widget.catalog[key] as Map?;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (info != null)
-          ItemImage(kind: kind, name: info['name'] as String, size: 28)
-        else
-          Text(key),
-        Text(' ×$count'),
-      ],
-    );
-  }
+    ),
+  );
 }
 
 /// Bouton « Analyser les 50 derniers combats » d'un poireau : ouvre l'analyse (choix de la version, agrégat).

@@ -39,7 +39,7 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
 /** Traductions françaises publiques du front officiel (leek-wars/leek-wars, `src/lang/fr/{file}.json`), jamais copiées
  * dans ce dépôt : noms des objets (lus à chaque synchro ; en cas d'échec, l'app affiche le nom anglais du jeu) et
  * libellés des effets (recommandations, J9). Échec journalisé, rend un objet vide. */
-export async function frenchTexts(file: "weapon" | "chip" | "effect"): Promise<Record<string, string>> {
+export async function frenchTexts(file: "weapon" | "chip" | "effect" | "leekscript" | "entity"): Promise<Record<string, string>> {
   try {
     const r = await fetch(`https://raw.githubusercontent.com/leek-wars/leek-wars/master/src/lang/fr/${file}.json`,
       { signal: AbortSignal.timeout(10_000) });

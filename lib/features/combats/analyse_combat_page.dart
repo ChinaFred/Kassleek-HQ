@@ -1,0 +1,570 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/etats.dart';
+import '../../core/items.dart';
+import '../../core/server.dart';
+import '../../core/theme.dart';
+import '../../core/versions.dart';
+import '../reglages/menu_compte.dart';
+import 'fight_tile.dart';
+
+/// Lecture d'un combat en phrases simples, tirée des indicateurs (`fight/get`) et du rapport du journal de l'IA
+/// (`analyzeFight`). Fonction pure, testée par `test/analyse_combat_test.dart`.
+class LectureCombat {
+  LectureCombat({
+    required this.resume,
+    required this.bien,
+    required this.moinsBien,
+    required this.coupures,
+    required this.bugs,
+  });
+  final List<String> resume;
+  final List<String> bien;
+  final List<String> moinsBien;
+  final List<String> coupures;
+  final List<String> bugs;
+}
+
+/// « 1 240 » : entier avec une espace pour les milliers.
+String entier(num v) {
+  final s = v.round().abs().toString();
+  final b = StringBuffer(v < 0 ? '-' : '');
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write(' ');
+    b.write(s[i]);
+  }
+  return b.toString();
+}
+
+/// « 3 », « 3 et 5 », « 3, 5 et 8 » ; au-delà de 8 tours, les 8 premiers puis « … ».
+String listeTours(List<int> t) {
+  final l = [...t]..sort();
+  if (l.length == 1) return '${l.first}';
+  final shown = l.take(8).map((x) => '$x').toList();
+  if (l.length > 8) return '${shown.join(', ')}…';
+  return '${shown.sublist(0, shown.length - 1).join(', ')} et ${shown.last}';
+}
+
+String _s(int n, String mot) => n > 1 ? '$n ${mot}s' : '$n $mot';
+
+LectureCombat lireCombat(Map f, Map ind, Map? report) {
+  final result = f['result'];
+  final leeks = ((ind['leeks'] as List?) ?? const []).cast<Map>();
+  final several = leeks.length > 1;
+  final turns = (ind['turns'] as num?)?.toInt() ?? 0;
+  final enemy = ind['enemyLifePct'];
+  final entities = ((report?['entities'] as List?) ?? const []).cast<Map>();
+  List<Map> linesOf(String name, {bool summons = false}) => [
+    for (final e in entities)
+      if (summons
+          ? e['summonOf'] == name
+          : e['summonOf'] == null && e['name'] == name)
+        ...((e['turns'] as List?) ?? const []).cast<Map>(),
+  ];
+
+  final resume = <String>[
+    switch (result) {
+      'win' => 'Victoire en ${_s(turns, 'tour')}.',
+      'loss' =>
+        'Défaite en ${_s(turns, 'tour')}'
+            '${enemy is num && enemy > 0 ? ' : il restait $enemy % de vie à l\'adversaire le plus touché' : ''}.',
+      _ =>
+        ind['turnLimit'] == true
+            ? 'Match nul : le combat s\'est arrêté à la limite de tours.'
+            : 'Match nul en ${_s(turns, 'tour')}.',
+    },
+  ];
+  final bien = <String>[];
+  final moins = <String>[];
+  for (final l in leeks) {
+    final name = '${l['name']}';
+    final who = several ? '$name : ' : '';
+    resume.add(
+      '$name a infligé ${entier(l['dmgOut'] as num? ?? 0)} dégâts et en a reçu ${entier(l['dmgIn'] as num? ?? 0)}'
+      '${(l['healIn'] as num? ?? 0) > 0 ? ', et a été soigné de ${entier(l['healIn'] as num)} PV' : ''}.',
+    );
+    if (l['deathTurn'] != null) {
+      resume.add('$name est mort au tour ${l['deathTurn']}.');
+    }
+    final mine = linesOf(name);
+    if (mine.isEmpty) continue;
+    final best = mine.reduce(
+      (a, b) => (b['dealt'] as num) > (a['dealt'] as num) ? b : a,
+    );
+    if ((best['dealt'] as num) > 0) {
+      bien.add(
+        '${who}meilleur tour : le tour ${best['turn']}, avec ${entier(best['dealt'] as num)} dégâts infligés.',
+      );
+    }
+    final full = mine.where((t) => t['tpUsed'] == t['tpMax']).length;
+    if (full > 0) {
+      bien.add(
+        '${who}tous les PT dépensés à $full tour${full > 1 ? 's' : ''} sur ${mine.length}.',
+      );
+    }
+    final wasted = [
+      for (final t in mine)
+        if ((t['tpMax'] as num) > (t['tpUsed'] as num)) t,
+    ];
+    if (wasted.isNotEmpty) {
+      final lost = wasted.fold<num>(
+        0,
+        (a, t) => a + (t['tpMax'] as num) - (t['tpUsed'] as num),
+      );
+      moins.add(
+        '$who${entier(lost)} PT non dépensés en tout, '
+        'aux tours ${listeTours([for (final t in wasted) (t['turn'] as num).toInt()])}.',
+      );
+    }
+    final dry = [
+      for (final t in mine)
+        if (t['dealt'] == 0 && (t['turn'] as num) > 1)
+          (t['turn'] as num).toInt(),
+    ];
+    if (dry.isNotEmpty) {
+      moins.add(
+        '${who}aucun dégât infligé ${dry.length > 1 ? 'aux tours' : 'au tour'} ${listeTours(dry)}.',
+      );
+    }
+    final bulbs = linesOf(name, summons: true);
+    final bulbDealt = bulbs.fold<num>(0, (a, t) => a + (t['dealt'] as num));
+    if (bulbDealt > 0) {
+      bien.add('${who}les bulbes ont infligé ${entier(bulbDealt)} dégâts.');
+    }
+  }
+  if (result == 'loss' && enemy is num && enemy > 0 && enemy <= 20) {
+    moins.add(
+      'La défaite s\'est jouée de peu : l\'adversaire n\'avait plus que $enemy % de vie.',
+    );
+  }
+
+  final coupures = <String>[];
+  final bugs = <String>[];
+  List<Map> ev(String k) => ((report?[k] as List?) ?? const []).cast<Map>();
+  List<int> tours(Map e) => ((e['turns'] as List?) ?? const [])
+      .map((x) => (x as num).toInt())
+      .toList();
+  for (final e in ev('interruptions')) {
+    final t = tours(e);
+    coupures.add(
+      'Le jeu a interrompu ${e['who']} ${t.length > 1 ? 'aux tours' : 'au tour'} ${listeTours(t)} : trop '
+      'd\'opérations. Le reste de ces tours a été perdu. À corriger dans le code de l\'IA.',
+    );
+  }
+  final cuts = ev('cuts');
+  if (cuts.isNotEmpty) {
+    final t = {for (final e in cuts) ...tours(e)}.toList();
+    coupures.add(
+      'Le calcul du plan a été arrêté avant la fin ${t.length > 1 ? 'aux tours' : 'au tour'} ${listeTours(t)}, '
+      'pour rester sous les 5 secondes par tour. L\'IA a joué le meilleur plan trouvé jusque-là.',
+    );
+  }
+  for (final e in ev('errors')) {
+    final t = tours(e);
+    bugs.add(
+      '${e['who']}, ${t.length > 1 ? 'tours' : 'tour'} ${listeTours(t)} : ${e['text']}'
+      '${(e['count'] as num? ?? 1) > 1 ? ' (${e['count']} fois)' : ''}',
+    );
+  }
+  final warnings = ev('warnings');
+  if (warnings.isNotEmpty) {
+    final n = warnings.fold<num>(0, (a, e) => a + (e['count'] as num? ?? 1));
+    bugs.add(
+      '${entier(n)} avertissement${n > 1 ? 's' : ''} du jeu sur le code de l\'IA (voir le détail).',
+    );
+  }
+  List<String> cap(List<String> l) => [
+    for (final x in l) x.isEmpty ? x : x[0].toUpperCase() + x.substring(1),
+  ];
+  return LectureCombat(
+    resume: resume,
+    bien: cap(bien),
+    moinsBien: cap(moins),
+    coupures: coupures,
+    bugs: bugs,
+  );
+}
+
+/// Page « Analyse du combat » : résumé, ce qui a marché, ce qui a moins bien marché, coupures, bugs, puis le tour par
+/// tour de chaque poireau et de ses bulbes. Les données viennent d'`analyzeFight` (rangées dans le combat ensuite).
+class AnalyseCombatPage extends StatefulWidget {
+  const AnalyseCombatPage(this.f, {super.key, required this.catalog});
+  final Map f;
+  final Map<String, dynamic> catalog;
+
+  @override
+  State<AnalyseCombatPage> createState() => _AnalyseCombatPageState();
+}
+
+class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
+  Map? _ind;
+  Map? _report;
+  String? _logsError;
+  Object? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _error = null);
+    try {
+      final r = Map<String, dynamic>.from(
+        await callServer('analyzeFight', {
+          'fightId': widget.f['id'],
+        }, const Duration(minutes: 2)) as Map,
+      );
+      if (!mounted) return;
+      setState(() {
+        _ind = r['indicators'] as Map?;
+        _report = r['report'] as Map?;
+        _logsError = r['logsError'] as String?;
+      });
+    } catch (e) {
+      // Journalisé par EtatErreur à l'affichage (et par callServer pour une erreur de la fonction).
+      if (mounted) setState(() => _error = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final f = widget.f;
+    final (icon, label) = resultLabel(f['result']);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Analyse du combat · $label'),
+        actions: const [MenuCompte()],
+      ),
+      body: _error != null
+          ? EtatErreur('Analyse impossible.', detail: _error, onRetry: _load)
+          : _ind == null
+          ? const EtatChargement(
+              message: 'Lecture du combat et du journal de l\'IA…',
+            )
+          : Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 820),
+                child: _body(context, icon),
+              ),
+            ),
+    );
+  }
+
+  Widget _body(BuildContext context, IconData icon) {
+    final theme = Theme.of(context);
+    final lw = LwColors.of(context);
+    final f = widget.f;
+    final lecture = lireCombat(f, _ind!, _report);
+    final style = lw.result(f['result']);
+    final version = f['aiVersion'] as Map?;
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          color: style.background,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, color: style.text, size: 28),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        lecture.resume.first,
+                        style: theme.textTheme.titleLarge?.copyWith(
+                          color: style.text,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                for (final s in lecture.resume.skip(1))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(s, style: theme.textTheme.bodyLarge),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (_logsError != null)
+          _Bloc(
+            icon: Icons.info_outline,
+            color: theme.colorScheme.onSurfaceVariant,
+            title: 'Journal de l\'IA',
+            lines: [
+              '$_logsError Le tour par tour, les coupures et les bugs ne sont pas disponibles.',
+            ],
+          ),
+        _Bloc(
+          icon: Icons.thumb_up_alt_outlined,
+          color: lw.winText,
+          title: 'Ce qui a bien marché',
+          lines: lecture.bien,
+          vide: 'Rien de notable.',
+        ),
+        _Bloc(
+          icon: Icons.report_outlined,
+          color: lw.draw,
+          title: 'Ce qui a moins bien marché',
+          lines: lecture.moinsBien,
+          vide: 'Rien de notable.',
+        ),
+        if (_logsError == null) ...[
+          _Bloc(
+            icon: Icons.content_cut,
+            color: theme.colorScheme.primary,
+            title: 'Coupures',
+            lines: lecture.coupures,
+            vide: 'Aucune coupure : l\'IA a fini tous ses calculs.',
+            detail: [
+              for (final e
+                  in ((_report?['cuts'] as List?) ?? const []).cast<Map>())
+                'Tour${(e['turns'] as List).length > 1 ? 's' : ''} ${listeTours((e['turns'] as List).cast<int>())} · ${e['who']} : ${e['text']}',
+            ],
+          ),
+          _Bloc(
+            icon: Icons.bug_report_outlined,
+            color: lw.lossText,
+            title: 'Bugs possibles',
+            lines: lecture.bugs,
+            vide: 'Aucune erreur du jeu dans le journal de l\'IA.',
+            detail: [
+              for (final e
+                  in ((_report?['warnings'] as List?) ?? const []).cast<Map>())
+                '${e['who']}, tour ${listeTours((e['turns'] as List).cast<int>())} : ${e['text']}',
+            ],
+          ),
+          for (final e
+              in ((_report?['entities'] as List?) ?? const []).cast<Map>())
+            if (((e['turns'] as List?) ?? const []).isNotEmpty) _ToursCarte(e),
+        ],
+        _objets(context),
+        const SizedBox(height: 8),
+        if (version != null)
+          Text('IA : ${versionIa(version)}', style: theme.textTheme.bodySmall),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: const Text('Revoir le combat sur leekwars.com'),
+            onPressed: () =>
+                launchUrl(Uri.parse('https://leekwars.com/fight/${f['id']}')),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _objets(BuildContext context) {
+    final leeks = ((_ind?['leeks'] as List?) ?? const []).cast<Map>();
+    final rows = [
+      for (final l in leeks)
+        if (((l['uses'] as Map?) ?? const {}).isNotEmpty) l,
+    ];
+    if (rows.isEmpty) return const SizedBox.shrink();
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Armes et puces utilisées',
+              style: theme.textTheme.titleMedium,
+            ),
+            for (final l in rows) ...[
+              const SizedBox(height: 8),
+              if (rows.length > 1) Text('${l['name']}'),
+              Wrap(
+                spacing: 12,
+                runSpacing: 6,
+                children: [
+                  for (final u
+                      in ((l['uses'] as Map).entries.toList()..sort(
+                        (a, b) => (b.value as num).compareTo(a.value as num),
+                      )))
+                    _use(u.key as String, u.value),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _use(String key, Object? count) {
+    final kind = key.startsWith('weapon') ? 'weapon' : 'chip';
+    final info = widget.catalog[key] as Map?;
+    return Tooltip(
+      message: '${info?['name'] ?? key}',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (info != null)
+            ItemImage(kind: kind, name: info['name'] as String, size: 32)
+          else
+            Text(key),
+          Text(' ×$count'),
+        ],
+      ),
+    );
+  }
+}
+
+/// Carte d'une section : titre avec son icône, phrases, texte si vide, détail repliable.
+class _Bloc extends StatelessWidget {
+  const _Bloc({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.lines,
+    this.vide,
+    this.detail = const [],
+  });
+  final IconData icon;
+  final Color color;
+  final String title;
+  final List<String> lines;
+  final String? vide;
+  final List<String> detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icon, color: color),
+                const SizedBox(width: 8),
+                Text(title, style: theme.textTheme.titleMedium),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (lines.isEmpty && vide != null)
+              Text(vide!, style: theme.textTheme.bodyMedium)
+            else
+              for (final l in lines)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text(l, style: theme.textTheme.bodyLarge),
+                ),
+            if (detail.isNotEmpty)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Détail du journal'),
+                children: [
+                  for (final d in detail)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: SelectableText(
+                        d,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Tour par tour d'un poireau ou d'un bulbe : PT dépensés (barre), PM, dégâts infligés et reçus.
+class _ToursCarte extends StatelessWidget {
+  const _ToursCarte(this.e);
+  final Map e;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lw = LwColors.of(context);
+    final turns = ((e['turns'] as List?) ?? const []).cast<Map>();
+    final title = e['summonOf'] == null
+        ? 'Tour par tour de ${e['name']}'
+        : 'Tour par tour de ${e['name']} (bulbe de ${e['summonOf']})';
+    return Card(
+      child: ExpansionTile(
+        initiallyExpanded: e['summonOf'] == null,
+        title: Text(title, style: theme.textTheme.titleMedium),
+        subtitle: const Text(
+          'Par tour : PT dépensés (barre et chiffres), PM, dégâts infligés (+) et reçus (−). '
+          'Barre verte : tous les PT dépensés.',
+        ),
+        childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        children: [
+          for (final t in turns)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Row(
+                children: [
+                  SizedBox(width: 36, child: Text('T${t['turn']}')),
+                  Expanded(
+                    child: Tooltip(
+                      message: t['actions'] == null || t['actions'] == ''
+                          ? 'Aucune action notée'
+                          : '${t['actions']}',
+                      child: LinearProgressIndicator(
+                        value: (t['tpMax'] as num) > 0
+                            ? (t['tpUsed'] as num) / (t['tpMax'] as num)
+                            : 0,
+                        minHeight: 10,
+                        borderRadius: BorderRadius.circular(5),
+                        color: t['tpUsed'] == t['tpMax'] ? lw.winText : lw.draw,
+                      ),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 48,
+                    child: Text(
+                      '${t['tpUsed']}/${t['tpMax']}',
+                      textAlign: TextAlign.end,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 44,
+                    child: Text(
+                      '${t['mpUsed']}/${t['mpMax']}',
+                      textAlign: TextAlign.end,
+                    ),
+                  ),
+                  SizedBox(
+                    width: 52,
+                    child: Text(
+                      '+${entier(t['dealt'] as num)}',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(color: lw.winText),
+                    ),
+                  ),
+                  SizedBox(
+                    width: 52,
+                    child: Text(
+                      '-${entier(t['taken'] as num)}',
+                      textAlign: TextAlign.end,
+                      style: TextStyle(color: lw.lossText),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

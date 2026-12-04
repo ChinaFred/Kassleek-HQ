@@ -2,7 +2,10 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
 import { requireMember, ownedDoc } from "./access";
-import { syncCatalog } from "./sync";
+import { frenchTexts, syncCatalog } from "./sync";
+import { ACCOUNTS_KEY } from "./crypto";
+import { lwAuth } from "./session";
+import { fightReport, RawFightLogs, REPORT_VERSION } from "./fightReport";
 import { usageByItem } from "./gameRules";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
@@ -13,6 +16,9 @@ const SCAN = 500;
 
 /** Délai avant de retenter un combat dont le détail n'a pas pu être lu ou analysé. */
 const RETRY_MS = 7 * 24 * 3600 * 1000;
+
+/** Délai avant de relire le journal de l'IA d'un combat après un échec (session refusée, combat purgé). */
+const LOGS_RETRY_MS = 3600 * 1000;
 
 /** Clé de version d'IA d'un combat : commit publié, ou « inconnue » (combat lancé depuis l'app, sans publication connue). */
 const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
@@ -142,10 +148,12 @@ export async function storedAggregate(uid: string, name: string) {
 }
 
 /**
- * Analyse un seul combat de l'appelant (bouton « Analyser ce combat » du détail d'un combat) : lit `fight/get`,
- * calcule et range ses indicateurs, puis les rend. Un combat déjà analysé rend ses indicateurs sans appel. Pas de Claude.
+ * Analyse un seul combat de l'appelant (page « Analyse du combat ») : indicateurs (`fight/get`) et rapport tour par tour
+ * tiré du journal de l'IA (`fight/get-logs`, session du compte du combat). Les deux sont rangés dans le combat ; un
+ * combat déjà analysé les rend sans appel. Sans journal lisible, le rapport n'est pas rangé (nouvel essai au prochain
+ * appel) et `logsError` dit pourquoi. Pas de Claude.
  */
-export const analyzeFight = onCall(async (req) => {
+export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
   const id = Number(req.data?.fightId);
   if (!Number.isInteger(id) || id <= 0) throw new HttpsError("invalid-argument", "Combat inconnu.");
@@ -154,7 +162,13 @@ export const analyzeFight = onCall(async (req) => {
   if (!d.exists || d.get("ownerUid") !== uid) throw new HttpsError("not-found", "Combat inconnu.");
   if (d.get("status") !== "done") throw new HttpsError("failed-precondition", "Combat pas encore terminé.");
   const stored = storedIndicators(d);
-  if (stored) return { indicators: stored };
+  const storedReport = d.get("fightReport");
+  if (stored && storedReport?.version === REPORT_VERSION) return { indicators: stored, report: storedReport };
+  // Journal illisible il y a moins d'une heure : pas de nouvel appel à Leek Wars (connexions refusées en boucle).
+  const failedAt = d.get("fightReportFailedAt")?.toMillis?.() ?? 0;
+  if (stored && Date.now() - failedAt < LOGS_RETRY_MS) {
+    return { indicators: stored, report: null, logsError: d.get("fightReportError") ?? "Journal de l'IA illisible : réessaie dans une heure." };
+  }
   let f: any;
   try {
     f = await lwGet<any>(`fight/get/${id}`);
@@ -163,11 +177,34 @@ export const analyzeFight = onCall(async (req) => {
     await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });
     throw new HttpsError("unavailable", "Leek Wars ne rend pas le détail de ce combat.");
   }
-  const ind = safeIndicators(f, d.get("usNames") ?? [], await loadCostOf());
+  const names: string[] = d.get("usNames") ?? [];
+  const ind = stored ?? safeIndicators(f, names, await loadCostOf());
   if (!ind) {
     await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });
     throw new HttpsError("internal", "Détail du combat illisible : indicateurs incalculables.");
   }
-  await ref.update({ indicators: ind, indicatorsFailedAt: FieldValue.delete() });
-  return { indicators: ind };
+  let logs: RawFightLogs | null = null;
+  let logsError: string | null = null;
+  try {
+    // Session du compte du combat, revérifié : il doit appartenir à l'appelant.
+    const fid = Number(d.get("farmerId"));
+    await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
+    logs = await lwAuth<RawFightLogs>(fid, "GET", `fight/get-logs/${id}`);
+  } catch (e: any) {
+    console.error(`Combat ${id} : journal de l'IA illisible`, e?.message ?? e);
+    logsError = "Journal de l'IA illisible : session du compte refusée, ou combat trop ancien.";
+  }
+  const [texts, entityNames] = logs ? await Promise.all([frenchTexts("leekscript"), frenchTexts("entity")]) : [{}, {}];
+  const report = fightReport(f, logs, names, texts, entityNames);
+  try {
+    await ref.update({
+      indicators: ind, indicatorsFailedAt: FieldValue.delete(),
+      ...(logs
+        ? { fightReport: report, fightReportFailedAt: FieldValue.delete(), fightReportError: FieldValue.delete() }
+        : { fightReportFailedAt: FieldValue.serverTimestamp(), fightReportError: logsError }),
+    });
+  } catch (e) {
+    console.error(`Combat ${id} : rapport non rangé`, e);
+  }
+  return { indicators: ind, report: logs ? report : null, logsError };
 });

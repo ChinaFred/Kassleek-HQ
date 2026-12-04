@@ -7,6 +7,8 @@ const TTL_MS = 30 * 60 * 1000;
 const tokens = new Map<number, { token: string; until: number }>();
 
 export class NoCredentials extends Error {}
+/** Leek Wars refuse le mot de passe enregistré du compte. */
+export class CredentialsRefused extends Error {}
 
 async function login(farmerId: number): Promise<string> {
   const db = getFirestore();
@@ -15,17 +17,20 @@ async function login(farmerId: number): Promise<string> {
   const cipher = secret.get("password");
   if (!login || !cipher) throw new NoCredentials(`Compte ${farmerId} sans identifiants : ajoute-le à nouveau avec son mot de passe.`);
   const session = await lwLogin(login, decrypt(cipher, `account:${farmerId}`));
-  if (!session) throw new Error(`Leek Wars refuse les identifiants du compte ${acc.get("name") ?? farmerId} : mets à jour son mot de passe.`);
+  if (!session) throw new CredentialsRefused(`Leek Wars refuse les identifiants du compte ${acc.get("name") ?? farmerId} : mets à jour son mot de passe.`);
   tokens.set(farmerId, { token: session.token, until: Date.now() + TTL_MS });
   return session.token;
 }
 
-/** Appel authentifié pour le compte `farmerId`. Reconnexion une fois si le jeton est refusé. */
-export async function lwAuth<T = any>(farmerId: number, method: "GET" | "POST" | "DELETE", path: string, body?: object): Promise<T> {
+/**
+ * Appel authentifié pour le compte `farmerId`. Reconnexion une fois si le jeton est refusé, sauf `relogin: false` (appel
+ * dont le refus ne vient pas du jeton, comme un journal de combat illisible).
+ */
+export async function lwAuth<T = any>(farmerId: number, method: "GET" | "POST" | "DELETE", path: string, body?: object, opts: { relogin?: boolean } = {}): Promise<T> {
   const cached = tokens.get(farmerId);
   let token = cached && cached.until > Date.now() ? cached.token : await login(farmerId);
   let res = await lwSend(method, path, token, body);
-  if (res.status === 401) {
+  if (res.status === 401 && opts.relogin !== false) {
     token = await login(farmerId);
     res = await lwSend(method, path, token, body);
   }

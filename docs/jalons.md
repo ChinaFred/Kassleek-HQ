@@ -215,8 +215,12 @@ de l'éleveur). D'ici là, l'import quotidien lit toujours l'archive Git et `pub
 - Export : `GET https://leekwars-ais-prod.web.app/api/export` (`exportFights`), jeton `EXPORT_TOKEN` en
   `Authorization: Bearer` (créé par le workflow de déploiement dans Secret Manager ; l'éleveur le copie de la console
   Google Cloud dans la session du dépôt d'IA, jamais par le chat). `?list=1[&since=][&version=]`,
-  `?fights=<ids>` (20 au plus), `?publications=1`.
-- Reste à faire avant l'étape 4 : archivage par HQ lui-même (`history/get-farmer-history`, session de chaque compte).
+  `?fights=<ids>` (5 au plus), `?publications=1`.
+- Archivage par HQ (`archiveFights`, toutes les 2 h) : comptes de l'administrateur seulement, comme Garden ;
+  `history/get-farmer-history` puis détail (réutilisé s'il est rangé) et journal des combats qui manquent, 30 par compte
+  et par passage. Journal de moins de 10 min retenté ; journal refusé abandonné après 3 passages, sans reconnexion.
+  Compte dont Leek Wars refuse le mot de passe : `credentialsRefusedAt`, ignoré jusqu'à la mise à jour du mot de passe
+  (un 429 ou un 5xx n'est pas un refus). Version du combat : ligne « Version : » du journal, sinon publication du compte.
 
 ## Analyses lisibles (2026-12-04)
 

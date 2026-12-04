@@ -25,7 +25,8 @@ export async function lwLogin(login: string, password: string): Promise<{ farmer
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ login, password }),
   });
-  if (res.status >= 500) throw new Error(`Leek Wars indisponible : HTTP ${res.status}`);
+  // 429 (trop de requêtes) et 5xx : panne passagère, pas un refus des identifiants.
+  if (res.status >= 500 || res.status === 429) throw new Error(`Leek Wars indisponible : HTTP ${res.status}`);
   const body: any = await res.json().catch(() => null);
   if (!res.ok || typeof body?.token !== "string" || !body?.farmer?.id) return null;
   return { farmer: body.farmer, token: body.token };

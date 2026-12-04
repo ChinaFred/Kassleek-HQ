@@ -1,0 +1,173 @@
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { lwGet } from "./leekwars";
+import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
+import { ACCOUNTS_KEY } from "./crypto";
+import { summarizeFight } from "./fights";
+import { loadCostOf, safeIndicators } from "./analysis";
+import { saveFightRaw, saveLogsRaw, unpack } from "./rawStore";
+import type { CostOf } from "./indicators";
+
+/**
+ * Archivage des combats par HQ (remplace `Garden.py archive` et l'archive Git `LWGarden/Data/fights`) : toutes les deux
+ * heures, pour chaque compte de l'administrateur (`config/admin`, comme Garden ; un compte dont Leek Wars refuse le mot
+ * de passe est mis de côté jusqu'à sa mise à jour), lit l'historique (`history/get-farmer-history`, session du compte), puis range le
+ * détail et le journal de l'IA des combats qui manquent (`fightRaw`) et leur résumé (`fights`). Règles reprises de
+ * `LWGarden/src/FightArchive.py` : 30 nouveaux combats au plus par compte et par passage ; journal pas encore prêt
+ * (combat de moins de 10 min) retenté au passage suivant, journal refusé abandonné après 3 passages ; arrêt du compte après 3 refus de session de suite.
+ * Fonctions pures testées par `test/archive.test.js`.
+ */
+
+const MAX_NEW = 30;
+const MAX_401 = 3;
+const LOGS_NOT_READY_S = 600;
+const FINISHED = 2;
+/** Passages où le journal d'un combat est refusé avant de ne plus le demander. */
+const MAX_LOGS_FAILURES = 3;
+
+/** Identifiants des combats d'une réponse de `history/get-farmer-history`, du plus récent au plus ancien. */
+export function historyIds(payload: any): number[] {
+  const list = Array.isArray(payload) ? payload : Array.isArray(payload?.fights) ? payload.fights : [];
+  const ids = list.map((e: any) => Number(typeof e === "object" && e ? e.id : e)).filter((n: number) => Number.isInteger(n) && n > 0);
+  return [...new Set<number>(ids)].sort((a, b) => b - a);
+}
+
+export type Publication = { account: string; id: string; commit: string; number?: number | null; subject?: string; message?: string; published_at: number };
+
+const versionLine = (p: Publication) => (p.message ?? "").split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() || null;
+const versionOf = (p: Publication) => ({
+  commit: p.commit.slice(0, 7), number: Number.isInteger(p.number) ? p.number! : null, subject: p.subject ?? null,
+  version: versionLine(p), publishedAt: p.published_at,
+});
+
+/**
+ * Version d'IA d'un combat : la ligne « Version : N (commit) » écrite par l'IA dans son journal quand elle désigne une
+ * publication connue ; sinon la dernière publication du compte qui précède le combat (règle de Garden), sinon la dernière
+ * publication tous comptes ; null avant toute publication.
+ */
+export function fightVersion(logs: any, pubs: Publication[], account: string, date: number) {
+  for (const farmer of Object.values(logs ?? {}) as any[]) {
+    for (const entries of Object.values(farmer ?? {}) as any[]) {
+      for (const e of Array.isArray(entries) ? entries : []) {
+        const m = /^Version : \d+ \(([0-9a-f]{7,40})\)/.exec(String(e?.[2] ?? ""));
+        const p = m && pubs.find((x) => x.commit.startsWith(m[1]));
+        if (p) return versionOf(p);
+      }
+    }
+  }
+  let own: Publication | null = null, any: Publication | null = null;
+  for (const p of [...pubs].sort((a, b) => a.published_at - b.published_at)) {
+    if (p.published_at > date) break;
+    any = p;
+    if (p.account === account) own = p;
+  }
+  const p = own ?? any;
+  return p ? versionOf(p) : null;
+}
+
+type Account = { farmerId: number; name: string; ownerUid: string };
+type Stats = { listed: number; archived: number; skipped: number; notReady: number; errors: number; interrupted: boolean };
+
+async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication[], costOf: CostOf): Promise<Stats> {
+  const db = getFirestore();
+  const stats: Stats = { listed: 0, archived: 0, skipped: 0, notReady: 0, errors: 0, interrupted: false };
+  const ids = historyIds(await lwAuth(acc.farmerId, "GET", `history/get-farmer-history/${acc.farmerId}`));
+  stats.listed = ids.length;
+  let refused = 0;
+  for (let i = 0; i < ids.length && stats.archived < MAX_NEW && !stats.interrupted; i += 50) {
+    const chunk = ids.slice(i, i + 50);
+    const raws = await db.getAll(...chunk.map((id) => db.doc(`fightRaw/${id}`)));
+    for (const [k, id] of chunk.entries()) {
+      if (stats.archived >= MAX_NEW || stats.interrupted) break;
+      const failures = Number(raws[k].get(`logsFailures.${acc.farmerId}`) ?? 0);
+      if (((raws[k].get("logsFarmers") ?? []) as number[]).includes(acc.farmerId) || failures >= MAX_LOGS_FAILURES) {
+        stats.skipped++;
+        continue;
+      }
+      try {
+        // Détail déjà rangé (combat vu par un autre compte) : réutilisé sans le redemander.
+        const stored = raws[k].get("fight");
+        const f = stored ? unpack<any>(stored) : await lwGet<any>(`fight/get/${id}`);
+        if (f?.status !== FINISHED) continue;
+        let logs: any = null;
+        try {
+          logs = await lwAuth(acc.farmerId, "GET", `fight/get-logs/${id}`, undefined, { relogin: false });
+          refused = 0;
+        } catch (e: any) {
+          const status = e instanceof LwError ? e.status : null;
+          const age = Date.now() / 1000 - Number(f.date ?? 0);
+          if (status != null && [401, 403, 404].includes(status) && age < LOGS_NOT_READY_S) {
+            stats.notReady++;
+            continue; // journal pas encore prêt : retenté au passage suivant
+          }
+          if (status === 401 && ++refused >= MAX_401) stats.interrupted = true;
+          // Journal refusé : retenté aux passages suivants, puis abandonné (combat trop ancien, purgé).
+          await db.doc(`fightRaw/${id}`).set({ logsFailures: { [acc.farmerId]: FieldValue.increment(1) } }, { merge: true });
+          console.error(`Archivage : journal du combat ${id} (${acc.name}) illisible`, e?.message ?? e);
+        }
+        if (!stored) await saveFightRaw(f, "archive-hq");
+        if (logs) await saveLogsRaw(id, acc.farmerId, logs, "archive-hq");
+        // Résumé du combat pour l'app ; un combat déjà attribué à un autre utilisateur garde son propriétaire.
+        const ref = db.doc(`fights/${id}`);
+        const existing = await ref.get();
+        const owner = existing.get("ownerUid");
+        if (!owner || owner === acc.ownerUid) {
+          const s = summarizeFight(f, ours);
+          if (s.us.length) {
+            await ref.set({
+              ...s, status: "done", archived: true, ownerUid: acc.ownerUid,
+              farmerId: existing.get("farmerId") ?? acc.farmerId,
+              aiVersion: fightVersion(logs, pubs, acc.name, Number(f.date ?? 0)),
+              ...(existing.get("indicators") ? {} : { indicators: safeIndicators(f, s.usNames, costOf) }),
+              ...(existing.exists ? {} : { source: "archive" }),
+            }, { merge: true });
+          }
+        }
+        stats.archived++;
+      } catch (e: any) {
+        stats.errors++;
+        console.error(`Archivage : combat ${id} (${acc.name}) non rangé`, e?.message ?? e);
+      }
+    }
+  }
+  return stats;
+}
+
+/** Archive les combats des comptes de l'administrateur ; un compte en échec n'arrête pas les autres. */
+export async function archiveAll() {
+  const db = getFirestore();
+  const adminUid = (await db.doc("config/admin").get()).get("uid");
+  if (typeof adminUid !== "string") {
+    console.error("Archivage impossible : administrateur inconnu (config/admin), relancer le workflow de déploiement");
+    return;
+  }
+  const docs = (await db.collection("accounts").where("ownerUid", "==", adminUid).get()).docs;
+  const accounts = docs.filter((d) => !d.get("credentialsRefusedAt")).map((d) => d.data() as Account)
+    .filter((a) => Number.isInteger(a.farmerId));
+  const ours = new Set(docs.map((d) => Number(d.get("farmerId"))));
+  const pubs = (await db.collection("publications").get()).docs.map((d) => d.data() as Publication)
+    .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
+  const costOf = await loadCostOf();
+  for (const acc of accounts) {
+    try {
+      const s = await archiveAccount(acc, ours, pubs, costOf);
+      console.log(`Archivage ${acc.name} : ${JSON.stringify(s)}`);
+      await db.doc(`accounts/${acc.farmerId}`).set({ archivedAt: FieldValue.serverTimestamp(), archiveStats: s }, { merge: true });
+    } catch (e: any) {
+      // Compte sans identifiants : rien à archiver, sans bruit.
+      if (e instanceof NoCredentials) continue;
+      // Mot de passe refusé : compte mis de côté jusqu'à sa mise à jour (`sync.ts` efface la marque), sans reconnexion à chaque passage.
+      if (e instanceof CredentialsRefused) {
+        await db.doc(`accounts/${acc.farmerId}`).set({ credentialsRefusedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      console.error(`Archivage ${acc.name} impossible`, e?.message ?? e);
+    }
+  }
+}
+
+export const archiveFights = onSchedule(
+  { schedule: "every 2 hours", secrets: [ACCOUNTS_KEY], timeoutSeconds: 540, memory: "512MiB", retryCount: 0 },
+  async () => {
+    await archiveAll();
+  },
+);

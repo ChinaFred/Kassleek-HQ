@@ -30,7 +30,7 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   await db.runTransaction(async (t) => {
     const current = (await t.get(db.doc(`accounts/${farmerId}`))).get("ownerUid");
     if (current && current !== uid) throw new HttpsError("already-exists", "Ce compte Leek Wars est déjà suivi par un autre utilisateur.");
-    t.set(db.doc(`accounts/${farmerId}`), { farmerId, ownerUid: uid, name: session.farmer.name, login, addedAt: FieldValue.serverTimestamp() }, { merge: true });
+    t.set(db.doc(`accounts/${farmerId}`), { farmerId, ownerUid: uid, name: session.farmer.name, login, addedAt: FieldValue.serverTimestamp(), credentialsRefusedAt: FieldValue.delete() }, { merge: true });
     t.set(db.doc(`accountSecrets/${farmerId}`), { password: encrypt(password, `account:${farmerId}`), updatedAt: FieldValue.serverTimestamp() });
   });
   return { name: session.farmer.name };

@@ -71,8 +71,8 @@
 - Fiche d'un poireau : ses 20 derniers combats (champ `usNames`, posé par le résumé et complété par
   `migrate-owner.js` pour les anciens combats).
 - Statistiques : critère « Semaine » (tendance dans le temps, la plus récente d'abord).
-- Dépense du capital depuis l'app : reportée. `leek/spend-capital` est irréversible et le format de
-  `characteristics` (points de capital ou gain par caractéristique) n'est pas vérifié.
+- Dépense du capital depuis l'app (2026-12-04) : fiche poireau › « Répartir ». `leek/spend-capital` reçoit le gain
+  par caractéristique (format du front officiel), coûts par paliers repris du front ; irréversible, confirmation.
 
 ## Mises à jour (2026-12-03)
 
@@ -93,3 +93,10 @@
   annoncés avant le lancement, confirmation pour plusieurs combats.
 - Catalogue des items : une seule écoute Firestore partagée par tous les écrans (`catalog` dans
   `lib/core/items.dart`) ; corrige les « #37 » affichés à la place des noms quand plusieurs écrans le lisaient.
+
+## Fiche des objets (2026-12-04)
+
+- Chaque arme et puce : nom français (traductions publiques du front, lues à la synchro), constante LeekScript,
+  coût, portée, effets ; une ligne par caractéristique qui modifie un effet, valeurs simulables.
+- Web : images servies par le relais `/lwimg` (fonction `lwImage`, cache CDN) ; sans en-tête CORS chez Leek Wars,
+  Flutter les posait en éléments HTML au-dessus du canvas (images mélangées, fenêtres recouvertes).

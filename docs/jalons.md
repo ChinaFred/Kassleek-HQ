@@ -266,3 +266,8 @@ Décision de l'éleveur : un changement de profil ou de répliques demandé dans
   COLLABORATOR (un inconnu peut commenter un dépôt public).
 - Page du ticket : « Valider le traitement » (`decideTicket` : commentaire qui cite la proposition, puis étiquette
   `traitement-valide`) ou « Refuser » (commentaire avec la raison, ticket fermé comme non retenu).
+- Corrections du 4 décembre au soir, après comparaison de l'export avec l'archive Git par la session du dépôt d'IA :
+  version d'un combat tirée d'abord de la ligne « Version : N (commit) — titre » du journal, même si la publication n'est
+  pas encore connue (import et archivage, `fightVersion`) ; publications relues sur GitHub à chaque passage ;
+  `repairVersions` corrige 300 combats par passage ; `fight/get` lu avec la session du compte (sans elle : 409
+  `fight_with_secret_trophy`) ; export : curseur `after`/`next` et `folders` au format de l'archive Garden.

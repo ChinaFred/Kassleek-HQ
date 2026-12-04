@@ -1,11 +1,11 @@
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
-import { lwGet } from "./leekwars";
 import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
+import { gh, encPath, DEFAULT_REPO, LEEKWARS_GITHUB_TOKEN } from "./github";
 import { summarizeFight } from "./fights";
 import { loadCostOf, safeIndicators } from "./analysis";
-import { saveFightRaw, saveLogsRaw, unpack } from "./rawStore";
+import { saveFightRaw, saveLogsRaw, unpack, loadRaw } from "./rawStore";
 import type { CostOf } from "./indicators";
 
 /**
@@ -35,23 +35,30 @@ export function historyIds(payload: any): number[] {
 export type Publication = { account: string; id: string; commit: string; number?: number | null; subject?: string; message?: string; published_at: number };
 
 const versionLine = (p: Publication) => (p.message ?? "").split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() || null;
-const versionOf = (p: Publication) => ({
+const versionOf = (p: Publication, from: "journal" | "publication") => ({
   commit: p.commit.slice(0, 7), number: Number.isInteger(p.number) ? p.number! : null, subject: p.subject ?? null,
-  version: versionLine(p), publishedAt: p.published_at,
+  version: versionLine(p), publishedAt: p.published_at, from,
 });
+/** Ligne de version écrite par l'IA au début du combat : « Version : 9 (38834d2) — titre » ou « Version : de569fe — titre ». */
+const LOG_VERSION = /^Version : (?:(\d+) \()?([0-9a-f]{7,40})\)? — (.*)$/;
 
 /**
- * Version d'IA d'un combat : la ligne « Version : N (commit) » écrite par l'IA dans son journal quand elle désigne une
- * publication connue ; sinon la dernière publication du compte qui précède le combat (règle de Garden), sinon la dernière
- * publication tous comptes ; null avant toute publication.
+ * Version d'IA d'un combat. D'abord la ligne « Version : » écrite par l'IA dans son journal : elle fait foi, complétée par la
+ * publication de ce commit si elle est connue. Sinon, la dernière publication du compte qui précède le combat (règle de Garden),
+ * sinon la dernière publication tous comptes ; null avant toute publication. `from` dit la source.
  */
 export function fightVersion(logs: any, pubs: Publication[], account: string, date: number) {
   for (const farmer of Object.values(logs ?? {}) as any[]) {
     for (const entries of Object.values(farmer ?? {}) as any[]) {
       for (const e of Array.isArray(entries) ? entries : []) {
-        const m = /^Version : \d+ \(([0-9a-f]{7,40})\)/.exec(String(e?.[2] ?? ""));
-        const p = m && pubs.find((x) => x.commit.startsWith(m[1]));
-        if (p) return versionOf(p);
+        const m = LOG_VERSION.exec(String(e?.[2] ?? ""));
+        if (!m) continue;
+        const p = pubs.find((x) => x.commit.startsWith(m[2]));
+        if (p) return versionOf(p, "journal");
+        return {
+          commit: m[2].slice(0, 7), number: m[1] ? Number(m[1]) : null, subject: null, version: m[3].trim().slice(0, 300) || null,
+          publishedAt: null, from: "journal" as const,
+        };
       }
     }
   }
@@ -62,7 +69,7 @@ export function fightVersion(logs: any, pubs: Publication[], account: string, da
     if (p.account === account) own = p;
   }
   const p = own ?? any;
-  return p ? versionOf(p) : null;
+  return p ? versionOf(p, "publication") : null;
 }
 
 type Account = { farmerId: number; name: string; ownerUid: string };
@@ -87,7 +94,8 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
       try {
         // Détail déjà rangé (combat vu par un autre compte) : réutilisé sans le redemander.
         const stored = raws[k].get("fight");
-        const f = stored ? unpack<any>(stored) : await lwGet<any>(`fight/get/${id}`);
+        // Session du compte, comme Garden : sans elle, Leek Wars refuse certains combats (409 fight_with_secret_trophy).
+        const f = stored ? unpack<any>(stored) : await lwAuth<any>(acc.farmerId, "GET", `fight/get/${id}`, undefined, { relogin: false });
         if (f?.status !== FINISHED) continue;
         let logs: any = null;
         try {
@@ -126,6 +134,7 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
         stats.archived++;
       } catch (e: any) {
         stats.errors++;
+        if (e instanceof LwError && e.status === 401 && ++refused >= MAX_401) stats.interrupted = true;
         console.error(`Archivage : combat ${id} (${acc.name}) non rangé`, e?.message ?? e);
       }
     }
@@ -145,6 +154,7 @@ export async function archiveAll() {
   const accounts = docs.filter((d) => !d.get("credentialsRefusedAt")).map((d) => d.data() as Account)
     .filter((a) => Number.isInteger(a.farmerId));
   const ours = new Set(docs.map((d) => Number(d.get("farmerId"))));
+  await refreshPublications();
   const pubs = (await db.collection("publications").get()).docs.map((d) => d.data() as Publication)
     .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
   const costOf = await loadCostOf();
@@ -163,10 +173,65 @@ export async function archiveAll() {
       console.error(`Archivage ${acc.name} impossible`, e?.message ?? e);
     }
   }
+  const names = new Map(docs.map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
+  console.log(`Archivage : ${await repairVersions(adminUid, pubs, names)} versions de combat revues`);
+}
+
+/**
+ * Publications de Garden (`LWGarden/Data/publications.json` du dépôt d'IA de l'administrateur) copiées dans `publications` avant
+ * chaque passage : sans elles, une version publiée depuis le dernier import serait inconnue. Échec journalisé, passage poursuivi.
+ */
+async function refreshPublications() {
+  const token = LEEKWARS_GITHUB_TOKEN.value();
+  if (!token || token === "absent") return;
+  try {
+    const raw = await gh<unknown>({ name: DEFAULT_REPO, token }, `/contents/${encPath("LWGarden/Data/publications.json")}`, {
+      headers: { Accept: "application/vnd.github.raw+json" },
+    });
+    if (!Array.isArray(raw)) throw new Error("publications.json n'est pas une liste");
+    const db = getFirestore();
+    const ok = raw.filter((p: any) => typeof p?.account === "string" && typeof p?.id === "string" && /^[\w-]{1,60}$/.test(`${p.account}-${p.id}`));
+    for (let i = 0; i < ok.length; i += 400) {
+      const batch = db.batch();
+      for (const p of ok.slice(i, i + 400)) batch.set(db.doc(`publications/${p.account}-${p.id}`), p, { merge: true });
+      await batch.commit();
+    }
+  } catch (e: any) {
+    console.error("Archivage : publications non relues", e?.message ?? e);
+  }
+}
+
+/** Combats revus par passage pour corriger leur version (voir `repairVersions`). */
+const MAX_REPAIR = 300;
+
+/**
+ * Corrige la version des combats de l'administrateur rangés avant que la ligne « Version : » du journal fasse foi (sans `from`),
+ * et revoit celles tirées d'une publication pendant 2 jours (une publication peut arriver en retard). 300 combats par passage.
+ */
+export async function repairVersions(adminUid: string, pubs: Publication[], names: Map<number, string>) {
+  const db = getFirestore();
+  const since = Date.now() / 1000 - 2 * 86400;
+  const snap = await db.collection("fights").where("ownerUid", "==", adminUid).select("aiVersion", "farmerId", "date").get();
+  const todo = snap.docs.filter((d) => {
+    const from = d.get("aiVersion.from");
+    return !from || (from === "publication" && Number(d.get("date")) >= since);
+  }).slice(0, MAX_REPAIR);
+  let changed = 0;
+  for (const d of todo) {
+    try {
+      const raw = await loadRaw(Number(d.id));
+      const v = fightVersion(raw?.logs ?? null, pubs, names.get(Number(d.get("farmerId"))) ?? "", Number(d.get("date") ?? 0));
+      await d.ref.update({ aiVersion: v ?? { from: "aucune" } });
+      changed++;
+    } catch (e: any) {
+      console.error(`Archivage : version du combat ${d.id} non corrigée`, e?.message ?? e);
+    }
+  }
+  return changed;
 }
 
 export const archiveFights = onSchedule(
-  { schedule: "every 2 hours", secrets: [ACCOUNTS_KEY], timeoutSeconds: 540, memory: "512MiB", retryCount: 0 },
+  { schedule: "every 2 hours", secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: 540, memory: "512MiB", retryCount: 0 },
   async () => {
     await archiveAll();
   },

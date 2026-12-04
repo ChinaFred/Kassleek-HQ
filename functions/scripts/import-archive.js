@@ -11,6 +11,7 @@ const { getAuth } = require("firebase-admin/auth");
 const { summarizeFight } = require("../lib/fights.js");
 const { loadCostOf, safeIndicators } = require("../lib/analysis.js");
 const { saveFightRaw, saveLogsRaw } = require("../lib/rawStore.js");
+const { fightVersion } = require("../lib/archive.js");
 
 const readJson = (file) => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : null);
 
@@ -30,7 +31,7 @@ async function main() {
   // Coûts en PT par template, pour les indicateurs de combat (J8) calculés sur les actions archivées.
   const costOf = await loadCostOf();
 
-  // Version d'IA d'un combat (`number` : numéro de version lisible, publications depuis le 3 décembre 2026) : dernière publication du compte avant le combat (sinon, dernière publication tous comptes).
+  // Version d'IA d'un combat : ligne « Version : » du journal, sinon publication (règle de Garden) ; même règle que l'archivage de HQ (`fightVersion`).
   const rawPubs = JSON.parse(fs.readFileSync(path.join(data, "publications.json"), "utf8"));
   // Publications complètes (lues par l'export et les analyses), un document par compte et commit.
   for (let i = 0; i < rawPubs.length; i += 400) {
@@ -38,23 +39,6 @@ async function main() {
     for (const p of rawPubs.slice(i, i + 400)) batch.set(db.doc(`publications/${p.account}-${p.id}`), p, { merge: true });
     await batch.commit();
   }
-  const pubs = rawPubs
-    .map((p) => ({
-      account: p.account, at: p.published_at, commit: p.commit.slice(0, 7), number: Number.isInteger(p.number) ? p.number : null,
-      subject: p.subject, version: (p.message.split("\n").find((l) => l.startsWith("Version:")) || "").slice(8).trim() || null,
-    }))
-    .sort((a, b) => a.at - b.at);
-  const versionAt = (account, at) => {
-    let own = null, any = null;
-    for (const p of pubs) {
-      if (p.at > at) break;
-      any = p;
-      if (p.account === account) own = p;
-    }
-    const p = own || any;
-    return p ? { commit: p.commit, number: p.number, subject: p.subject, version: p.version, publishedAt: p.at } : null;
-  };
-
   const dir = path.join(data, "fights");
   const all = fs.readdirSync(dir).filter((d) => fs.existsSync(path.join(dir, d, "fight.json")));
   const ids = all.filter((d) => !d.includes("--"));
@@ -70,7 +54,7 @@ async function main() {
       if (!s.us.length) { skipped++; return; }
       const farmerId = s.us[0].farmerId;
       const doc = {
-        ...s, status: "done", farmerId, archived: true, aiVersion: versionAt(nameOf.get(farmerId), f.date),
+        ...s, status: "done", farmerId, archived: true, aiVersion: fightVersion(readJson(path.join(dir, id, "logs.json")), rawPubs, nameOf.get(farmerId), f.date),
         indicators: safeIndicators(f, s.usNames, costOf),
       };
       if (!existing[k].exists) doc.source = "archive";

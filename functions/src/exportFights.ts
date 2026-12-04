@@ -9,10 +9,13 @@ import { loadRaw } from "./rawStore";
  * Export en lecture seule des combats rangés des comptes de l'administrateur (`config/admin`, écrit par le workflow),
  * pour la session de développement de son IA (banc de rejeu, analyses) : jamais ceux des autres membres. Adresse : `https://leekwars-ais-prod.web.app/api/export` (réécriture Hosting). Jeton fixe `EXPORT_TOKEN`
  * (Secret Manager, créé par le workflow de déploiement) en `Authorization: Bearer`. Requêtes (GET) :
- * - `?list=1[&since=<date unix>][&version=<N>]` : combats rangés (id, date, type, contexte, fermiers dont le journal est
- *   rangé, version), 2 000 au plus, du plus ancien au plus récent ;
+ * - `?list=1[&since=<date unix>][&version=<N>][&after=<id>]` : combats rangés (id, date, type, contexte, fermiers dont le
+ *   journal est rangé, version), du plus ancien au plus récent, par pages de 2 000 lus ; `next` : id à passer en `after` pour la
+ *   page suivante (absent sur la dernière) ;
  * - `?fights=<id>,<id>…` (5 au plus) : par combat, `fight` (`fight/get`) et `logs` (`{fermier: fight/get-logs}`) tels que
- *   Leek Wars les rend, plus `meta` (champs de `meta.json` de l'archive Garden) et la version ;
+ *   Leek Wars les rend, `meta`, la version, et `folders` : les dossiers de l'archive Garden (`<id>`, puis `<id>--<fermier>` pour
+ *   un second de nos comptes), chacun avec `logs` (contenu de `logs.json`) et `meta` (contenu de `meta.json`). Le détail est
+ *   celui de la première lecture (`fetched_at`) : talents et vues de ce moment-là ;
  * - `?publications=1` : publications (champs de `publications.json`).
  * Réponse JSON, compressée si le client l'accepte.
  */
@@ -63,8 +66,17 @@ export const exportFights = onRequest(
       } else if (req.query.list) {
         const since = Number(req.query.since ?? 0) || 0;
         const wanted = req.query.version != null ? Number(req.query.version) : null;
-        const snap = await db.collection("fightRaw").where("date", ">=", since).orderBy("date").limit(MAX_LIST)
-          .select("id", "date", "type", "context", "logsFarmers").get();
+        let query = db.collection("fightRaw").where("date", ">=", since).orderBy("date");
+        const after = Number(req.query.after);
+        if (Number.isInteger(after) && after > 0) {
+          const cursor = await db.doc(`fightRaw/${after}`).get();
+          if (!cursor.exists) {
+            res.status(400).json({ error: "Curseur after inconnu" });
+            return;
+          }
+          query = query.startAfter(cursor);
+        }
+        const snap = await query.limit(MAX_LIST).select("id", "date", "type", "context", "logsFarmers").get();
         const summaries = snap.empty ? [] : await db.getAll(...snap.docs.map((d) => db.doc(`fights/${d.id}`)), { fieldMask: ["aiVersion", "ownerUid"] });
         const fights = snap.docs.map((d, i) => ({
           id: d.get("id"), date: d.get("date"), type: d.get("type"), context: d.get("context"),
@@ -74,7 +86,8 @@ export const exportFights = onRequest(
           .filter((f) => f.owner === adminUid || f.logsFarmers.length > 0)
           .filter((f) => wanted == null || f.version?.number === wanted)
           .map(({ owner, ...f }) => f);
-        body = { fights, truncated: snap.size === MAX_LIST };
+        const more = snap.size === MAX_LIST;
+        body = { fights, truncated: more, ...(more ? { next: snap.docs[snap.size - 1].id } : {}) };
       } else if (req.query.fights) {
         const ids = String(req.query.fights).split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
         if (!ids.length || ids.length > MAX_FIGHTS) {
@@ -89,8 +102,16 @@ export const exportFights = onRequest(
             fights.push({ id, missing: true });
             continue;
           }
+          // Dossiers de l'archive Garden : le fermier du résumé d'abord, puis les autres en `<id>--<fermier>`.
+          const main = Number(summary.get("farmerId"));
+          const order = [...farmers].sort((a, b) => Number(b === main) - Number(a === main));
+          const fetchedAt = raw.savedAt ? Math.floor(Date.parse(raw.savedAt) / 1000) : null;
+          const folders = order.map((f, i) => ({
+            folder: i === 0 ? String(id) : `${id}--${f}`, logs: raw.logs[String(f)],
+            meta: { fight_id: id, date: raw.fight?.date ?? null, account: names.get(f) ?? null, farmer_id: f, fetched_at: fetchedAt, logs_status: "ok" },
+          }));
           fights.push({
-            id, fight: raw.fight, logs: Object.fromEntries(farmers.map((f) => [String(f), raw.logs[String(f)]])),
+            id, fight: raw.fight, logs: Object.fromEntries(farmers.map((f) => [String(f), raw.logs[String(f)]])), folders,
             meta: {
               fight_id: id, date: raw.fight?.date ?? null, farmer_ids: farmers, accounts: farmers.map((f) => names.get(f) ?? null),
               fetched_at: raw.savedAt, logs_status: farmers.length ? "ok" : "absent",

@@ -16,7 +16,12 @@ test("version d'un combat : ligne du journal, sinon publication du compte, sinon
   ];
   const logs = { 98: { 1: [[1, 1, "Version : 3 (ccccccc) — trois"]] } };
   assert.strictEqual(fightVersion(logs, pubs, "Kassbi", 150).number, 3); // le journal l'emporte
-  assert.deepStrictEqual(fightVersion(null, pubs, "Kassbi", 250), { commit: "aaaaaaa", number: 1, subject: "s1", version: "Un", publishedAt: 100 });
+  assert.deepStrictEqual(fightVersion(null, pubs, "Kassbi", 250), { commit: "aaaaaaa", number: 1, subject: "s1", version: "Un", publishedAt: 100, from: "publication" });
   assert.strictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : locale"]] } }, pubs, "Inconnu", 250).number, 2);
   assert.strictEqual(fightVersion(null, pubs, "Kassbi", 50), null);
+  // Version pas encore dans les publications : la ligne du journal fait foi (numéro, commit, titre).
+  assert.deepStrictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : 9 (38834d2) — Soin allié"]] } }, pubs, "Kassbi", 350),
+    { commit: "38834d2", number: 9, subject: null, version: "Soin allié", publishedAt: null, from: "journal" });
+  // Ancienne forme sans numéro.
+  assert.strictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : de569fe — Armes"]] } }, pubs, "Kassbi", 350).commit, "de569fe");
 });

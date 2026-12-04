@@ -5,6 +5,7 @@ import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import 'revue.dart';
 
 /// Nombre à la française : entier sans décimale, sinon une décimale avec virgule ; « ? » s'il manque.
 String nombre(Object? v) {
@@ -359,8 +360,14 @@ class _AnalyseSheetState extends State<_AnalyseSheet> {
             )
           else if (_error != null)
             EtatErreur('Analyse impossible.', detail: _error, onRetry: _run)
-          else if (_result != null)
+          else if (_result != null) ...[
             AgregatCarte(_result!),
+            RevueCombats(
+              leekId: widget.leekId,
+              leekName: widget.leekName,
+              version: _result!['version'] as String,
+            ),
+          ],
         ],
       ),
     );
@@ -510,7 +517,8 @@ class AgregatCarte extends StatelessWidget {
                 child: Text('• $c'),
               ),
             Text(
-              'Les recommandations (talents, armes, puces) se demandent avec le bouton « Recommandations » de la fiche du poireau.',
+              'Les recommandations (talents, armes, puces) se demandent avec le bouton « Recommandations » de la fiche du '
+              'poireau ; la revue du jeu de l\'IA, avec « Lancer la revue » ci-dessous.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),

@@ -48,10 +48,10 @@ export const leekAiSettings = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
 });
 
 // Les @ sont neutralisés : un texte écrit dans l'app ne doit notifier personne sur GitHub.
-const quiet = (t: string) => String(t ?? "").replace(/@/g, "@​");
+export const quiet = (t: string) => String(t ?? "").replace(/@/g, "@​");
 const num = (v: number) => String(v).replace(".", ",");
 
-async function countIssue(uid: string) {
+export async function countIssue(uid: string) {
   const db = getFirestore();
   const ref = db.doc(`usage/aiissue-${uid}-${new Date().toISOString().slice(0, 10)}`);
   await db.runTransaction(async (t) => {

@@ -1,0 +1,250 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/access.dart';
+import '../../core/etats.dart';
+import '../../core/pastilles.dart';
+import '../../core/server.dart';
+import '../../core/theme.dart';
+import '../reglages/cle_claude_dialog.dart';
+
+/// Revue par Claude des 50 derniers combats d'une version (J12) : bouton qui lance `reviewFights`, puis la dernière
+/// revue rangée pour ce poireau et cette version (verdict, au plus 3 failles, ticket à ouvrir dans le dépôt d'IA).
+class RevueCombats extends StatefulWidget {
+  const RevueCombats({
+    super.key,
+    required this.leekId,
+    required this.leekName,
+    required this.version,
+  });
+  final int leekId;
+  final String leekName;
+  final String version;
+
+  @override
+  State<RevueCombats> createState() => _RevueCombatsState();
+}
+
+class _RevueCombatsState extends State<RevueCombats> {
+  bool _busy = false;
+  final _opening = <String>{};
+
+  Future<void> _review() async {
+    final ok = await confirmerAppelClaude(
+      context,
+      title: 'Revue des combats de ${widget.leekName} ?',
+      body:
+          'Envoie à Claude le verdict Elo, les indicateurs des 50 derniers combats de cette version et le journal de '
+          'décision réduit des 4 défaites les plus serrées. Réflexion élevée : une à trois minutes. Au plus 3 failles, '
+          'chacune avec un ticket que tu ouvres ou non.',
+      ok: 'Lancer la revue',
+    );
+    if (!ok || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _busy = true);
+    try {
+      await callServer('reviewFights', {
+        'leekId': widget.leekId,
+        'version': widget.version,
+      }, const Duration(minutes: 9));
+    } on ServerException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _issue(String reviewId, int index, String title) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Ouvrir le ticket ?'),
+        content: Text(
+          '« $title » devient une issue dans ton dépôt d\'IA, avec les faits, le travail demandé et les critères de fin.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Ouvrir l\'issue'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _opening.add('$reviewId/$index'));
+    try {
+      final r = await callServer('reviewIssue', {
+        'reviewId': reviewId,
+        'index': index,
+      });
+      messenger.showSnackBar(
+        SnackBar(content: Text('Issue n° ${(r as Map)['number']} ouverte.')),
+      );
+    } on ServerException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _opening.remove('$reviewId/$index'));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Revue par Claude',
+                style: theme.textTheme.titleMedium,
+              ),
+            ),
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.psychology_outlined),
+              label: Text(_busy ? 'Revue en cours…' : 'Lancer la revue'),
+              onPressed: _busy ? null : _review,
+            ),
+          ],
+        ),
+        if (_busy)
+          const Padding(
+            padding: EdgeInsets.only(top: 8),
+            child: LinearProgressIndicator(),
+          ),
+        StreamBuilder(
+          stream: mine('reviews')
+              .where('leekId', isEqualTo: widget.leekId)
+              .snapshots(),
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return EtatErreur('Revues illisibles.', detail: snap.error);
+            }
+            final docs =
+                [...?snap.data?.docs]
+                    .where((d) => d.data()['version'] == widget.version)
+                    .toList()
+                  ..sort((a, b) => _ms(b.data()).compareTo(_ms(a.data())));
+            if (docs.isEmpty) {
+              return const Padding(
+                padding: EdgeInsets.only(top: 8),
+                child: Text('Aucune revue pour cette version.'),
+              );
+            }
+            return _revue(context, docs.first.id, docs.first.data());
+          },
+        ),
+      ],
+    );
+  }
+
+  static int _ms(Map d) =>
+      (d['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+
+  Widget _revue(BuildContext context, String id, Map<String, dynamic> r) {
+    final theme = Theme.of(context);
+    final elo = (r['elo'] as Map?) ?? const {};
+    final failles = ((r['failles'] as List?) ?? const []).cast<Map>();
+    final issues = (r['issues'] as Map?) ?? const {};
+    final date = (r['createdAt'] as Timestamp?)?.toDate();
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              [
+                if (date != null)
+                  'Revue du ${date.day}/${date.month} à ${date.hour}h${'${date.minute}'.padLeft(2, '0')}',
+                '${r['withDetail']} combats analysés sur ${r['fights']}',
+                'journal lu : ${(r['read'] as List?)?.length ?? 0} combats',
+              ].join(' · '),
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Elo : ${elo['observed']} victoires observées pour ${elo['expected']} attendues sur ${elo['n']} combats '
+              '(probabilité que le hasard l\'explique : ${elo['chance']}).',
+            ),
+            const SizedBox(height: 6),
+            SelectableText('${r['verdict'] ?? ''}'),
+            for (final (i, f) in failles.indexed)
+              _faille(context, id, i, f, issues['$i'] as String?),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _faille(BuildContext context, String id, int i, Map f, String? issue) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final lw = LwColors.of(context);
+    final faits = ((f['faits'] as List?) ?? const []).cast<Map>();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${i + 1}. ${f['titre']}', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              Pastille(
+                f['couloir'] == 'profil' ? 'profil' : 'code de l\'IA',
+                color: scheme.primary,
+              ),
+              Pastille(
+                'priorité ${f['priorite']}',
+                color: f['priorite'] == 'haute' ? lw.lossText : lw.draw,
+              ),
+              Pastille('taille ${f['taille']}', color: scheme.onSurface),
+              Pastille('${f['modele']}', color: scheme.onSurfaceVariant),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('Points perdus : ${f['pointsPerdus']}'),
+          for (final x in faits)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                '• ${x['texte']} (${x['nature']}, ${x['source']})',
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+          const SizedBox(height: 4),
+          Text('Alternative : ${f['alternative']}'),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Ticket proposé'),
+            children: [SelectableText('${f['ticket']}')],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: issue == 'en cours'
+                ? const Text('Ouverture de l\'issue en cours…')
+                : issue != null
+                ? SelectableText(issue, style: theme.textTheme.bodySmall)
+                : OutlinedButton.icon(
+                    icon: const Icon(Icons.send),
+                    label: const Text('Ouvrir le ticket'),
+                    onPressed: _opening.contains('$id/$i')
+                        ? null
+                        : () => _issue(id, i, '${f['titre']}'),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

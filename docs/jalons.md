@@ -117,7 +117,7 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 | J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | livré, à valider |
 | J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | livré, à valider |
 | J13 | Combats de test | Lancer des combats de test (bots, scénarios, poireau de test avec un capital ou un équipement proposé) et comparer leurs indicateurs ; étude : `docs/etude-combats-test.md` | à étudier |
-| J12 | Revue des 50 combats | Revue par Claude sur le modèle du stratège de Leekwars-AIs (ressources, choix, chaîne d'actions), depuis la fiche et l'écran Combats ; peut mener à un ticket IA ou profil | à faire |
+| J12 | Revue des 50 combats | Revue par Claude sur le modèle du stratège de Leekwars-AIs (ressources, choix, chaîne d'actions), depuis la fiche et l'écran Combats ; peut mener à un ticket IA ou profil | livré, à valider |
 
 Source des indicateurs : `data.actions` de `fight/get` (format : `src/model/action.ts` du front officiel ; END_TURN
 porte le total de PT/PM, pas le reste ; PT dépensés recalculés par le coût du catalogue, comme `statistics.ts`).
@@ -186,3 +186,18 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
 - « Demander ce changement » : `requestAiChange` revérifie contre le dépôt relu, ouvre une issue (avant/après des poids
   avec le sens des niveaux, ou lignes ajoutées/retirées et tableau final à coller), 20 par jour ; trace `aiRequests`
   (lecture : propriétaire). Les @ sont neutralisés hors du bloc de code. Le jeton doit avoir Issues en écriture.
+
+## Notes J12
+
+- Analyse des 50 derniers combats › « Lancer la revue » (sous le tableau) : `reviewFights` (poste `revue-combats`,
+  réflexion élevée, 10 par jour) envoie le verdict Elo de la version (`reviewData.ts` : observé − attendu sur le talent
+  moyen avant combat, probabilité que le hasard l'explique), l'agrégat J8, une ligne par combat, et le journal de
+  décision (`fight/get-logs`, session du compte du combat revérifié) de 4 combats : défaites les plus serrées, puis nuls
+  et combats à la limite. Journal réduit à `[History]`, `[Book] chosen`, `[Book] unchosen…`, `[Book] danger…`,
+  `[Threat]`, 9 000 caractères par combat (derniers tours d'abord), coupures comptées ; entrée totale ≤ 90 000.
+  Il faut au moins 5 combats analysés : sinon « Analyser » d'abord.
+- Sortie (schéma JSON) : verdict, au plus 3 failles (couloir ia/profil, priorité, taille, modèle conseillé, points
+  perdus, faits étiquetés mesuré/déduit/supposé avec source, alternative par le score, ticket Markdown au format de
+  `docs/etude-revue-combats.md`), rangée dans `reviews` (lecture : propriétaire).
+- « Ouvrir le ticket » : `reviewIssue`, une issue par faille (réservation en transaction), avertissement « texte écrit
+  par Claude, à relire », @ neutralisés, plafond commun de 20 issues par jour ; trace aussi dans `aiRequests`.

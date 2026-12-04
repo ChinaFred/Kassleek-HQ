@@ -20,5 +20,6 @@ export { recommend, decideRecommendation } from "./recommend";
 export { lwImage } from "./images";
 export { buyItem } from "./market";
 export { leekAiSettings, requestAiChange, themedSpeech } from "./aiSettings";
+export { reviewFights, reviewIssue } from "./review";
 export { analyzeFights, analyzeFight } from "./analysis";
 export { adviseLeek, askAdvice } from "./advice";

@@ -221,7 +221,7 @@ export const reviewIssue = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   await ref.update({ [`issues.${index}`]: issue.html_url });
   await db.collection("aiRequests").add({
     ownerUid: uid, leekId: r.leekId, kind: `revue-${f.couloir}`, title: `${r.leekName} — ${f.titre}`.slice(0, 200), repo: repo.name,
-    issueUrl: issue.html_url, issueNumber: issue.number, createdAt: FieldValue.serverTimestamp(),
+    issueUrl: issue.html_url, issueNumber: issue.number, createdAt: FieldValue.serverTimestamp(), status: "attente",
   });
   return { url: issue.html_url, number: issue.number };
 });

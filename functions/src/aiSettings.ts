@@ -5,6 +5,7 @@ import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
 import { gh, requireRepo, LEEKWARS_GITHUB_TOKEN, type Repo } from "./github";
 import { closest, source } from "./recommend";
+import { kassleekBlock } from "./tickets";
 import { lifeArrayOf, parseArray, parseLevels, parseWeights, SHARED_SPEECHES, tsArray } from "./aiSource";
 
 const LEVELS_PATH = "src/Classes/Plannification/WeightLevels.ts";
@@ -64,24 +65,29 @@ export async function countIssue(uid: string) {
 /**
  * Demande de changement du profil ou des répliques d'un poireau (J11), ouverte en issue dans le dépôt d'IA de l'appelant. Les
  * changements sont revérifiés contre le dépôt relu : niveau nommé existant pour un poids, tableau de répliques existant, lignes
- * courtes. Le ticket donne l'avant, l'après et, pour les répliques, le tableau final à coller. Rien n'est écrit dans le code.
+ * courtes. Le ticket donne l'avant, l'après et, pour les répliques, le tableau final ; son bloc ```kassleek est appliqué, testé et
+ * déployé par le workflow « Ticket automatique » du dépôt d'IA (suivi : `syncTickets`).
  * Entrée : `{leekId, kind: "profil", weights: {clé: niveau}, note?}` ou `{leekId, kind: "speech", array, lines: [], note?}`.
  */
 export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
   const leekId = Number(req.data?.leekId);
   const kind = req.data?.kind;
-  const note = String(req.data?.note ?? "").trim().slice(0, 1000);
+  // « ``` » neutralisé : la note ne doit jamais ouvrir un bloc ```kassleek appliqué sans relecture.
+  const note = String(req.data?.note ?? "").trim().slice(0, 1000).replace(/`{3,}/g, "ʼʼʼ");
   if (!["profil", "speech"].includes(kind)) throw new HttpsError("invalid-argument", "Demande invalide.");
   const s = await readSettings(uid, req.auth?.token.admin === true, leekId);
   let title: string;
   let body: string;
+  let block = "";
   if (kind === "profil") {
     if (!s.bookPath) throw new HttpsError("failed-precondition", `Aucun livre src/Main/<Poireau>_Book.ts pour ${s.leekName} dans ${s.repo.name}.`);
     const wanted = req.data?.weights;
     if (typeof wanted !== "object" || wanted === null) throw new HttpsError("invalid-argument", "Poids manquants.");
     const rows: string[] = [];
     const meanings: string[] = [];
+    const poids: Record<string, string> = {};
+    const avant: Record<string, string> = {};
     for (const [key, level] of Object.entries(wanted)) {
       const w = s.weights.find((x) => x.key === key);
       const group = s.groups.find((g) => g.name === w?.group);
@@ -91,11 +97,15 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
       const from = group.levels.find((l) => l.name === w.level);
       rows.push(`| \`${key}\` | \`${group.name}.${w.level ?? w.value}\`${from ? ` (${num(from.value)})` : ""} | \`${group.name}.${to.name}\` (${num(to.value)}) |`);
       meanings.push(`- \`${group.name}.${to.name}\` : ${to.doc}`);
+      poids[key] = `${group.name}.${to.name}`;
+      if (w.level) avant[key] = `${group.name}.${w.level}`;
     }
     if (!rows.length) throw new HttpsError("invalid-argument", "Aucun poids ne change.");
     title = `${s.leekName} — profil : ${Object.entries(wanted).filter(([k, l]) => s.weights.find((x) => x.key === k)?.level !== l).map(([k, l]) => `${k} ${String(l)}`).join(", ")}`;
     body = `## Demande\n\nChanger le profil de ${s.leekName} dans \`${s.bookPath}\` (niveaux de \`${LEVELS_PATH}\`).\n\n` +
       `| Poids | Actuel | Demandé |\n|---|---|---|\n${rows.join("\n")}\n\n## Sens des niveaux demandés\n\n${meanings.join("\n")}\n`;
+    // Un poids écrit en nombre (sans niveau nommé) n'entre pas dans le contrat : le ticket reste à traiter à la main.
+    if (Object.keys(avant).length === Object.keys(poids).length) block = kassleekBlock({ type: "profil", fichier: s.bookPath, poids, avant });
   } else {
     const sp = s.speeches.find((x) => x.name === req.data?.array);
     if (!sp) throw new HttpsError("invalid-argument", "Tableau de répliques inconnu.");
@@ -104,6 +114,7 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
     const lines = raw.map((l) => String(l ?? "").replace(/\s+/g, " ").trim()).filter((l) => l);
     if (!lines.length) throw new HttpsError("invalid-argument", "Le tableau ne peut pas être vide.");
     if (lines.some((l) => l.length > MAX_LINE)) throw new HttpsError("invalid-argument", `Une réplique fait au plus ${MAX_LINE} caractères.`);
+    if (new Set(lines).size !== lines.length) throw new HttpsError("invalid-argument", "Deux répliques identiques : retire le doublon.");
     const before = sp.lines ?? [];
     const added = lines.filter((l) => !before.includes(l));
     const removed = before.filter((l) => !lines.includes(l));
@@ -115,6 +126,7 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
       `\n\n### Lignes ajoutées\n\n${list(added)}\n\n### Lignes retirées\n\n${list(removed)}\n\n### Tableau final\n\n` +
       // Bloc de code laissé intact (une mention n'y notifie personne) : il se colle tel quel dans Speeches.ts.
       `\`\`\`ts\n${tsArray(sp.name, lines)}\n\`\`\`\n`;
+    block = kassleekBlock({ type: "repliques", fichier: SPEECHES_PATH, tableau: sp.name, lignes: lines, avant: before });
   }
   await countIssue(uid);
   const issue = await gh<{ html_url: string; number: number }>(s.repo as Repo, "/issues", {
@@ -123,14 +135,15 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
       title: quiet(title).slice(0, 200),
       // Les @ sont neutralisés dans le texte libre ; le bloc de code des répliques est déjà construit (voir plus haut).
       body: (kind === "speech" ? body : quiet(body)) + quiet(note ? `\n## Note de l'éleveur\n\n${note}\n` : "") +
-        "\n---\n_Demande faite par l'éleveur dans Kass'leek HQ (J11). Lu sur la branche par défaut au moment de la demande._",
+        block + "\n---\n_Demande faite par l'éleveur dans Kass'leek HQ (J11). Lu sur la branche par défaut au moment de la demande._",
     }),
   });
   await getFirestore().collection("aiRequests").add({
     ownerUid: uid, leekId, kind, title: title.slice(0, 200), repo: s.repo.name,
     issueUrl: issue.html_url, issueNumber: issue.number, createdAt: FieldValue.serverTimestamp(),
+    status: block ? "en-cours" : "attente", auto: !!block,
   });
-  return { url: issue.html_url, number: issue.number };
+  return { url: issue.html_url, number: issue.number, auto: !!block };
 });
 
 const SPEECH_SYSTEM = `Tu écris des répliques de combat pour un poireau du jeu Leek Wars. Elles s'affichent dans une bulle pendant le combat.

@@ -253,3 +253,16 @@ Constat de l'éleveur : un conseil remplaçait une puce utile par une puce inuti
 - Garde serveur (`replacementProblem`) : un objet servi dans au moins 50 % d'au moins 10 combats analysés ne se retire
   que pour un objet de même effet principal et de meilleure valeur par PT ; sinon la cible est refusée avec sa raison.
 - Les formules de `gameRules.ts` sont celles de la fiche d'un objet (`item_detail.dart`) : un changement des deux côtés.
+
+## Tickets suivis dans HQ (2026-12-04)
+
+Décision de l'éleveur : un changement de profil ou de répliques demandé dans HQ est appliqué et déployé directement.
+- `requestAiChange` ajoute au ticket un bloc ```kassleek (contrat : `scripts/tickets/ticket.mjs` du dépôt d'IA) :
+  profil (`poids` et `avant` en `GROUPE.niveau`), répliques (`lignes`, `avant`). Le workflow « Ticket automatique » du
+  dépôt d'IA l'applique, le teste, le commite, le déploie et ferme le ticket, ou pose `automatique-en-echec`. Un poids
+  écrit en nombre n'a pas de bloc : le ticket reste à traiter à la main. « ``` » est neutralisé dans la note.
+- `syncTickets` (à l'ouverture de la liste, une fois par 30 s, 30 tickets) range dans `aiRequests` l'état, la réponse du
+  workflow et, pour les autres tickets, la proposition de traitement : dernier commentaire d'un OWNER, MEMBER ou
+  COLLABORATOR (un inconnu peut commenter un dépôt public).
+- Page du ticket : « Valider le traitement » (`decideTicket` : commentaire qui cite la proposition, puis étiquette
+  `traitement-valide`) ou « Refuser » (commentaire avec la raison, ticket fermé comme non retenu).

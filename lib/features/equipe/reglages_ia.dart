@@ -1,6 +1,5 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/access.dart';
 import '../../core/etats.dart';
@@ -8,6 +7,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
+import 'ticket_page.dart';
 
 /// Page « IA de `nom` » (J11) : profil (poids du livre) et répliques de l'IA d'un poireau, lus à l'ouverture dans
 /// le dépôt d'IA de l'éleveur (`leekAiSettings`). L'éleveur modifie dans l'app ; « Demander ce changement » ouvre
@@ -781,8 +781,8 @@ List<QueryDocumentSnapshot<Map<String, dynamic>>> _parDate(
             ),
   );
 
-/// Tickets déjà ouverts pour ce poireau (`aiRequests`), le plus récent en premier ; un appui ouvre l'issue GitHub.
-/// Indépendant de la lecture du dépôt.
+/// Tickets déjà ouverts pour ce poireau (`aiRequests`), le plus récent en premier, avec leur état relu sur GitHub
+/// (`syncTickets`, à l'ouverture) ; un appui ouvre la page du ticket. Indépendant de la lecture du dépôt.
 class _Tickets extends StatefulWidget {
   const _Tickets({required this.leekId});
   final int leekId;
@@ -793,20 +793,20 @@ class _Tickets extends StatefulWidget {
 
 class _TicketsState extends State<_Tickets> {
   int _essai = 0;
+  String? _syncError;
 
-  Future<void> _ouvrir(String url) async {
-    final messenger = ScaffoldMessenger.of(context);
-    final uri = Uri.tryParse(url);
-    // Seuls les liens GitHub en https s'ouvrent.
-    final ok =
-        uri != null &&
-        uri.scheme == 'https' &&
-        uri.host == 'github.com' &&
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-    if (!ok) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('Impossible d\'ouvrir le ticket.')),
-      );
+  @override
+  void initState() {
+    super.initState();
+    _sync();
+  }
+
+  Future<void> _sync() async {
+    try {
+      await callServer('syncTickets');
+      if (mounted) setState(() => _syncError = null);
+    } on ServerException catch (e) {
+      if (mounted) setState(() => _syncError = e.message);
     }
   }
 
@@ -835,25 +835,42 @@ class _TicketsState extends State<_Tickets> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_syncError != null)
+            Text(
+              'État des tickets non relu sur GitHub : $_syncError',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           for (final d in docs)
             Builder(
               builder: (_) {
                 final t = d.data();
-                final url = t['issueUrl'] as String?;
                 final date = (t['createdAt'] as Timestamp?)?.toDate().toLocal();
+                final (etat, couleur) = etatTicket(context, t);
                 return ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text('${t['title'] ?? ''}'),
-                  subtitle: Text(
-                    [
-                      'n° ${t['issueNumber']}',
-                      _origine(t['kind']),
-                      if (date != null)
-                        '${date.day}/${date.month}/${date.year}',
-                    ].join(' · '),
+                  subtitle: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: etat,
+                          style: TextStyle(
+                            color: couleur,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        TextSpan(
+                          text:
+                              ' · ${['n° ${t['issueNumber']}', _origine(t['kind']), if (date != null) '${date.day}/${date.month}/${date.year}'].join(' · ')}',
+                        ),
+                      ],
+                    ),
                   ),
-                  trailing: url == null ? null : const Icon(Icons.open_in_new),
-                  onTap: url == null ? null : () => _ouvrir(url),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => TicketPage(id: d.id)),
+                  ),
                 );
               },
             ),

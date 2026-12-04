@@ -396,7 +396,8 @@ class _AccountTile extends StatelessWidget {
                     Text(
                       '${(l['weapons'] as List).length} arme(s), ${(l['chips'] as List).length} puce(s)',
                     ),
-                    CapitalPastille(l['capital']),
+                    if (((l['capital'] as num?) ?? 0) > 0)
+                      CapitalPastille(l['capital']),
                   ],
                 ),
               ),

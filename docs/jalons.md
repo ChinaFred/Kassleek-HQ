@@ -71,7 +71,8 @@
 - Fiche d'un poireau : ses 20 derniers combats (champ `usNames`, posé par le résumé et complété par
   `migrate-owner.js` pour les anciens combats).
 - Statistiques : critère « Semaine » (tendance dans le temps, la plus récente d'abord).
-- Dépense du capital depuis l'app (2026-12-04) : fiche poireau › « Répartir ». `leek/spend-capital` reçoit le gain
+- Dépense du capital depuis l'app (2026-12-04) : capital affiché à côté du nom ; dans le tableau des caractéristiques,
+  un bouton + par caractéristique ouvre les ajouts 1, 10 et 100 du site, « Valider » envoie le tout. `leek/spend-capital` reçoit le gain
   par caractéristique (format du front officiel), coûts par paliers repris du front ; irréversible, confirmation.
 
 ## Mises à jour (2026-12-03)

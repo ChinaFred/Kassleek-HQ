@@ -9,7 +9,7 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
-import 'capital_dialog.dart';
+import 'caracteristiques.dart';
 import 'item_detail.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
@@ -227,10 +227,7 @@ class _PoireauPageState extends State<PoireauPage> {
                   _Entete(leek: l),
                   const SizedBox(height: 16),
                   _Titre('Caractéristiques'),
-                  _Caracteristiques(
-                    stats: Map<String, dynamic>.from(l['stats'] as Map),
-                    columns: wide ? 4 : 2,
-                  ),
+                  Caracteristiques(leek: l, columns: wide ? 4 : 2),
                 ];
                 final right = [
                   if (invError != null)
@@ -348,10 +345,18 @@ class _Entete extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                l['name'] as String,
-                style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.bold),
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    l['name'] as String,
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.bold),
+                  ),
+                  CapitalPastille(l['capital']),
+                ],
               ),
               Text(
                 '${l['farmerName']}${l['teamName'] == null ? '' : ' · équipe ${l['teamName']}'}',
@@ -378,80 +383,12 @@ class _Entete extends StatelessWidget {
                       count(l['defeats'], 'D', lw.lossText),
                     ],
                   ),
-                  CapitalPastille(l['capital']),
-                  if (((l['capital'] as num?) ?? 0) > 0)
-                    TextButton.icon(
-                      onPressed: () => showCapitalDialog(context, l),
-                      icon: const Icon(Icons.add_chart, size: 18),
-                      label: const Text('Répartir'),
-                    ),
                 ],
               ),
             ],
           ),
         ),
       ],
-    );
-  }
-}
-
-/// Caractéristiques en lignes zébrées : icône officielle et valeur dans la couleur de la caractéristique.
-class _Caracteristiques extends StatelessWidget {
-  const _Caracteristiques({required this.stats, required this.columns});
-  final Map<String, dynamic> stats;
-  final int columns;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final lw = LwColors.of(context);
-    final keys = statLabels.keys.toList();
-    final rows = <List<String>>[
-      for (var i = 0; i < keys.length; i += columns)
-        keys.sublist(i, (i + columns).clamp(0, keys.length)),
-    ];
-    return DecoratedBox(
-      decoration: BoxDecoration(border: Border.all(color: scheme.outline)),
-      child: Column(
-        children: [
-          for (var r = 0; r < rows.length; r++)
-            Container(
-              color: r.isOdd ? lw.row : scheme.surface,
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                children: [
-                  for (var c = 0; c < columns; c++)
-                    Expanded(
-                      child: c >= rows[r].length
-                          ? const SizedBox.shrink()
-                          : Tooltip(
-                              message:
-                                  '${statLabels[rows[r][c]]} : ${statHelp[rows[r][c]]}',
-                              triggerMode: TooltipTriggerMode.tap,
-                              showDuration: const Duration(seconds: 5),
-                              child: Row(
-                                children: [
-                                  StatIcon(rows[r][c]),
-                                  const SizedBox(width: 8),
-                                  Flexible(
-                                    child: Text(
-                                      '${stats[rows[r][c]] ?? '?'}',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        color: lw.stat(rows[r][c], scheme),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                    ),
-                ],
-              ),
-            ),
-        ],
-      ),
     );
   }
 }

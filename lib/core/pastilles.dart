@@ -53,7 +53,7 @@ class TalentPastille extends StatelessWidget {
   );
 }
 
-/// Points de capital à répartir, en or ; rien si le capital est nul.
+/// Points de capital à répartir : en or s'il en reste, en gris sinon.
 class CapitalPastille extends StatelessWidget {
   const CapitalPastille(this.capital, {super.key});
   final Object? capital;
@@ -61,10 +61,11 @@ class CapitalPastille extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final n = capital is int ? capital as int : 0;
-    if (n <= 0) return const SizedBox.shrink();
     return Pastille(
-      '$n point${n > 1 ? 's' : ''} à répartir',
-      color: LwColors.of(context).gold,
+      n > 0 ? '$n capital à répartir' : '0 capital',
+      color: n > 0
+          ? LwColors.of(context).gold
+          : Theme.of(context).colorScheme.onSurfaceVariant,
     );
   }
 }

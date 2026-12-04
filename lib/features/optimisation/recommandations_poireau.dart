@@ -8,6 +8,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../equipe/achat.dart';
 import '../reglages/cle_claude_dialog.dart';
+import '../reglages/menu_compte.dart';
 
 /// Bouton « Recommandations » de la fiche du poireau et ses fils (J9). Chaque clic ouvre un fil `advice/{id}` :
 /// les conseils (capital, arme, puce, 3 au plus) sont les premières bulles du bot, puis l'éleveur pose ses questions.
@@ -119,6 +120,40 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
       ],
     );
   }
+}
+
+/// Page « Recommandations » ouverte depuis la fiche du poireau.
+class RecommandationsPage extends StatelessWidget {
+  const RecommandationsPage({super.key, required this.leek});
+  final Map<String, dynamic> leek;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Recommandations · ${leek['name']}'),
+          Text(
+            '${leek['farmerName']}${leek['teamName'] == null ? '' : ' · équipe ${leek['teamName']}'}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+      actions: const [MenuCompte()],
+    ),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: largeurLectureMax),
+            child: RecommandationsPoireau(leek: leek),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 int _millis(Map<String, dynamic> d) =>

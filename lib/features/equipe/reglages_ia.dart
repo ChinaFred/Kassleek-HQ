@@ -4,11 +4,13 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/access.dart';
 import '../../core/etats.dart';
 import '../../core/server.dart';
+import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
+import '../reglages/menu_compte.dart';
 
 /// Profil (poids du livre) et répliques de l'IA d'un poireau (J11), lus dans le dépôt d'IA de l'éleveur
 /// (`leekAiSettings`). L'éleveur modifie dans l'app ; « Demander ce changement » ouvre une issue dans le dépôt
-/// (`requestAiChange`) : rien n'est écrit dans le code. Lecture au premier dépliage.
+/// (`requestAiChange`) : rien n'est écrit dans le code. Lecture à l'affichage.
 class ReglagesIa extends StatefulWidget {
   const ReglagesIa({super.key, required this.leek});
   final Map<String, dynamic> leek;
@@ -20,15 +22,25 @@ class ReglagesIa extends StatefulWidget {
 class _ReglagesIaState extends State<ReglagesIa> {
   Map<String, dynamic>? _data;
   Object? _error;
-  bool _loading = false;
+  bool _loading = true;
 
   int get _leekId => widget.leek['id'] as int;
+
+  @override
+  void initState() {
+    super.initState();
+    _fetch();
+  }
 
   Future<void> _load() async {
     setState(() {
       _loading = true;
       _error = null;
     });
+    await _fetch();
+  }
+
+  Future<void> _fetch() async {
     try {
       final r = await callServer('leekAiSettings', {'leekId': _leekId});
       if (!mounted) return;
@@ -49,45 +61,76 @@ class _ReglagesIaState extends State<ReglagesIa> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Card(
-      child: ExpansionTile(
-        leading: const Icon(Icons.tune),
-        title: const Text('Profil et répliques de l\'IA'),
-        subtitle: const Text(
-          'Lus dans ton dépôt d\'IA ; un changement devient une issue',
+    if (_loading) {
+      return const EtatChargement(message: 'Lecture du dépôt d\'IA…');
+    }
+    if (_error != null) {
+      return EtatErreur(
+        'Dépôt d\'IA illisible.',
+        detail: _error,
+        onRetry: _load,
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Lus dans ton dépôt d\'IA ; un changement devient une issue.',
+          style: theme.textTheme.bodyMedium,
         ),
-        onExpansionChanged: (open) {
-          if (open && _data == null && !_loading) _load();
-        },
-        childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (_loading)
-            const EtatChargement(message: 'Lecture du dépôt d\'IA…')
-          else if (_error != null)
-            EtatErreur('Dépôt d\'IA illisible.', detail: _error, onRetry: _load)
-          else if (_data != null) ...[
-            Text(
-              '${_data!['repo']} · ${_data!['bookPath'] ?? 'aucun livre pour ce poireau'}',
-              style: theme.textTheme.bodySmall,
-            ),
-            const SizedBox(height: 8),
-            if (_data!['bookPath'] != null)
-              _Profil(leekId: _leekId, data: _data!, onSent: _load),
-            const SizedBox(height: 12),
-            _Repliques(
-              leekId: _leekId,
-              leekName: '${widget.leek['name']}',
-              data: _data!,
-              onSent: _load,
-            ),
-            const SizedBox(height: 12),
-            _Demandes(leekId: _leekId),
-          ],
-        ],
-      ),
+        Text(
+          '${_data!['repo']} · ${_data!['bookPath'] ?? 'aucun livre pour ce poireau'}',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 8),
+        if (_data!['bookPath'] != null)
+          _Profil(leekId: _leekId, data: _data!, onSent: _load),
+        const SizedBox(height: 12),
+        _Repliques(
+          leekId: _leekId,
+          leekName: '${widget.leek['name']}',
+          data: _data!,
+          onSent: _load,
+        ),
+        const SizedBox(height: 12),
+        _Demandes(leekId: _leekId),
+      ],
     );
   }
+}
+
+/// Page « IA de `nom` » ouverte depuis la fiche du poireau : profil et répliques, lus à l'ouverture.
+class IaPoireauPage extends StatelessWidget {
+  const IaPoireauPage({super.key, required this.leek});
+  final Map<String, dynamic> leek;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('IA de ${leek['name']}'),
+          Text(
+            '${leek['farmerName']}${leek['teamName'] == null ? '' : ' · équipe ${leek['teamName']}'}',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ],
+      ),
+      actions: const [MenuCompte()],
+    ),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: largeurLectureMax),
+            child: ReglagesIa(leek: leek),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Envoie une demande de changement (issue) après confirmation ; rend vrai si l'issue est ouverte.

@@ -322,17 +322,14 @@ class _PoireauPageState extends State<PoireauPage> {
                     MediaQuery.sizeOf(context).width >= largeurDeuxColonnes;
                 final invError = account?['inventoryError'] as String?;
 
-                final left = [
+                final entete = [
                   _Entete(leek: l),
                   const SizedBox(height: 16),
                   _Titre('Caractéristiques'),
                   Caracteristiques(leek: l, columns: wide ? 4 : 2),
                   const SizedBox(height: 16),
-                  RecommandationsPoireau(leek: l),
-                  const SizedBox(height: 16),
-                  ReglagesIa(leek: l),
                 ];
-                final right = [
+                final equipement = [
                   if (invError != null)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
@@ -356,17 +353,18 @@ class _PoireauPageState extends State<PoireauPage> {
                             _remove(kind, item, name, l['farmerId'] as int),
                       ),
                     ),
+                ];
+                final plusLoin = [
+                  _Titre('Aller plus loin'),
+                  _AllerPlusLoin(leek: l),
+                  const SizedBox(height: 16),
+                ];
+                final combats = [
                   _Titre('Derniers combats'),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: AnalyseBouton(
-                      leekId: widget.leekId,
-                      leekName: l['name'] as String,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
                   _DerniersCombats(leekName: l['name'] as String),
                 ];
+                final left = [...entete, ...plusLoin];
+                final right = [...equipement, ...combats];
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
@@ -399,9 +397,10 @@ class _PoireauPageState extends State<PoireauPage> {
                             : Column(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  ...left,
-                                  const SizedBox(height: 16),
-                                  ...right,
+                                  ...entete,
+                                  ...equipement,
+                                  ...plusLoin,
+                                  ...combats,
                                 ],
                               ),
                       ),
@@ -415,6 +414,56 @@ class _PoireauPageState extends State<PoireauPage> {
       },
     );
   }
+}
+
+/// Accès aux ateliers du poireau : recommandations, IA, analyse des combats.
+class _AllerPlusLoin extends StatelessWidget {
+  const _AllerPlusLoin({required this.leek});
+  final Map<String, dynamic> leek;
+
+  void _ouvrir(BuildContext context, Widget page) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Card(
+        child: Column(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.tips_and_updates_outlined),
+              title: const Text('Recommandations'),
+              subtitle: const Text(
+                'Conseils de Claude : équipement et capital',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _ouvrir(context, RecommandationsPage(leek: leek)),
+            ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.tune),
+              title: const Text('Profil et répliques de l\'IA'),
+              subtitle: const Text('Lu dans ton dépôt d\'IA'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _ouvrir(context, IaPoireauPage(leek: leek)),
+            ),
+          ],
+        ),
+      ),
+      // indicateurs.dart n'expose pas l'ouverture de l'analyse : on garde son bouton.
+      Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: AnalyseBouton(
+            leekId: leek['id'] as int,
+            leekName: leek['name'] as String,
+          ),
+        ),
+      ),
+    ],
+  );
 }
 
 class _Titre extends StatelessWidget {
@@ -704,7 +753,7 @@ class _Case extends StatelessWidget {
   }
 }
 
-/// Les 20 derniers combats du poireau.
+/// Les 10 derniers combats du poireau, 20 sur demande.
 class _DerniersCombats extends StatefulWidget {
   const _DerniersCombats({required this.leekName});
   final String leekName;
@@ -715,6 +764,7 @@ class _DerniersCombats extends StatefulWidget {
 
 class _DerniersCombatsState extends State<_DerniersCombats> {
   int _essai = 0;
+  bool _tout = false;
 
   @override
   Widget build(BuildContext context) {
@@ -739,9 +789,18 @@ class _DerniersCombatsState extends State<_DerniersCombats> {
           return const EtatVide('Aucun combat enregistré.');
         }
         return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final d in docs)
+            for (final d in docs.take(_tout ? 20 : 10))
               FightTile(d.data(), leekName: widget.leekName),
+            if (!_tout && docs.length > 10)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => setState(() => _tout = true),
+                  child: const Text('Voir les 20 derniers'),
+                ),
+              ),
           ],
         );
       },

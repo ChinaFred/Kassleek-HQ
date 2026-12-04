@@ -637,7 +637,7 @@ class _Equipement extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Text(
-                'Complet : touche ${kind == 'weapon' ? 'une arme' : 'une puce'} pour la remplacer ou la retirer.',
+                'Complet : × pour retirer, ou touche ${kind == 'weapon' ? 'une arme' : 'une puce'} pour la remplacer.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
@@ -669,6 +669,7 @@ class _Equipement extends StatelessWidget {
                       label: label,
                       tooltip: 'Détail de $label',
                       onTap: detail,
+                      onRemove: busy ? null : () => onRemove(it, label),
                       child: ItemImage(kind: kind, name: name, size: 48),
                     );
                   },
@@ -693,19 +694,23 @@ class _Equipement extends StatelessWidget {
   }
 }
 
-/// Case d'équipement : 56 px carrés, nom dessous. Appui : fiche de l'objet (qui porte « Retirer »), ou choix
-/// d'un objet pour une case vide.
+/// Case d'équipement : 56 px carrés, nom dessous. Objet porté : × de retrait dans le coin, appui sur la case pour
+/// sa fiche (« Remplacer… », « Retirer »). Case vide : choix d'un objet.
 class _Case extends StatelessWidget {
   const _Case({
     required this.label,
     required this.tooltip,
     required this.child,
     this.onTap,
+    this.onRemove,
   });
   final String label;
   final String tooltip;
   final Widget child;
   final VoidCallback? onTap;
+
+  /// Objet porté : bouton × de retrait dans le coin (désactivé pendant une opération).
+  final VoidCallback? onRemove;
 
   @override
   Widget build(BuildContext context) {
@@ -715,24 +720,59 @@ class _Case extends StatelessWidget {
       width: 72,
       child: Column(
         children: [
-          Tooltip(
-            message: tooltip,
-            child: InkWell(
-              onTap: onTap,
-              child: Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(
-                  color: empty ? scheme.surfaceContainerLowest : scheme.surface,
-                  border: Border.all(
-                    color: empty ? scheme.outlineVariant : scheme.outline,
-                    width: 1.5,
+          Stack(
+            children: [
+              // Marge en haut à droite : le × reste dans la zone qui reçoit les appuis.
+              Padding(
+                padding: const EdgeInsets.only(top: 8, right: 8),
+                child: Tooltip(
+                  message: tooltip,
+                  child: InkWell(
+                    onTap: onTap,
+                    child: Container(
+                      width: 56,
+                      height: 56,
+                      decoration: BoxDecoration(
+                        color: empty
+                            ? scheme.surfaceContainerLowest
+                            : scheme.surface,
+                        border: Border.all(
+                          color: empty ? scheme.outlineVariant : scheme.outline,
+                          width: 1.5,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: child,
+                    ),
                   ),
                 ),
-                alignment: Alignment.center,
-                child: child,
               ),
-            ),
+              if (!empty)
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Material(
+                    color: scheme.surfaceContainerHigh,
+                    shape: Border.all(color: scheme.outline),
+                    child: InkWell(
+                      onTap: onRemove,
+                      child: Tooltip(
+                        message: 'Retirer $label',
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Icon(
+                            Icons.close,
+                            size: 16,
+                            color: onRemove == null
+                                ? scheme.onSurfaceVariant
+                                : scheme.error,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
           const SizedBox(height: 4),
           Text(

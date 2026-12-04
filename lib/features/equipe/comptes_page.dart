@@ -1,7 +1,4 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:flutter/foundation.dart';
-import 'package:google_sign_in/google_sign_in.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
@@ -11,18 +8,12 @@ import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
-import '../../core/update/release.dart';
-import '../reglages/cle_claude_dialog.dart';
-import '../reglages/depot_ia_dialog.dart';
-import '../reglages/membres_dialog.dart';
+import '../reglages/menu_compte.dart';
 import 'poireau_page.dart';
 
 /// Comptes suivis, et leurs poireaux regroupés par équipe.
 class ComptesPage extends StatefulWidget {
-  const ComptesPage({super.key, required this.isAdmin});
-
-  /// Administrateur : gère les membres ; dépôt d'IA par défaut Leekwars-AIs.
-  final bool isAdmin;
+  const ComptesPage({super.key});
 
   @override
   State<ComptesPage> createState() => _ComptesPageState();
@@ -35,11 +26,6 @@ class _ComptesPageState extends State<ComptesPage> {
   int _essai = 0;
 
   void _retry() => setState(() => _essai++);
-
-  Future<void> _signOut() async {
-    if (!kIsWeb) await GoogleSignIn.instance.signOut();
-    await FirebaseAuth.instance.signOut();
-  }
 
   Future<void> _run(Future<String> Function() action) async {
     _busy.value = true;
@@ -142,63 +128,7 @@ class _ComptesPageState extends State<ComptesPage> {
                   : const Icon(Icons.sync),
             ),
           ),
-          PopupMenuButton<String>(
-            onSelected: (v) => switch (v) {
-              'cle' => showCleClaudeDialog(context),
-              'depot' => showDepotIaDialog(context, isAdmin: widget.isAdmin),
-              'membres' => showMembresDialog(context),
-              'apk' => openApkDownload(),
-              _ => _signOut(),
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(
-                value: 'cle',
-                child: ListTile(
-                  leading: Icon(Icons.key),
-                  title: Text('Ma clé API Claude'),
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'depot',
-                child: ListTile(
-                  leading: Icon(Icons.source_outlined),
-                  title: Text("Mon dépôt d'IA"),
-                ),
-              ),
-              if (widget.isAdmin)
-                const PopupMenuItem(
-                  value: 'membres',
-                  child: ListTile(
-                    leading: Icon(Icons.group),
-                    title: Text('Membres'),
-                  ),
-                ),
-              if (canOfferApkDownload)
-                const PopupMenuItem(
-                  value: 'apk',
-                  child: ListTile(
-                    leading: Icon(Icons.android),
-                    title: Text("Télécharger l'app Android"),
-                  ),
-                ),
-              PopupMenuItem(
-                enabled: false,
-                child: ListTile(
-                  leading: const Icon(Icons.info_outline),
-                  title: Text(versionLabel),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'sortie',
-                child: ListTile(
-                  leading: const Icon(Icons.logout),
-                  title: Text(
-                    'Se déconnecter (${FirebaseAuth.instance.currentUser?.email ?? ''})',
-                  ),
-                ),
-              ),
-            ],
-          ),
+          const MenuCompte(),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(

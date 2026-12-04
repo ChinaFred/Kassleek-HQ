@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/etats.dart';
 import '../../core/server.dart';
+import '../reglages/menu_compte.dart';
 
 /// Redéploiement des IA du dépôt d'IA de l'utilisateur : état (déployé / en attente), lancement, suivi des runs.
 class DeploiementPage extends StatefulWidget {
@@ -119,6 +120,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
             icon: const Icon(Icons.refresh),
             onPressed: _load,
           ),
+          const MenuCompte(),
         ],
       ),
       body: ValueListenableBuilder(

@@ -14,6 +14,7 @@ import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
 import 'item_detail.dart';
 import 'reglages_ia.dart';
+import '../reglages/menu_compte.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
 class PoireauPage extends StatefulWidget {
@@ -300,6 +301,7 @@ class _PoireauPageState extends State<PoireauPage> {
         return Scaffold(
           appBar: AppBar(
             title: Text(l['name'] as String),
+            actions: const [MenuCompte()],
             bottom: PreferredSize(
               preferredSize: const Size.fromHeight(4),
               child: ValueListenableBuilder(

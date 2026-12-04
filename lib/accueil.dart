@@ -11,8 +11,7 @@ import 'features/stats/stats_page.dart';
 /// Un onglet n'est construit qu'à sa première visite (pas d'appel serveur pour un onglet jamais ouvert),
 /// puis garde son état.
 class Accueil extends StatefulWidget {
-  const Accueil({super.key, required this.isAdmin});
-  final bool isAdmin;
+  const Accueil({super.key});
 
   @override
   State<Accueil> createState() => _AccueilState();
@@ -47,7 +46,7 @@ class _AccueilState extends State<Accueil> {
   }
 
   Widget _page(int i) => switch (i) {
-    0 => ComptesPage(isAdmin: widget.isAdmin),
+    0 => const ComptesPage(),
     1 => const CombatsPage(),
     2 => const StatsPage(),
     _ => const DeploiementPage(),

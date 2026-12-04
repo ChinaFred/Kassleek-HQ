@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'indicateurs.dart';
+import '../reglages/menu_compte.dart';
 
 /// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu).
 class CombatsPage extends StatefulWidget {
@@ -139,6 +140,7 @@ class _CombatsPageState extends State<CombatsPage> {
             icon: const Icon(Icons.refresh),
             onPressed: _refresh,
           ),
+          const MenuCompte(),
         ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(4),

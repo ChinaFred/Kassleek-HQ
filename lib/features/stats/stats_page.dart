@@ -10,6 +10,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
 import 'stats.dart';
+import '../reglages/menu_compte.dart';
 
 /// Statistiques : % de victoire et écart au score attendu (pondéré par le talent), selon un critère au choix.
 class StatsPage extends StatefulWidget {
@@ -81,7 +82,10 @@ class _StatsPageState extends State<StatsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Statistiques')),
+      appBar: AppBar(
+        title: const Text('Statistiques'),
+        actions: const [MenuCompte()],
+      ),
       body: StreamBuilder(
         key: ValueKey(_essai),
         stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),

@@ -118,7 +118,7 @@ class AccessGate extends StatelessWidget {
           return const Scaffold(body: EtatChargement());
         }
         if (tokenSnap.data!.claims?['admin'] == true) {
-          return const Accueil(isAdmin: true);
+          return const Accueil();
         }
         final email = (user.email ?? '').toLowerCase();
         return StreamBuilder(
@@ -131,7 +131,7 @@ class AccessGate extends StatelessWidget {
               return const Scaffold(body: EtatChargement());
             }
             if (snap.data!.exists && user.emailVerified) {
-              return const Accueil(isAdmin: false);
+              return const Accueil();
             }
             return _Message(
               'Accès non autorisé pour $email. Demande à l\'administrateur de t\'inviter.',

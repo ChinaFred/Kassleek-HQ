@@ -115,7 +115,7 @@ ouvert, aucune purge. Pas de bouton « Appliquer » : l'éleveur applique lui-m�
 | J8 | Indicateurs de combat (sans Claude) | Voir sur chaque combat et sur les 50 derniers d'une version où le poireau perd : dégâts, soins, PT non dépensés, PV de l'adversaire à la défaite, tour de mort | livré, à valider |
 | J9 | Recommandations et chat | Bouton sous Caractéristiques : 3 conseils au plus (capital, arme, puce) vérifiés par le serveur, puis fil de questions en bulles (bot à gauche) ; « Recommander » retiré de Stats | livré, à valider |
 | J10 | Achat in-app | Acheter en habs une arme ou une puce recommandée ou consultée (`market/buy-habs-quantity`, session), avec confirmation | livré, à valider |
-| J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | à faire |
+| J11 | Profil et speechs | Lire les poids du livre `*_Book.ts` et les répliques de `Speeches.ts`, les modifier dans l'app (lignes, texte thématique de x lignes) ; la demande devient une issue dans le dépôt d'IA | livré, à valider |
 | J13 | Combats de test | Lancer des combats de test (bots, scénarios, poireau de test avec un capital ou un équipement proposé) et comparer leurs indicateurs ; étude : `docs/etude-combats-test.md` | à étudier |
 | J12 | Revue des 50 combats | Revue par Claude sur le modèle du stratège de Leekwars-AIs (ressources, choix, chaîne d'actions), depuis la fiche et l'écran Combats ; peut mener à un ticket IA ou profil | à faire |
 
@@ -172,3 +172,17 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
 - App : bouton « Acheter · N habs » avec confirmation dans la fiche d'un objet ouverte depuis la fiche du poireau,
   « Acheter une arme/puce… » dans le choix d'équipement (objets au niveau du poireau, prix en rouge si les habs
   manquent), et sur une cible « à acheter » du fil de recommandations actif.
+
+## Notes J11
+
+- Fiche du poireau › « Profil et répliques de l'IA » (lecture au premier dépliage) : `leekAiSettings` lit dans le dépôt
+  d'IA de l'éleveur le livre `src/Main/<Poireau>_Book.ts` (nom le plus proche, comme `recommend`), `WeightLevels.ts` et
+  `Speeches.ts` ; parseurs purs dans `functions/src/aiSource.ts` (tests `functions/test/aiSource.test.js`). Une forme
+  inattendue rend une liste vide ou un tableau absent, jamais une valeur inventée.
+- Profil : un menu de niveaux nommés par poids (sens du niveau en info-bulle). Répliques : récit du poireau
+  (`lifeLinesOf`) et tableaux communs (salutations, début, dégâts, pas de tir, adversaire mort), signalés comme partagés ;
+  ajouter, modifier, supprimer une ligne ; « Texte thématique… » : `themedSpeech` (poste `speechs-poireau`, 1 à 30
+  lignes, thème par défaut : nom du poireau et répliques existantes), à ajouter ou à mettre à la place, rien d'enregistré.
+- « Demander ce changement » : `requestAiChange` revérifie contre le dépôt relu, ouvre une issue (avant/après des poids
+  avec le sens des niveaux, ou lignes ajoutées/retirées et tableau final à coller), 20 par jour ; trace `aiRequests`
+  (lecture : propriétaire). Les @ sont neutralisés hors du bloc de code. Le jeton doit avoir Issues en écriture.

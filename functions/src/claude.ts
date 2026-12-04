@@ -14,9 +14,10 @@ const DAILY_CAP = 100;
  * - decryptage-stats : « Décrypter avec Claude » (écran Statistiques) ;
  * - recommandations : configuration et speechs (fonction `recommend`, sans point d'entrée dans l'app depuis J9) ;
  * - recommandations-poireau : bouton « Recommandations » de la fiche du poireau, premier appel d'un fil ;
- * - chat-poireau : question posée dans un fil de recommandations.
+ * - chat-poireau : question posée dans un fil de recommandations ;
+ * - speechs-poireau : texte thématique de répliques (fiche du poireau › Répliques, J11).
  */
-export const COST_ITEMS = ["decryptage-stats", "recommandations", "recommandations-poireau", "chat-poireau"] as const;
+export const COST_ITEMS = ["decryptage-stats", "recommandations", "recommandations-poireau", "chat-poireau", "speechs-poireau"] as const;
 export type CostItem = (typeof COST_ITEMS)[number];
 /** Taille maximale des données envoyées au modèle, en caractères. */
 const MAX_INPUT = 40_000;

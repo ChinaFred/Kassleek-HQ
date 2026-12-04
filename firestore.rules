@@ -18,6 +18,8 @@ service cloud.firestore {
     match /fights/{id} { allow read: if mine(); }
     match /analyses/{id} { allow read: if mine(); }
     match /recommendations/{id} { allow read: if mine(); }
+    // Demandes de changement de profil ou de répliques (J11), ouvertes en issue dans le dépôt d'IA.
+    match /aiRequests/{id} { allow read: if mine(); }
     // Fils de recommandations (J9) : le propriétaire lit le fil et ses bulles ; seules les Functions écrivent.
     match /advice/{id} {
       allow read: if mine();

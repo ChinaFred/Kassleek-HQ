@@ -13,6 +13,7 @@ import '../combats/indicateurs.dart';
 import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
 import 'item_detail.dart';
+import 'reglages_ia.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
 class PoireauPage extends StatefulWidget {
@@ -326,6 +327,8 @@ class _PoireauPageState extends State<PoireauPage> {
                   Caracteristiques(leek: l, columns: wide ? 4 : 2),
                   const SizedBox(height: 16),
                   RecommandationsPoireau(leek: l),
+                  const SizedBox(height: 16),
+                  ReglagesIa(leek: l),
                 ];
                 final right = [
                   if (invError != null)

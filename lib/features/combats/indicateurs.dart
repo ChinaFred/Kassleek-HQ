@@ -87,6 +87,17 @@ class AnalyseCombat extends StatelessWidget {
   );
 }
 
+/// Ouvre la page d'analyse des 50 derniers combats d'un poireau (fiche du poireau, écran Combats).
+void ouvrirAnalyse(
+  BuildContext context, {
+  required int leekId,
+  required String leekName,
+}) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => _AnalysePage(leekId: leekId, leekName: leekName),
+  ),
+);
+
 /// Bouton « Analyser les 50 derniers combats » d'un poireau : ouvre l'analyse (choix de la version, agrégat).
 /// `compact` : icône seule (liste des poireaux de l'écran Combats).
 class AnalyseBouton extends StatelessWidget {
@@ -100,11 +111,8 @@ class AnalyseBouton extends StatelessWidget {
   final String leekName;
   final bool compact;
 
-  void _open(BuildContext context) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => _AnalysePage(leekId: leekId, leekName: leekName),
-    ),
-  );
+  void _open(BuildContext context) =>
+      ouvrirAnalyse(context, leekId: leekId, leekName: leekName);
 
   @override
   Widget build(BuildContext context) => compact
@@ -267,6 +275,8 @@ List<String> constats(Map r) {
   final losses = (r['losses'] as Map?) ?? const {};
   final nW = (wins['n'] as num?)?.toInt() ?? 0;
   final nL = (losses['n'] as num?)?.toInt() ?? 0;
+  final draws = (r['draws'] as Map?) ?? const {};
+  final nD = (draws['n'] as num?)?.toInt() ?? 0;
   num? med(Map side, String k) =>
       ((side['metrics'] as Map?)?[k] as Map?)?['median'] as num?;
   String ech(int n) => n < 20
@@ -276,8 +286,11 @@ List<String> constats(Map r) {
   final total = (r['total'] as num?)?.toInt() ?? 0;
   final win = (r['win'] as num?)?.toInt() ?? 0;
   if (total > 0) {
+    final draw = (r['draw'] as num?)?.toInt() ?? 0;
+    final loss = (r['loss'] as num?)?.toInt() ?? 0;
     out.add(
-      '${(100 * win / total).round()} % de victoires sur $total combats.',
+      '${(100 * win / total).round()} % de victoires sur $total combats'
+      '${draw > 0 ? ' ($win victoires, $draw nul${draw > 1 ? 's' : ''}, $loss défaites)' : ''}.',
     );
   }
   final noDetail = (r['noDetail'] as num?)?.toInt() ?? 0;
@@ -312,17 +325,20 @@ List<String> constats(Map r) {
     ('dmgIn', 'Dégâts reçus'),
     ('healIn', 'Soins reçus'),
   ]) {
-    final w = med(wins, k), l = med(losses, k);
+    final w = med(wins, k), l = med(losses, k), d = med(draws, k);
     if (w != null && l != null && nW > 0 && nL > 0) {
       out.add(
-        '$label : ${nombre(w)} dans une victoire, ${nombre(l)} dans une défaite, en général.',
+        '$label : ${nombre(w)} dans une victoire, '
+        '${d != null && nD > 0 ? '${nombre(d)} dans un nul, ' : ''}${nombre(l)} dans une défaite, en général.',
       );
     }
   }
   final tpW = med(wins, 'tpAvg'), tpL = med(losses, 'tpAvg');
+  final tpD = nD > 0 ? med(draws, 'tpAvg') : null;
   if (tpW != null && tpL != null) {
     out.add(
-      'PT dépensés par tour : ${nombre(tpW)} dans une victoire, ${nombre(tpL)} dans une défaite, en général.',
+      'PT dépensés par tour : ${nombre(tpW)} dans une victoire, '
+      '${tpD != null ? '${nombre(tpD)} dans un nul, ' : ''}${nombre(tpL)} dans une défaite, en général.',
     );
   }
   final under = med(losses, 'tpUnderPct') ?? med(wins, 'tpUnderPct');
@@ -354,6 +370,8 @@ class AgregatCarte extends StatelessWidget {
     final total = (r['total'] as num?)?.toInt() ?? 0;
     final wins = (r['wins'] as Map?) ?? const {};
     final losses = (r['losses'] as Map?) ?? const {};
+    final draws = (r['draws'] as Map?) ?? const {};
+    final withDraws = ((draws['n'] as num?) ?? 0) > 0;
     num? med(Map side, String k) =>
         ((side['metrics'] as Map?)?[k] as Map?)?['median'] as num?;
     TableRow row(List<String> cells, {bool head = false}) => TableRow(
@@ -369,8 +387,10 @@ class AgregatCarte extends StatelessWidget {
                       fontWeight: FontWeight.bold,
                       color: i == 1
                           ? lw.winText
-                          : i == 2
+                          : i == cells.length - 1
                           ? lw.lossText
+                          : i > 0
+                          ? lw.draw
                           : null,
                     )
                   : null,
@@ -411,13 +431,17 @@ class AgregatCarte extends StatelessWidget {
                 row([
                   '',
                   'Victoire (${wins['n'] ?? 0})',
+                  if (withDraws) 'Nul (${draws['n']})',
                   'Défaite (${losses['n'] ?? 0})',
                 ], head: true),
                 for (final e in _metricLabels.entries)
-                  if (med(wins, e.key) != null || med(losses, e.key) != null)
+                  if (med(wins, e.key) != null ||
+                      med(losses, e.key) != null ||
+                      (withDraws && med(draws, e.key) != null))
                     row([
                       e.value,
                       nombre(med(wins, e.key)),
+                      if (withDraws) nombre(med(draws, e.key)),
                       nombre(med(losses, e.key)),
                     ]),
               ],

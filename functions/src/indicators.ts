@@ -290,7 +290,7 @@ const METRICS: Record<string, (l: LeekIndicators, f: FightIndicators) => number 
  */
 export function aggregate(fights: { result: string | null; indicators?: FightIndicators | null }[], name: string) {
   const count = { total: fights.length, win: 0, draw: 0, loss: 0, noDetail: 0, turnLimit: 0 };
-  const rows: Record<"win" | "loss", { l: LeekIndicators; f: FightIndicators }[]> = { win: [], loss: [] };
+  const rows: Record<"win" | "draw" | "loss", { l: LeekIndicators; f: FightIndicators }[]> = { win: [], draw: [], loss: [] };
   for (const f of fights) {
     if (f.result === "win") count.win++;
     else if (f.result === "loss") count.loss++;
@@ -298,11 +298,11 @@ export function aggregate(fights: { result: string | null; indicators?: FightInd
     const l = f.indicators?.leeks?.find((x) => x.name === name);
     if (!f.indicators || !l) { count.noDetail++; continue; }
     if (f.indicators.turnLimit) count.turnLimit++;
-    if (f.result === "win" || f.result === "loss") rows[f.result].push({ l, f: f.indicators });
+    if (f.result === "win" || f.result === "draw" || f.result === "loss") rows[f.result].push({ l, f: f.indicators });
   }
   const side = (r: { l: LeekIndicators; f: FightIndicators }[]) => ({
     n: r.length,
     metrics: Object.fromEntries(Object.entries(METRICS).map(([k, get]) => [k, stat(r.map(({ l, f }) => get(l, f)))])),
   });
-  return { ...count, wins: side(rows.win), losses: side(rows.loss) };
+  return { ...count, wins: side(rows.win), draws: side(rows.draw), losses: side(rows.loss) };
 }

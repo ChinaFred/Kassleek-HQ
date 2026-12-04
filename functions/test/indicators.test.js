@@ -86,5 +86,7 @@ test("agrégat : échantillons, médianes, combats sans détail", () => {
   assert.deepEqual(a.losses.metrics.dmgOut, { n: 3, median: 200, mean: 200 });
   assert.deepEqual(a.losses.metrics.tpAvg, { n: 2, median: 7, mean: 7 });
   assert.equal(a.wins.n, 0);
+  assert.equal(a.draws.n, 1); // le nul a ses propres médianes
+  assert.deepEqual(a.draws.metrics.dmgOut, { n: 1, median: 1, mean: 1 });
   assert.deepEqual(a.wins.metrics.dmgOut, { n: 0, median: null, mean: null });
 });

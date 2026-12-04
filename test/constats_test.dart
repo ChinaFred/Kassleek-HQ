@@ -19,6 +19,7 @@ void main() {
       'noDetail': 3,
       'turnLimit': 0,
       'wins': side(28, {'dmgOut': 900, 'tpAvg': 12}),
+      'draws': side(2, {'dmgOut': 750, 'tpAvg': 11}),
       'losses': side(17, {
         'enemyLifePct': 15,
         'deathTurn': 9,
@@ -27,7 +28,10 @@ void main() {
         'tpUnderPct': 40,
       }),
     });
-    expect(c.first, '60 % de victoires sur 50 combats.');
+    expect(
+      c.first,
+      '60 % de victoires sur 50 combats (30 victoires, 2 nuls, 18 défaites).',
+    );
     expect(c.any((s) => s.startsWith('3 combats sans détail')), isTrue);
     expect(
       c.any(
@@ -42,13 +46,13 @@ void main() {
     expect(
       c,
       contains(
-        'Dégâts infligés : 900 dans une victoire, 600 dans une défaite, en général.',
+        'Dégâts infligés : 900 dans une victoire, 750 dans un nul, 600 dans une défaite, en général.',
       ),
     );
     expect(
       c,
       contains(
-        'PT dépensés par tour : 12 dans une victoire, 11,5 dans une défaite, en général.',
+        'PT dépensés par tour : 12 dans une victoire, 11 dans un nul, 11,5 dans une défaite, en général.',
       ),
     );
     expect(c.any((s) => s.contains('40 % de ses tours')), isTrue);

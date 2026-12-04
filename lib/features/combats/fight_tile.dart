@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/items.dart';
 import '../../core/theme.dart';
@@ -77,11 +78,31 @@ class FightTile extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (done && f['id'] != null)
+                  IconButton(
+                    tooltip: 'Voir le combat sur Leek Wars',
+                    icon: const Icon(Icons.videocam_outlined),
+                    onPressed: () => openFight(context, f['id']),
+                  ),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Ouvre la page du combat sur leekwars.com (navigateur ou onglet).
+Future<void> openFight(BuildContext context, Object id) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final ok = await launchUrl(
+    Uri.parse('https://leekwars.com/fight/$id'),
+    mode: LaunchMode.externalApplication,
+  );
+  if (!ok) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Impossible d\'ouvrir le combat.')),
     );
   }
 }

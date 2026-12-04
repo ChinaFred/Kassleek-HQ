@@ -162,10 +162,11 @@ class _CombatsPageState extends State<CombatsPage> {
           if (!leekSnap.hasData) {
             return const EtatChargement(message: 'Chargement des poireaux…');
           }
+          // Du plus haut niveau au plus petit (le regroupement par compte se fait ensuite).
           final leeks = leekSnap.data!.docs.map((d) => d.data()).toList()
             ..sort(
-              (a, b) => '${a['farmerName']}${a['name']}'.compareTo(
-                '${b['farmerName']}${b['name']}',
+              (a, b) => ((b['level'] as int?) ?? 0).compareTo(
+                (a['level'] as int?) ?? 0,
               ),
             );
           if (leeks.isEmpty) {

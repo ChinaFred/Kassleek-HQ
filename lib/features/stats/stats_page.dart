@@ -68,10 +68,10 @@ class _StatsPageState extends State<StatsPage> {
       },
       'weapon' =>
         (f) => ((us(f)?['equipment'] as Map?)?['weapons'] as List?)?.map(
-          (i) => (cat['weapon_$i'] as Map?)?['name'] ?? '#$i',
+          (i) => itemLabel(cat['weapon_$i'] as Map?, i),
         ),
       'chip' => (f) => ((us(f)?['equipment'] as Map?)?['chips'] as List?)?.map(
-        (i) => (cat['chip_$i'] as Map?)?['name'] ?? '#$i',
+        (i) => itemLabel(cat['chip_$i'] as Map?, i),
       ),
       'type' => (f) => _types[f['type']] ?? 'type ${f['type']}',
       'week' => (f) => _week(f['date']),

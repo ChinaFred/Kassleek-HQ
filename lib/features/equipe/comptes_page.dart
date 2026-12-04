@@ -477,11 +477,12 @@ class _Inventaire extends StatelessWidget {
                         final c = cat['${kind}_${it['template']}'] as Map?;
                         final name =
                             c?['name'] as String? ?? '#${it['template']}';
+                        final label = itemLabel(c, it['template']);
                         final q = it['quantity'] as int? ?? 1;
                         return Chip(
                           avatar: ItemImage(kind: kind, name: name, size: 24),
                           label: Text(
-                            '$name${q > 1 ? ' ×$q' : ''}${c?['level'] == null ? '' : ' · niv ${c!['level']}'}',
+                            '$label${q > 1 ? ' ×$q' : ''}${c?['level'] == null ? '' : ' · niv ${c!['level']}'}',
                           ),
                         );
                       },

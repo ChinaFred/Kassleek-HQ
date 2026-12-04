@@ -19,7 +19,8 @@ export const lwImage = onRequest({ invoker: "public", maxInstances: 5, memory: "
     const r = await fetch(`https://leekwars.com/image/${m[1]}`, { signal: AbortSignal.timeout(10_000) });
     const type = r.headers.get("content-type") ?? "";
     if (!r.ok || !type.startsWith("image/")) {
-      res.set("Cache-Control", "public, max-age=3600").status(404).send("Not found");
+      // Pas de cache sur un échec : un refus passager de Leek Wars ne doit pas masquer l'image pendant une heure.
+      res.set("Cache-Control", "no-store").status(404).send("Not found");
       return;
     }
     const body = Buffer.from(await r.arrayBuffer());
@@ -30,6 +31,6 @@ export const lwImage = onRequest({ invoker: "public", maxInstances: 5, memory: "
     res.set("Content-Type", type).set("Cache-Control", "public, max-age=604800, s-maxage=2592000").send(body);
   } catch (e) {
     console.error("Relais d'image échoué", m[1], e);
-    res.status(502).send("Bad gateway");
+    res.set("Cache-Control", "no-store").status(502).send("Bad gateway");
   }
 });

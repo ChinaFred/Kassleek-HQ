@@ -257,11 +257,18 @@ const MAX_REPAIR = 300;
 export async function repairVersions(adminUid: string, pubs: Publication[], names: Map<number, string>) {
   const db = getFirestore();
   const since = Date.now() / 1000 - 2 * 86400;
-  const snap = await db.collection("fights").where("ownerUid", "==", adminUid).select("aiVersion", "farmerId", "date").get();
-  const todo = snap.docs.filter((d) => {
+  // Lecture de tous les combats (1 400 lectures) tant que la reprise des anciens n'est pas finie, puis des 2 derniers jours seulement.
+  const mark = db.doc("config/versionsRepair");
+  const full = !(await mark.get()).get("done");
+  const snap = full
+    ? await db.collection("fights").where("ownerUid", "==", adminUid).select("aiVersion", "farmerId", "date", "ownerUid").get()
+    : await db.collection("fights").where("date", ">=", since).select("aiVersion", "farmerId", "date", "ownerUid").get();
+  const all = snap.docs.filter((d) => {
     const from = d.get("aiVersion.from");
-    return !from || (from === "publication" && Number(d.get("date")) >= since);
-  }).slice(0, MAX_REPAIR);
+    return d.get("ownerUid") === adminUid && (!from || (from === "publication" && Number(d.get("date")) >= since));
+  });
+  const todo = all.slice(0, MAX_REPAIR);
+  if (full && all.length <= MAX_REPAIR) await mark.set({ done: true, at: Date.now() });
   let changed = 0;
   for (const d of todo) {
     try {

@@ -298,3 +298,11 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   `deployStatus` ; sans ce fichier, le commit seul.
 - Web : polices et ressources (`otf`, `ttf`, `bin`, `frag`) en `no-cache`, pour que les nouvelles icônes s'affichent
   dès la mise à jour.
+
+## Adresse kassleek.web.app (2026-12-05)
+
+- Second site Hosting `kassleek` (créé par l'éleveur dans la console) : `firebase.json` publie la même app sur
+  `leekwars-ais-prod` et `kassleek`, avec les mêmes réécritures (`/lwimg/**`, `/api/export`). L'ancien site continue de
+  servir l'APK et ses manifestes (`hostingUrl` des APK déjà installés).
+- `repairVersions` ne relit tous les combats que jusqu'à la fin de la reprise des anciens (`config/versionsRepair.done`),
+  puis seulement ceux des 2 derniers jours.

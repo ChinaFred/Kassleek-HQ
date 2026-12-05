@@ -318,7 +318,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   nouvel essai) règle le scénario HQ du compte (un par type, id dans `accounts.testScenarios`), joue les combats l'un
   après l'autre, range chacun dans `testFights/{id}` (résumé, indicateurs, rapport du journal, version de l'IA) et met
   le bilan à jour : V/N/D, coupures (`COUPURE` ou interruption du jeu), erreurs de l'IA, opérations par tour (max,
-  `data.ops` divisé par les tours joués). Arrêt à 480 s (« Temps écoulé ») ou au premier refus de Leek Wars : les combats
+  `data.ops` divisé par les tours joués). Arrêt à 390 s (« Temps écoulé ») ou au premier refus de Leek Wars : les combats
   joués restent.
 - Page de série (`TestSeriesPage`) : progression, bilan, combats (appui : analyse du combat, `analyzeFight` avec
   `test: true`), « Lancer les N restants », « Relancer la même série ». Fiche du poireau : ligne « Combats de test ».
@@ -342,3 +342,6 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   cible), consigne : aucun groupe sous 20 combats commenté. Même poste de coût (`decryptage-stats`), même plafond,
   même confirmation ; rangés dans `analyses` (même `scope`, plus `filters` et `constats`). Un ancien décryptage
   (texte) s'affiche « Ancien décryptage : relance-le » ; une app ancienne qui envoie `tables` reçoit « Mets l'app à jour ».
+- 5 décembre : l'archive Git des combats (`LWGarden/Data/fights`, workflow « Archive des combats ») quitte le dépôt d'IA ;
+  le workflow « Import des combats » de HQ est retiré. HQ archive seul (`archive.ts`) ; le dépôt d'IA lit une copie
+  (`HqCopy.py`). Garden ne sert plus qu'au déploiement (`Garden.py push`, `publications.json`).

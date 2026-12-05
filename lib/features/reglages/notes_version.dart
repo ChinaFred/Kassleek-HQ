@@ -7,10 +7,12 @@ import '../../core/update/release.dart';
 /// Une note de version : build, date (AAAA-MM-JJ) et ce qui change, en une ou deux phrases.
 typedef NoteVersion = ({int build, String date, String text});
 
-/// Notes intégrées au build (`APP_RELEASE_NOTES`), de la plus récente à la plus ancienne ; vide si absentes ou illisibles.
-List<NoteVersion> notesVersion([String brut = appReleaseNotes]) {
-  if (brut.isEmpty) return const [];
+/// Notes intégrées au build (`APP_RELEASE_NOTES`, JSON en base64), de la plus récente à la plus ancienne ; vide si
+/// absentes ou illisibles.
+List<NoteVersion> notesVersion([String base64Json = appReleaseNotes]) {
+  if (base64Json.isEmpty) return const [];
   try {
+    final brut = utf8.decode(base64Decode(base64Json));
     return [
       for (final n in jsonDecode(brut) as List)
         if (n is Map && n['build'] is int && n['text'] is String)

@@ -189,7 +189,7 @@ jobs:
           jq -n --arg api "$api" --arg app "$appId" --arg web "$web" \
             --arg build "$(git rev-list --count HEAD)" --arg commit "$GITHUB_SHA" \
             --arg version "$(sed -nE 's/^version: *([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' pubspec.yaml)" \
-            --arg notes "$(tool/release_notes.sh 5 || echo '[]')" \
+            --arg notes "$(tool/release_notes.sh 5 --base64 || true)" \
             '{FIREBASE_ANDROID_API_KEY: $api, FIREBASE_ANDROID_APP_ID: $app, GOOGLE_SERVER_CLIENT_ID: $web,
               APP_BUILD: $build, APP_COMMIT: $commit, APP_VERSION: $version, APP_RELEASE_NOTES: $notes}' > "$RUNNER_TEMP/defines.json"
 

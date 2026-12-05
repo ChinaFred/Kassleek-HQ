@@ -9,13 +9,15 @@ import { loadRaw } from "./rawStore";
  * Export en lecture seule des combats rangés des comptes de l'administrateur (`config/admin`, écrit par le workflow),
  * pour la session de développement de son IA (banc de rejeu, analyses) : jamais ceux des autres membres. Adresse : `https://leekwars-ais-prod.web.app/api/export` (réécriture Hosting). Jeton fixe `EXPORT_TOKEN`
  * (Secret Manager, créé par le workflow de déploiement) en `Authorization: Bearer`. Requêtes (GET) :
- * - `?list=1[&since=<date unix>][&version=<N>][&after=<id>]` : combats rangés (id, date, type, contexte, fermiers dont le
- *   journal est rangé, version), du plus ancien au plus récent, par pages de 2 000 lus ; `next` : id à passer en `after` pour la
+ * - `?list=1[&since=<date unix>][&version=<N>][&after=<id>][&tests=0|only]` : combats rangés (id, date, type, contexte, fermiers
+ *   dont le journal est rangé, version, `test` : combat de test), du plus ancien au plus récent ; `tests=0` écarte les combats de
+ *   test, `tests=only` ne garde qu'eux ; par pages de 2 000 lus ; `next` : id à passer en `after` pour la
  *   page suivante (absent sur la dernière) ;
  * - `?fights=<id>,<id>…` (5 au plus) : par combat, `fight` (`fight/get`) et `logs` (`{fermier: fight/get-logs}`) tels que
  *   Leek Wars les rend, `meta`, la version, et `folders` : les dossiers de l'archive Garden (`<id>`, puis `<id>--<fermier>` pour
  *   un second de nos comptes), chacun avec `logs` (contenu de `logs.json`) et `meta` (contenu de `meta.json`). Le détail est
- *   celui de la première lecture (`fetched_at`) : talents et vues de ce moment-là ;
+ *   celui de la première lecture (`fetched_at`) : talents et vues de ce moment-là. Un combat de test porte `test: true`, aussi
+ *   dans `meta` et dans le `meta` de chaque dossier ;
  * - `?publications=1` : publications (champs de `publications.json`).
  * Réponse JSON, compressée si le client l'accepte.
  */
@@ -66,6 +68,7 @@ export const exportFights = onRequest(
       } else if (req.query.list) {
         const since = Number(req.query.since ?? 0) || 0;
         const wanted = req.query.version != null ? Number(req.query.version) : null;
+        const tests = String(req.query.tests ?? "");
         let query = db.collection("fightRaw").where("date", ">=", since).orderBy("date");
         const after = Number(req.query.after);
         if (Number.isInteger(after) && after > 0) {
@@ -76,14 +79,18 @@ export const exportFights = onRequest(
           }
           query = query.startAfter(cursor);
         }
-        const snap = await query.limit(MAX_LIST).select("id", "date", "type", "context", "logsFarmers").get();
+        const snap = await query.limit(MAX_LIST).select("id", "date", "type", "context", "logsFarmers", "test", "testInfo").get();
         const summaries = snap.empty ? [] : await db.getAll(...snap.docs.map((d) => db.doc(`fights/${d.id}`)), { fieldMask: ["aiVersion", "ownerUid"] });
         const fights = snap.docs.map((d, i) => ({
           id: d.get("id"), date: d.get("date"), type: d.get("type"), context: d.get("context"),
           logsFarmers: ((d.get("logsFarmers") ?? []) as number[]).filter((f) => names.has(f)),
-          version: versionOf(summaries[i]?.get("aiVersion")), owner: summaries[i]?.get("ownerUid"),
+          // Combat de test : pas de résumé dans `fights`, version et propriétaire lus dans sa marque.
+          version: versionOf(summaries[i]?.get("aiVersion") ?? d.get("testInfo")?.aiVersion),
+          owner: summaries[i]?.get("ownerUid") ?? d.get("testInfo")?.ownerUid,
+          test: d.get("test") === true,
         }))
           .filter((f) => f.owner === adminUid || f.logsFarmers.length > 0)
+          .filter((f) => (tests === "0" ? !f.test : tests === "only" ? f.test : true))
           .filter((f) => wanted == null || f.version?.number === wanted)
           .map(({ owner, ...f }) => f);
         const more = snap.size === MAX_LIST;
@@ -98,25 +105,27 @@ export const exportFights = onRequest(
         for (const id of ids) {
           const [raw, summary] = await Promise.all([loadRaw(id), db.doc(`fights/${id}`).get()]);
           const farmers = Object.keys(raw?.logs ?? {}).map(Number).filter((f) => names.has(f));
-          if (!raw || (summary.get("ownerUid") !== adminUid && !farmers.length)) {
+          const owner = summary.get("ownerUid") ?? raw?.testInfo?.ownerUid;
+          if (!raw || (owner !== adminUid && !farmers.length)) {
             fights.push({ id, missing: true });
             continue;
           }
           // Dossiers de l'archive Garden : le fermier du résumé d'abord, puis les autres en `<id>--<fermier>`.
-          const main = Number(summary.get("farmerId"));
+          const main = Number(summary.get("farmerId") ?? raw.testInfo?.farmerId);
+          const test = raw.test ? { test: true } : {};
           const order = [...farmers].sort((a, b) => Number(b === main) - Number(a === main));
           const fetchedAt = raw.savedAt ? Math.floor(Date.parse(raw.savedAt) / 1000) : null;
           const folders = order.map((f, i) => ({
             folder: i === 0 ? String(id) : `${id}--${f}`, logs: raw.logs[String(f)],
-            meta: { fight_id: id, date: raw.fight?.date ?? null, account: names.get(f) ?? null, farmer_id: f, fetched_at: fetchedAt, logs_status: "ok" },
+            meta: { fight_id: id, date: raw.fight?.date ?? null, account: names.get(f) ?? null, farmer_id: f, fetched_at: fetchedAt, logs_status: "ok", ...test },
           }));
           fights.push({
             id, fight: raw.fight, logs: Object.fromEntries(farmers.map((f) => [String(f), raw.logs[String(f)]])), folders,
             meta: {
               fight_id: id, date: raw.fight?.date ?? null, farmer_ids: farmers, accounts: farmers.map((f) => names.get(f) ?? null),
-              fetched_at: raw.savedAt, logs_status: farmers.length ? "ok" : "absent",
+              fetched_at: raw.savedAt, logs_status: farmers.length ? "ok" : "absent", ...test,
             },
-            version: versionOf(summary.get("aiVersion")),
+            version: versionOf(summary.get("aiVersion") ?? raw.testInfo?.aiVersion), ...test,
           });
         }
         body = { fights };

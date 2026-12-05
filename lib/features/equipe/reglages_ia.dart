@@ -768,41 +768,67 @@ class _RepliquesState extends State<_Repliques> {
             'Ce tableau est dit par plusieurs poireaux : un changement les touche tous.',
             style: TextStyle(color: scheme.error, fontSize: 12),
           ),
-        for (final (i, l) in lines.indexed)
-          ListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            title: Text(
-              l,
-              style: original.contains(l)
-                  ? null
-                  : TextStyle(color: scheme.primary),
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                IconButton(
-                  tooltip: 'Modifier',
-                  icon: const Icon(Icons.edit_outlined, size: 18),
-                  onPressed: _busy
-                      ? null
-                      : () async {
-                          final v = await _editLine(l);
-                          if (v != null && v.isNotEmpty) {
-                            _set([...lines]..[i] = v);
-                          }
-                        },
+        // Glisser la poignée (doigt ou souris) change l'ordre : il compte pour un récit, dit dans l'ordre.
+        ReorderableListView(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          buildDefaultDragHandles: false,
+          onReorderItem: (from, to) {
+            if (_busy) return;
+            final next = [...lines];
+            next.insert(to, next.removeAt(from));
+            _set(next);
+          },
+          children: [
+            for (final (i, l) in lines.indexed)
+              ListTile(
+                key: ValueKey('$i|$l'),
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: ReorderableDragStartListener(
+                  index: i,
+                  enabled: !_busy,
+                  child: Tooltip(
+                    message: 'Glisser pour déplacer',
+                    child: Icon(
+                      Icons.drag_indicator,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
                 ),
-                IconButton(
-                  tooltip: 'Supprimer',
-                  icon: const Icon(Icons.delete_outline, size: 18),
-                  onPressed: _busy || lines.length <= 1
+                title: Text(
+                  l,
+                  style: original.contains(l)
                       ? null
-                      : () => _set([...lines]..removeAt(i)),
+                      : TextStyle(color: scheme.primary),
                 ),
-              ],
-            ),
-          ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Modifier',
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      onPressed: _busy
+                          ? null
+                          : () async {
+                              final v = await _editLine(l);
+                              if (v != null && v.isNotEmpty) {
+                                _set([...lines]..[i] = v);
+                              }
+                            },
+                    ),
+                    IconButton(
+                      tooltip: 'Supprimer',
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      onPressed: _busy || lines.length <= 1
+                          ? null
+                          : () => _set([...lines]..removeAt(i)),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
         Wrap(
           spacing: 8,
           runSpacing: 6,

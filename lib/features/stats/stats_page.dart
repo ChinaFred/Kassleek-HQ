@@ -1,18 +1,19 @@
-import '../../core/versions.dart';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/etats.dart';
 import '../../core/items.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
-import 'stats.dart';
 import '../reglages/menu_compte.dart';
+import 'stats.dart';
+import 'stats_cartes.dart';
 
-/// Statistiques : % de victoire et écart au score attendu (pondéré par le talent), selon un critère au choix.
+/// Statistiques en tableau de bord : filtres fixes (poireau, type, période), constats de Claude, puis 7 cartes qui
+/// répondent chacune à une question. Calculs dans `stats.dart`, cartes dans `stats_cartes.dart`.
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -22,61 +23,18 @@ class StatsPage extends StatefulWidget {
 
 class _StatsPageState extends State<StatsPage> {
   final _leek = ValueNotifier<String?>(null); // null = tous les poireaux
-  final _dim = ValueNotifier<String>('leek');
+  final _type = ValueNotifier<int>(0); // solo par défaut
+  final _jours = ValueNotifier<int?>(30); // null = tout
 
   /// Incrémenté par « Réessayer » : recrée le flux Firestore après une erreur.
   int _essai = 0;
 
-  static const _dims = {
-    'leek': 'Poireau',
-    'version': 'Version d\'IA',
-    'gap': 'Écart de niveau',
-    'level': 'Notre niveau (tranches de 10)',
-    'weapon': 'Arme portée',
-    'chip': 'Puce portée',
-    'type': 'Type de combat',
-    'week': 'Semaine',
-  };
-
-  static const _types = {
-    0: 'solo',
-    1: 'fermier',
-    2: 'équipe',
-    3: 'battle royale',
-  };
-
-  Object? Function(Map<String, dynamic>) _key(
-    String dim,
-    Map<String, dynamic> cat,
-  ) {
-    Map? us(Map f) => (f['us'] as List?)?.cast<Map>().firstOrNull;
-    return switch (dim) {
-      // Combat d'équipe ou fermier : compté pour chacun de nos poireaux.
-      'leek' => (f) => (f['us'] as List?)?.map((x) => (x as Map)['name']),
-      'version' => (f) {
-        return versionIa(f['aiVersion'] as Map?);
-      },
-      'gap' => (f) {
-        final a = us(f)?['level'] as num?;
-        final b =
-            (f['them'] as List?)?.cast<Map>().firstOrNull?['level'] as num?;
-        return a == null || b == null ? null : levelGapBucket(b - a);
-      },
-      'level' => (f) {
-        final l = us(f)?['level'] as num?;
-        return l == null ? null : '${(l ~/ 10) * 10}–${(l ~/ 10) * 10 + 9}';
-      },
-      'weapon' =>
-        (f) => ((us(f)?['equipment'] as Map?)?['weapons'] as List?)?.map(
-          (i) => itemLabel(cat['weapon_$i'] as Map?, i),
-        ),
-      'chip' => (f) => ((us(f)?['equipment'] as Map?)?['chips'] as List?)?.map(
-        (i) => itemLabel(cat['chip_$i'] as Map?, i),
-      ),
-      'type' => (f) => _types[f['type']] ?? 'type ${f['type']}',
-      'week' => (f) => _week(f['date']),
-      _ => (f) => null,
-    };
+  @override
+  void dispose() {
+    _leek.dispose();
+    _type.dispose();
+    _jours.dispose();
+    super.dispose();
   }
 
   @override
@@ -105,232 +63,256 @@ class _StatsPageState extends State<StatsPage> {
               .map((d) => d.data())
               .where((f) => f['context'] != 0)
               .toList();
-          if (all.isEmpty) {
-            return const EtatVide(
-              'Aucun combat importé. Lance le workflow « Import des combats » ou des combats depuis l\'app.',
-            );
-          }
-          final leeks =
-              (all
-                    .map(
-                      (f) =>
-                          ((f['us'] as List?)?.cast<Map>().firstOrNull?['name'])
-                              as String?,
-                    )
-                    .whereType<String>()
-                    .toSet()
-                    .toList())
-                ..sort();
-          return ValueListenableBuilder(
-            valueListenable: catalog,
-            builder: (context, cat, _) => ValueListenableBuilder(
-              valueListenable: _leek,
-              builder: (context, leek, _) => ValueListenableBuilder(
-                valueListenable: _dim,
-                builder: (context, dim, _) {
-                  final fights = leek == null
-                      ? all
-                      : all
-                            .where(
-                              (f) =>
-                                  (f['us'] as List?)?.cast<Map>().any(
-                                    (x) => x['name'] == leek,
-                                  ) ??
-                                  false,
-                            )
-                            .toList();
-                  final groups =
-                      groupBy(fights, _key(dim, cat)).entries.toList()..sort(
-                        (a, b) => dim == 'week'
-                            ? b.key.compareTo(a.key) // la plus récente d'abord
-                            : b.value.n.compareTo(a.value.n),
-                      );
-                  final total = groupBy(fights, (_) => 'total')['total'];
-                  return ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      Wrap(
-                        spacing: 16,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          DropdownButton<String?>(
-                            value: leek,
-                            items: [
-                              const DropdownMenuItem(
-                                value: null,
-                                child: Text('Tous les poireaux'),
-                              ),
-                              for (final l in leeks)
-                                DropdownMenuItem(value: l, child: Text(l)),
-                            ],
-                            onChanged: (v) => _leek.value = v,
-                          ),
-                          DropdownButton<String>(
-                            value: dim,
-                            items: [
-                              for (final e in _dims.entries)
-                                DropdownMenuItem(
-                                  value: e.key,
-                                  child: Text('Par ${e.value.toLowerCase()}'),
-                                ),
-                            ],
-                            onChanged: (v) => _dim.value = v ?? 'leek',
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (total != null)
-                        Text(
-                          '${total.n} combats · ${_pct(total.winRate)} de victoires · écart au score attendu ${_delta(total.delta)}',
-                        ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Écart > 0 : meilleur que ce que prédit l\'écart de talent. « fragile » : moins de 20 combats.',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      const SizedBox(height: 8),
-                      _Decryptage(
-                        scope: leek ?? 'Tous les poireaux',
-                        tables: () => {
-                          for (final d in _dims.keys)
-                            _dims[d]!: _rows(groupBy(fights, _key(d, cat))),
-                        },
-                      ),
-                      const SizedBox(height: 8),
-                      SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
-                          columnSpacing: 16,
-                          columns: [
-                            DataColumn(label: Text(_dims[dim]!)),
-                            const DataColumn(
-                              label: Text('Combats'),
-                              numeric: true,
-                            ),
-                            const DataColumn(label: Text('V / N / D')),
-                            const DataColumn(label: Text('% V'), numeric: true),
-                            const DataColumn(
-                              label: Text('Attendu'),
-                              numeric: true,
-                            ),
-                            const DataColumn(
-                              label: Text('Écart'),
-                              numeric: true,
-                            ),
-                          ],
-                          rows: [
-                            for (final g in groups)
-                              DataRow(
-                                cells: [
-                                  DataCell(
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 320,
-                                      ),
-                                      child: Text(
-                                        g.key,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  ),
-                                  DataCell(
-                                    Text(
-                                      '${g.value.n}${g.value.fragile ? ' · fragile' : ''}',
-                                    ),
-                                  ),
-                                  DataCell(
-                                    Text(
-                                      '${g.value.wins} / ${g.value.draws} / ${g.value.losses}',
-                                    ),
-                                  ),
-                                  DataCell(Text(_pct(g.value.winRate))),
-                                  DataCell(
-                                    Text(
-                                      g.value.expected == null
-                                          ? '?'
-                                          : _pct(g.value.expected!),
-                                    ),
-                                  ),
-                                  DataCell(
-                                    Text(
-                                      _delta(g.value.delta),
-                                      style: TextStyle(
-                                        color: (g.value.delta ?? 0) >= 0
-                                            ? LwColors.of(context).winText
-                                            : LwColors.of(context).lossText,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  );
-                },
-              ),
-            ),
+          if (all.isEmpty) return const EtatVide('Aucun combat archivé');
+          // Ordre alphabétique : il fixe aussi la couleur de chaque poireau.
+          final tous = poireauxParCombats(all)..sort();
+          return ListenableBuilder(
+            listenable: Listenable.merge([_leek, _type, _jours, catalog]),
+            builder: (context, _) {
+              final leek = tous.contains(_leek.value) ? _leek.value : null;
+              final fights = filtrer(
+                all,
+                type: _type.value,
+                jours: _jours.value,
+                leek: leek,
+                now: DateTime.now(),
+              );
+              return _Tableau(
+                fights: fights,
+                tous: tous,
+                leek: leek,
+                type: _type.value,
+                jours: _jours.value,
+                catalog: catalog.value,
+                filtres: _Filtres(
+                  tous: tous,
+                  leek: leek,
+                  type: _type.value,
+                  jours: _jours.value,
+                  onLeek: (v) => _leek.value = v,
+                  onType: (v) => _type.value = v,
+                  onJours: (v) => _jours.value = v,
+                ),
+              );
+            },
           );
         },
       ),
     );
   }
-
-  /// Lignes envoyées à Claude : les 25 groupes les plus fournis d'un critère.
-  static List<Map<String, Object?>> _rows(Map<String, Agg> groups) {
-    final list = groups.entries.toList()
-      ..sort((a, b) => b.value.n.compareTo(a.value.n));
-    return [
-      for (final g in list.take(25))
-        {
-          'groupe': g.key,
-          'combats': g.value.n,
-          'V/N/D': '${g.value.wins}/${g.value.draws}/${g.value.losses}',
-          '%V': _pct(g.value.winRate),
-          'attendu': g.value.expected == null ? null : _pct(g.value.expected!),
-          'ecart': _delta(g.value.delta),
-          if (g.value.fragile) 'fragile': true,
-        },
-    ];
-  }
-
-  /// Semaine d'un combat, par son lundi (AAAA-MM-JJ) : l'ordre alphabétique est l'ordre du temps.
-  static String? _week(Object? unix) {
-    if (unix is! num) return null;
-    final d = DateTime.fromMillisecondsSinceEpoch(unix.toInt() * 1000)
-        .toLocal();
-    final monday = DateTime(d.year, d.month, d.day - (d.weekday - 1));
-    return 'sem. du ${monday.toIso8601String().substring(0, 10)}';
-  }
-
-  static String _pct(double v) => '${(v * 100).round()} %';
-  static String _delta(double? v) => v == null
-      ? '?'
-      : '${v >= 0 ? '+' : ''}${(v * 100).toStringAsFixed(1)} pts';
 }
 
-/// Bouton de décryptage par Claude et dernier décryptage du périmètre. Un appel par clic, après confirmation.
-class _Decryptage extends StatefulWidget {
-  const _Decryptage({required this.scope, required this.tables});
-
-  final String scope;
-  final Map<String, Object?> Function() tables;
+/// Filtres fixes : poireau (puces), type (Solo / Fermier / Équipe), période (30 j / 90 j / Tout).
+class _Filtres extends StatelessWidget {
+  const _Filtres({
+    required this.tous,
+    required this.leek,
+    required this.type,
+    required this.jours,
+    required this.onLeek,
+    required this.onType,
+    required this.onJours,
+  });
+  final List<String> tous;
+  final String? leek;
+  final int type;
+  final int? jours;
+  final ValueChanged<String?> onLeek;
+  final ValueChanged<int> onType;
+  final ValueChanged<int?> onJours;
 
   @override
-  State<_Decryptage> createState() => _DecryptageState();
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              label: const Text('Tous'),
+              selected: leek == null,
+              onSelected: (_) => onLeek(null),
+            ),
+            for (final l in tous)
+              ChoiceChip(
+                avatar: CircleAvatar(
+                  backgroundColor: couleurPoireau(context, tous, l),
+                  radius: 6,
+                ),
+                label: Text(l),
+                selected: leek == l,
+                onSelected: (_) => onLeek(l),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 0, label: Text('Solo')),
+                ButtonSegment(value: 1, label: Text('Fermier')),
+                ButtonSegment(value: 2, label: Text('Équipe')),
+              ],
+              selected: {type},
+              onSelectionChanged: (s) => onType(s.first),
+            ),
+            SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: 30, label: Text('30 j')),
+                ButtonSegment(value: 90, label: Text('90 j')),
+                ButtonSegment(value: 0, label: Text('Tout')),
+              ],
+              selected: {jours ?? 0},
+              onSelectionChanged: (s) => onJours(s.first == 0 ? null : s.first),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
-class _DecryptageState extends State<_Decryptage> {
+/// Constats de Claude puis les 7 cartes, sur une colonne (téléphone) ou deux (grand écran).
+class _Tableau extends StatelessWidget {
+  const _Tableau({
+    required this.fights,
+    required this.tous,
+    required this.leek,
+    required this.type,
+    required this.jours,
+    required this.catalog,
+    required this.filtres,
+  });
+  final List<Map<String, dynamic>> fights;
+  final List<String> tous;
+  final String? leek;
+  final int type;
+  final int? jours;
+  final Map<String, dynamic> catalog;
+  final Widget filtres;
+
+  @override
+  Widget build(BuildContext context) {
+    final constats = _ConstatsClaude(
+      scope: leek ?? 'Tous les poireaux',
+      filtres: {
+        'type': typesCombat[type],
+        'periode': jours == null ? 'tout' : '$jours jours',
+      },
+      vide: fights.isEmpty,
+      resume: () => resumePourClaude(
+        fights: fights,
+        leek: leek,
+        type: type,
+        jours: jours,
+        nomItem: (k) => itemLabel(catalog[k] as Map?, k),
+      ),
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= largeurDeuxColonnes;
+        final cartes = fights.isEmpty
+            ? <Widget>[
+                EtatVide(
+                  messageFiltreVide(type: type, jours: jours, leek: leek),
+                  icon: Icons.filter_alt_off_outlined,
+                ),
+              ]
+            : _cartes(wide);
+        return Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: largeurLectureMax),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                filtres,
+                const SizedBox(height: 12),
+                constats,
+                const SizedBox(height: 8),
+                ...cartes,
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  List<Widget> _cartes(bool wide) {
+    final c = [
+      CarteProgression(fights: fights, leek: leek, tous: tous),
+      CarteMontee(fights: fights, leek: leek, tous: tous),
+      CarteVersions(fights: fights),
+      CarteForts(fights: fights),
+      CarteDefaites(fights: fights),
+      CarteGaspillage(fights: fights, leek: leek),
+      CarteEquipement(fights: fights, leek: leek, catalog: catalog),
+    ];
+    if (!wide) return c;
+    // Deux colonnes : cartes 1 et 2 sur toute la largeur, les autres par paires.
+    Widget paire(Widget a, Widget? b) => Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: a),
+        const SizedBox(width: 12),
+        Expanded(child: b ?? const SizedBox.shrink()),
+      ],
+    );
+    return [
+      c[0],
+      c[1],
+      paire(c[2], c[3]),
+      paire(c[4], c[5]),
+      paire(c[6], null),
+    ];
+  }
+}
+
+/// « Constats Claude » : dernier décryptage du périmètre (poireau ou « Tous les poireaux ») et bouton « Décrypter
+/// avec Claude ». Un appel par clic, après confirmation du coût.
+class _ConstatsClaude extends StatefulWidget {
+  const _ConstatsClaude({
+    required this.scope,
+    required this.filtres,
+    required this.resume,
+    required this.vide,
+  });
+
+  final String scope;
+  final Map<String, Object?> filtres;
+  final Map<String, Object?> Function() resume;
+
+  /// Aucun combat dans les filtres : rien à décrypter.
+  final bool vide;
+
+  @override
+  State<_ConstatsClaude> createState() => _ConstatsClaudeState();
+}
+
+class _ConstatsClaudeState extends State<_ConstatsClaude> {
   final _busy = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _busy.dispose();
+    super.dispose();
+  }
 
   Future<void> _run() async {
     final ok = await confirmerAppelClaude(
       context,
       title: 'Décrypter avec Claude ?',
       body:
-          'Envoie les tableaux de « ${widget.scope} » (tous critères) à Claude (quelques centimes).',
+          'Envoie le résumé des 7 cartes de « ${widget.scope} » (${widget.filtres['type']}, '
+          '${widget.filtres['periode']}) à Claude (quelques centimes). Il en tire 3 constats au plus.',
       ok: 'Décrypter',
     );
     if (!ok || !mounted) return;
@@ -338,12 +320,24 @@ class _DecryptageState extends State<_Decryptage> {
     try {
       await callServer('explainStats', {
         'scope': widget.scope,
-        'tables': widget.tables(),
+        'filtres': widget.filtres,
+        'series': widget.resume(),
       }, const Duration(minutes: 5));
     } on ServerException catch (e) {
+      // Déjà journalisée par callServer.
       if (mounted) {
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(e.message)));
+      }
+    } catch (e, s) {
+      // Résumé des cartes incalculable : journalisé et affiché.
+      debugPrint('Résumé pour Claude impossible : $e\n$s');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Résumé des statistiques incalculable.'),
+          ),
+        );
       }
     } finally {
       _busy.value = false;
@@ -352,80 +346,169 @@ class _DecryptageState extends State<_Decryptage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return StreamBuilder(
+      // Pas de tri côté serveur (pas d'index composite) : peu d'analyses par périmètre.
+      stream: mine('analyses')
+          .where('scope', isEqualTo: widget.scope)
+          .snapshots(),
+      builder: (context, snap) {
+        int at(Map d) =>
+            (d['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+        final docs = [...?snap.data?.docs.map((d) => d.data())]
+          ..sort((a, b) => at(b).compareTo(at(a)));
+        final last = docs.firstOrNull;
+        final date = (last?['createdAt'] as Timestamp?)?.toDate().toLocal();
+        final constats = constatsDe(last);
+        final f = last?['filters'] as Map?;
+        final Widget corps;
+        if (snap.hasError) {
+          corps = EtatErreur(
+            'Lecture des décryptages impossible.',
+            detail: snap.error,
+          );
+        } else if (last != null && constats == null) {
+          corps = const Text('Ancien décryptage : relance-le.');
+        } else if (constats == null || constats.isEmpty) {
+          corps = const Text(
+            'Aucun constat. Décrypte tes combats pour obtenir 3 pistes.',
+          );
+        } else {
+          corps = LayoutBuilder(
+            builder: (context, box) {
+              final cartes = [for (final c in constats) _CarteConstat(c)];
+              if (box.maxWidth >= largeurDeuxColonnes) {
+                return IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, c) in cartes.indexed) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        Expanded(child: c),
+                      ],
+                    ],
+                  ),
+                );
+              }
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (final (i, c) in cartes.indexed) ...[
+                        if (i > 0) const SizedBox(width: 8),
+                        SizedBox(width: 280, child: c),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    date == null
+                        ? 'Constats Claude'
+                        : 'Constats Claude du ${date.day}/${date.month}',
+                    style: theme.textTheme.titleMedium,
+                  ),
+                ),
+                ValueListenableBuilder(
+                  valueListenable: _busy,
+                  builder: (_, busy, _) => FilledButton.tonalIcon(
+                    onPressed: busy || widget.vide ? null : _run,
+                    icon: busy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_awesome),
+                    label: Text(busy ? 'Analyse…' : 'Décrypter avec Claude'),
+                  ),
+                ),
+              ],
+            ),
+            if (constats != null && constats.isNotEmpty && f != null)
+              Text(
+                'Sur les combats ${f['type'] ?? '?'}, ${f['periode'] ?? '?'}.',
+                style: theme.textTheme.bodySmall,
+              ),
+            const SizedBox(height: 8),
+            corps,
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Un constat : chiffre en gras, texte, pastille de confiance, action proposée.
+class _CarteConstat extends StatelessWidget {
+  const _CarteConstat(this.c);
+  final Constat c;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lw = LwColors.of(context);
+    final (label, color) = switch (c.confiance) {
+      'forte' => ('confiance forte', lw.winText),
+      'moyenne' => ('confiance moyenne', lw.gold),
+      _ => ('indice', theme.colorScheme.onSurfaceVariant),
+    };
     return Card(
+      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: StreamBuilder(
-          // Pas de tri côté serveur (pas d'index composite) : peu d'analyses par périmètre.
-          stream: mine('analyses')
-              .where('scope', isEqualTo: widget.scope)
-              .snapshots(),
-          builder: (context, snap) {
-            final docs = [...?snap.data?.docs.map((d) => d.data())]
-              ..sort(
-                (a, b) =>
-                    ((b['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ??
-                            0)
-                        .compareTo(
-                          (a['createdAt'] as Timestamp?)
-                                  ?.millisecondsSinceEpoch ??
-                              0,
-                        ),
-              );
-            final last = docs.firstOrNull;
-            final date = (last?['createdAt'] as Timestamp?)?.toDate().toLocal();
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        last == null
-                            ? 'Aucun décryptage pour ce périmètre.'
-                            : 'Décryptage Claude du ${date == null ? '…' : '${date.day}/${date.month} ${date.hour}h${date.minute.toString().padLeft(2, '0')}'}',
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                    ),
-                    ValueListenableBuilder(
-                      valueListenable: _busy,
-                      builder: (_, busy, _) => FilledButton.tonalIcon(
-                        onPressed: busy ? null : _run,
-                        icon: busy
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.auto_awesome),
-                        label: Text(
-                          busy ? 'Analyse…' : 'Décrypter avec Claude',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (snap.hasError)
-                  EtatErreur(
-                    'Lecture des décryptages impossible.',
-                    detail: snap.error,
+                Pastille(label, color: color),
+                const Spacer(),
+                if (c.cible != 'aucune')
+                  Icon(
+                    c.cible == 'equipement'
+                        ? Icons.shield_outlined
+                        : Icons.timeline,
+                    size: 18,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
-                if (last != null) ...[
-                  const SizedBox(height: 8),
-                  SelectableText(last['text'] as String? ?? ''),
-                  if (last['truncated'] == true)
-                    Text(
-                      'Réponse tronquée.',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                ],
               ],
-            );
-          },
+            ),
+            const SizedBox(height: 8),
+            Text.rich(
+              TextSpan(
+                children: [
+                  if (c.chiffre.isNotEmpty)
+                    TextSpan(
+                      text: '${c.chiffre} ',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  TextSpan(text: c.texte),
+                ],
+              ),
+              style: theme.textTheme.bodyMedium,
+            ),
+            if (c.action.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                '→ ${c.action}',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

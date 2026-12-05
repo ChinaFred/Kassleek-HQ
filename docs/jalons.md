@@ -41,7 +41,8 @@
 ## Notes J6
 
 - `explainStats` : un clic, après confirmation, envoie les tableaux de l'écran Statistiques (tous critères, 25 groupes
-  au plus chacun) à `claude-opus-5-5`. Réponse en trois sections : Faits, Hypothèses, À vérifier.
+  au plus chacun) à `claude-opus-5-5`. Réponse en trois sections : Faits, Hypothèses, À vérifier. Remplacé le
+  2026-12-05 par des constats structurés (« Statistiques en cartes »).
 - Chaque utilisateur saisit sa clé API Claude (icône 🔑) et paie ses appels. Clé vérifiée, chiffrée dans
   `userSecrets/{uid}` (fermé à tout client), jamais renvoyée ; `users/{uid}` garde ses 4 derniers caractères.
 - Plafond : 100 appels par jour (UTC) et par utilisateur depuis J9 (20 avant), tous écrans confondus, compteur `usage/claude-{uid}-AAAA-MM-JJ` écrit par la Function seule. Poste de coût
@@ -322,3 +323,22 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Page de série (`TestSeriesPage`) : progression, bilan, combats (appui : analyse du combat, `analyzeFight` avec
   `test: true`), « Lancer les N restants », « Relancer la même série ». Fiche du poireau : ligne « Combats de test ».
 - `fights`, `fightRaw`, statistiques et versions ne reçoivent aucun combat de test.
+
+## Statistiques en cartes (2026-12-05)
+
+- Écran Statistiques refait en tableau de bord (`fl_chart` 1.3.2, et `equatable` 3.0.0 qu'il tire). Filtres fixes :
+  poireau (puces, « Tous »), type (Solo par défaut, Fermier, Équipe ; battle royale et combats de test exclus),
+  période (30 j, 90 j, Tout). Sélecteur de critères, grand tableau, `groupBy` et `levelGapBucket` retirés.
+- 7 cartes, chacune une question, un graphique, une phrase de lecture, « n = X combats », un bandeau « Indice » sous
+  20 combats et « Voir les chiffres » : progression (écart au talent en moyenne glissante sur 20 combats, débuts de
+  version en pointillés), talent et niveau, versions (V/N/D et écart ± erreur standard × 1,96, 10 dernières),
+  victoires par écart de talent (score réel, nul = ½, contre score attendu), causes des défaites (mort au tour 5 ou
+  avant, plus tard, limite de tours à 50 % de vie adverse ou plus, en dessous), tours sous les PT max et coupures par
+  version (coupures comptées sur les combats dont le journal a été analysé), usage par tour des items portés.
+  Calculs purs dans `stats.dart`, testés par `test/stats_test.dart`. Une couleur fixe par poireau (ordre alphabétique).
+- « Décrypter avec Claude » envoie le résumé des cartes (`resumePourClaude`, sans donnée personnelle hormis les noms de
+  poireaux et d'items). `explainStats` vérifie l'entrée (`checkStatsInput` : périmètre, filtres, 20 000 caractères au
+  plus) et rend par sortie structurée 3 constats au plus (texte, chiffre, confiance forte/moyenne/indice, action,
+  cible), consigne : aucun groupe sous 20 combats commenté. Même poste de coût (`decryptage-stats`), même plafond,
+  même confirmation ; rangés dans `analyses` (même `scope`, plus `filters` et `constats`). Un ancien décryptage
+  (texte) s'affiche « Ancien décryptage : relance-le » ; une app ancienne qui envoie `tables` reçoit « Mets l'app à jour ».

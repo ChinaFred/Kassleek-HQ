@@ -1,0 +1,1037 @@
+import 'dart:math';
+
+import 'package:fl_chart/fl_chart.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/items.dart';
+import '../../core/pastilles.dart';
+import '../../core/theme.dart';
+import '../../core/versions.dart';
+import '../combats/indicateurs.dart';
+import 'stats.dart';
+
+/// Couleur fixe d'un poireau sur tous les graphiques : rang de son nom dans la liste alphabétique de nos poireaux.
+/// Pas de vert ni de rouge, réservés aux victoires et défaites ; teintes plus claires en thème sombre.
+Color couleurPoireau(BuildContext context, List<String> tous, String leek) {
+  const clair = [
+    Color(0xFF1E6FD9),
+    Color(0xFFE07B00),
+    Color(0xFF8E24AA),
+    Color(0xFF00838F),
+    Color(0xFFC2185B),
+    Color(0xFF6D4C41),
+    Color(0xFF3949AB),
+    Color(0xFF827717),
+  ];
+  const sombre = [
+    Color(0xFF64A8FF),
+    Color(0xFFFFA940),
+    Color(0xFFCE7BE0),
+    Color(0xFF4DD0E1),
+    Color(0xFFF06292),
+    Color(0xFFBCAAA4),
+    Color(0xFF9FA8DA),
+    Color(0xFFDCE775),
+  ];
+  final p = Theme.of(context).brightness == Brightness.dark ? sombre : clair;
+  final i = tous.indexOf(leek);
+  return p[(i < 0 ? 0 : i) % p.length];
+}
+
+String _pts(double v) =>
+    '${v >= 0 ? '+' : ''}${nombre((v * 10).round() / 10)} pts';
+String _pct(double v) => '${(v * 100).round()} %';
+String _date(double x) {
+  final d = DateTime.fromMillisecondsSinceEpoch((x * 86400000).round());
+  return '${d.day}/${d.month}';
+}
+
+String _version(int n) => 'version $n';
+
+/// Carte du tableau de bord : titre en question, bandeau « Indice » sous 20 combats, graphique ou état vide, phrase
+/// de lecture, échantillon et « Voir les chiffres » repliable.
+class CarteStat extends StatelessWidget {
+  const CarteStat({
+    super.key,
+    required this.titre,
+    required this.n,
+    required this.lecture,
+    this.graphique,
+    this.vide,
+    this.chiffres = const [],
+    this.unite = 'combats',
+  });
+
+  final String titre, lecture, unite;
+  final int n;
+  final Widget? graphique;
+
+  /// Message de l'état vide : remplace le graphique et les chiffres.
+  final String? vide;
+
+  /// Tableau de « Voir les chiffres » : la première ligne est l'en-tête.
+  final List<List<String>> chiffres;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lw = LwColors.of(context);
+    final empty = vide != null || graphique == null;
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(titre, style: theme.textTheme.titleMedium),
+            const SizedBox(height: 8),
+            if (!empty && n < seuilIndice) ...[
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: lw.gold.withValues(alpha: 0.12),
+                  border: Border.all(color: lw.gold.withValues(alpha: 0.5)),
+                ),
+                child: Text(
+                  'Indice : $n $unite, trop peu pour conclure.',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+            if (empty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 24),
+                child: Center(
+                  child: Text(
+                    vide ?? 'Aucune donnée.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: theme.colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              )
+            else
+              graphique!,
+            const SizedBox(height: 8),
+            Text(lecture, style: theme.textTheme.bodyMedium),
+            const SizedBox(height: 2),
+            Text(
+              'n = $n $unite',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            if (!empty && chiffres.length > 1)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(bottom: 8),
+                title: Text(
+                  'Voir les chiffres',
+                  style: theme.textTheme.bodyMedium,
+                ),
+                children: [_Tableau(chiffres)],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _Tableau extends StatelessWidget {
+  const _Tableau(this.rows);
+  final List<List<String>> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Table(
+        defaultColumnWidth: const IntrinsicColumnWidth(),
+        children: [
+          for (final (r, row) in rows.indexed)
+            TableRow(
+              decoration: r.isOdd
+                  ? BoxDecoration(color: LwColors.of(context).row)
+                  : null,
+              children: [
+                for (final (i, c) in row.indexed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 3,
+                    ),
+                    child: Text(
+                      c,
+                      textAlign: i == 0 ? TextAlign.start : TextAlign.end,
+                      style: r == 0
+                          ? small?.copyWith(fontWeight: FontWeight.bold)
+                          : small,
+                    ),
+                  ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Légende : carré de couleur et libellé, sous le graphique.
+class Legende extends StatelessWidget {
+  const Legende(this.items, {super.key});
+  final List<(Color, String)> items;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Wrap(
+      spacing: 12,
+      runSpacing: 4,
+      children: [
+        for (final (c, t) in items)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(width: 12, height: 12, color: c),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(t, style: Theme.of(context).textTheme.bodySmall),
+              ),
+            ],
+          ),
+      ],
+    ),
+  );
+}
+
+/// Graphique temporel commun aux cartes 1 et 2 : une courbe par série, axe des dates en bas.
+Widget _courbes(
+  BuildContext context, {
+  required List<(Serie, Color)> series,
+  double height = 220,
+  List<(int, double)> versions = const [],
+  bool zero = false,
+  String Function(double)? valeur,
+}) {
+  final scheme = Theme.of(context).colorScheme;
+  final small = Theme.of(context).textTheme.bodySmall!;
+  final all = [for (final (s, _) in series) ...s.points];
+  var minX = all.map((p) => p.x).reduce(min);
+  var maxX = all.map((p) => p.x).reduce(max);
+  if (maxX - minX < 1) {
+    minX -= 0.5;
+    maxX += 0.5;
+  }
+  final fmt = valeur ?? (v) => nombre(v.round());
+  final shown = versions.where((v) => v.$2 >= minX && v.$2 <= maxX).toList();
+  final labels = shown.length <= 8;
+  return SizedBox(
+    height: height,
+    child: LineChart(
+      LineChartData(
+        minX: minX,
+        maxX: maxX,
+        lineBarsData: [
+          for (final (s, c) in series)
+            LineChartBarData(
+              spots: [for (final p in s.points) FlSpot(p.x, p.y)],
+              color: c,
+              barWidth: 2,
+              dotData: FlDotData(show: s.points.length == 1),
+            ),
+        ],
+        gridData: const FlGridData(drawVerticalLine: false),
+        borderData: FlBorderData(show: false),
+        extraLinesData: ExtraLinesData(
+          horizontalLines: [
+            if (zero)
+              HorizontalLine(y: 0, color: scheme.outline, strokeWidth: 1),
+          ],
+          verticalLines: [
+            for (final (n, x) in shown)
+              VerticalLine(
+                x: x,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                strokeWidth: 1,
+                dashArray: [4, 4],
+                label: VerticalLineLabel(
+                  show: labels,
+                  alignment: Alignment.topRight,
+                  padding: const EdgeInsets.only(left: 2, top: 2),
+                  style: small.copyWith(color: scheme.onSurfaceVariant),
+                  labelResolver: (_) => 'v$n',
+                ),
+              ),
+          ],
+        ),
+        titlesData: FlTitlesData(
+          topTitles: const AxisTitles(),
+          rightTitles: const AxisTitles(),
+          leftTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 44,
+              getTitlesWidget: (v, meta) => SideTitleWidget(
+                meta: meta,
+                child: Text(fmt(v), style: small),
+              ),
+            ),
+          ),
+          bottomTitles: AxisTitles(
+            sideTitles: SideTitles(
+              showTitles: true,
+              reservedSize: 24,
+              interval: max(1, (maxX - minX) / 4),
+              getTitlesWidget: (v, meta) => SideTitleWidget(
+                meta: meta,
+                child: Text(_date(v), style: small),
+              ),
+            ),
+          ),
+        ),
+        lineTouchData: LineTouchData(
+          touchTooltipData: LineTouchTooltipData(
+            getTooltipColor: (_) => scheme.surfaceContainerHigh,
+            getTooltipItems: (spots) => [
+              for (final s in spots)
+                LineTooltipItem(
+                  '${series[s.barIndex].$1.leek} · ${_date(s.x)} : ${fmt(s.y)}',
+                  small.copyWith(color: series[s.barIndex].$2),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Carte 1 : « Mon IA progresse-t-elle ? »
+class CarteProgression extends StatelessWidget {
+  const CarteProgression({
+    super.key,
+    required this.fights,
+    required this.leek,
+    required this.tous,
+  });
+  final List<Map> fights;
+  final String? leek;
+  final List<String> tous;
+
+  @override
+  Widget build(BuildContext context) {
+    final leeks = leek == null
+        ? poireauxParCombats(fights).take(4).toList()
+        : [leek!];
+    final series = [for (final l in leeks) ecartGlissant(fights, l)]
+        .where((s) => s.points.isNotEmpty)
+        .toList();
+    final n = series.fold(0, (a, s) => a + s.n);
+    final versions = debutsVersions(fights);
+    return CarteStat(
+      titre: 'Mon IA progresse-t-elle ?',
+      n: n,
+      lecture: 'Au-dessus de 0, ton poireau gagne plus que son talent ne le prédit. Une baisse après une version : revois-la.',
+      vide: series.isEmpty
+          ? 'Aucun combat avec le talent des deux camps.'
+          : null,
+      graphique: series.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _courbes(
+                  context,
+                  series: [
+                    for (final s in series)
+                      (s, couleurPoireau(context, tous, s.leek)),
+                  ],
+                  versions: versions,
+                  zero: true,
+                  valeur: (v) => '${v >= 0 ? '+' : ''}${v.round()}',
+                ),
+                Legende([
+                  for (final s in series)
+                    (
+                      couleurPoireau(context, tous, s.leek),
+                      '${s.leek} (${s.n})',
+                    ),
+                ]),
+                Text(
+                  'Écart en points de % : moyenne glissante sur $seuilIndice combats. Pointillés : première partie '
+                  'de chaque version.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+      chiffres: [
+        ['Poireau', 'Combats', 'Écart au début', 'Écart à la fin'],
+        for (final s in series)
+          [s.leek, '${s.n}', _pts(s.points.first.y), _pts(s.points.last.y)],
+      ],
+    );
+  }
+}
+
+/// Carte 2 : « Mon poireau monte-t-il ? »
+class CarteMontee extends StatelessWidget {
+  const CarteMontee({
+    super.key,
+    required this.fights,
+    required this.leek,
+    required this.tous,
+  });
+  final List<Map> fights;
+  final String? leek;
+  final List<String> tous;
+
+  @override
+  Widget build(BuildContext context) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    final leeks = leek == null
+        ? poireauxParCombats(fights).take(8).toList()
+        : [leek!];
+    final talents = [for (final l in leeks) evolution(fights, l, 'talent')]
+        .where((s) => s.points.isNotEmpty)
+        .toList();
+    final niveau = leek == null ? null : evolution(fights, leek!, 'level');
+    final n = talents.fold(0, (a, s) => a + s.n);
+    Color c(String l) => couleurPoireau(context, tous, l);
+    return CarteStat(
+      titre: 'Mon poireau monte-t-il ?',
+      n: n,
+      lecture: 'Le talent suit tes résultats, le niveau suit l\'expérience.',
+      vide: talents.isEmpty ? 'Aucun talent connu dans ces combats.' : null,
+      graphique: talents.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Talent', style: small),
+                _courbes(
+                  context,
+                  series: [for (final s in talents) (s, c(s.leek))],
+                  height: leek == null ? 220 : 160,
+                ),
+                if (niveau != null && niveau.points.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text('Niveau', style: small),
+                  _courbes(
+                    context,
+                    series: [(niveau, c(niveau.leek).withValues(alpha: 0.7))],
+                    height: 120,
+                  ),
+                ],
+                if (leek == null)
+                  Legende([for (final s in talents) (c(s.leek), s.leek)]),
+              ],
+            ),
+      chiffres: [
+        [
+          'Poireau',
+          'Talent au début',
+          'Talent à la fin',
+          if (niveau != null) 'Niveau',
+        ],
+        for (final s in talents)
+          [
+            s.leek,
+            nombre(s.points.first.y),
+            nombre(s.points.last.y),
+            if (niveau != null)
+              niveau.points.isEmpty
+                  ? '?'
+                  : '${nombre(niveau.points.first.y)} → ${nombre(niveau.points.last.y)}',
+          ],
+      ],
+    );
+  }
+}
+
+/// Barre horizontale en parts (flex), sans texte.
+class BarreParts extends StatelessWidget {
+  const BarreParts(this.parts, {super.key, this.height = 14});
+  final List<(int, Color)> parts;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: height,
+    child: Row(
+      children: [
+        for (final (v, c) in parts)
+          if (v > 0)
+            Expanded(
+              flex: v,
+              child: Container(color: c),
+            ),
+      ],
+    ),
+  );
+}
+
+/// Écart au talent et son intervalle, sur une échelle centrée sur 0 (± `echelle`).
+class _EcartIc extends StatelessWidget {
+  const _EcartIc(this.delta, this.ic, this.echelle);
+  final double delta;
+  final double? ic;
+  final double echelle;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final lw = LwColors.of(context);
+    return SizedBox(
+      height: 14,
+      child: CustomPaint(
+        size: Size.infinite,
+        painter: _EcartPainter(
+          delta: delta,
+          ic: ic,
+          echelle: echelle,
+          axe: scheme.outline,
+          couleur: delta >= 0 ? lw.winText : lw.lossText,
+        ),
+      ),
+    );
+  }
+}
+
+class _EcartPainter extends CustomPainter {
+  _EcartPainter({
+    required this.delta,
+    required this.ic,
+    required this.echelle,
+    required this.axe,
+    required this.couleur,
+  });
+  final double delta, echelle;
+  final double? ic;
+  final Color axe, couleur;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double x(double v) =>
+        size.width / 2 +
+        (v.clamp(-echelle, echelle) / echelle) * size.width / 2;
+    final mid = size.height / 2;
+    final p = Paint()
+      ..color = axe
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, mid), Offset(size.width, mid), p);
+    canvas.drawLine(Offset(x(0), 0), Offset(x(0), size.height), p);
+    final c = Paint()
+      ..color = couleur
+      ..strokeWidth = 2;
+    if (ic != null) {
+      canvas.drawLine(
+        Offset(x(delta - ic!), mid),
+        Offset(x(delta + ic!), mid),
+        c,
+      );
+      for (final e in [delta - ic!, delta + ic!]) {
+        canvas.drawLine(Offset(x(e), mid - 4), Offset(x(e), mid + 4), c);
+      }
+    }
+    canvas.drawCircle(Offset(x(delta), mid), 4, c);
+  }
+
+  @override
+  bool shouldRepaint(_EcartPainter old) =>
+      old.delta != delta ||
+      old.ic != ic ||
+      old.echelle != echelle ||
+      old.couleur != couleur;
+}
+
+/// Carte 3 : « Quelle version joue le mieux ? »
+class CarteVersions extends StatelessWidget {
+  const CarteVersions({super.key, required this.fights});
+  final List<Map> fights;
+
+  @override
+  Widget build(BuildContext context) {
+    final lw = LwColors.of(context);
+    final theme = Theme.of(context);
+    final list = bilanVersions(fights);
+    final n = list.fold(0, (a, v) => a + v.agg.n);
+    final echelle = max(
+      0.1,
+      list
+          .map((v) => (v.agg.delta ?? 0).abs() + (v.agg.ic95 ?? 0))
+          .fold(0.0, max),
+    );
+    return CarteStat(
+      titre: 'Quelle version joue le mieux ?',
+      n: n,
+      lecture: 'Compare les écarts, pas les % de victoire : les adversaires changent.',
+      vide: list.isEmpty ? 'Aucun combat d\'une version connue.' : null,
+      graphique: list.isEmpty
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final v in list)
+                  Tooltip(
+                    message: versionIa(v.aiVersion),
+                    child: Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Wrap(
+                            spacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                '${_version(v.number)} · ${v.agg.n} combats',
+                                style: theme.textTheme.bodyMedium,
+                              ),
+                              if (v.agg.indice) const Pastille('indice'),
+                              if (v.agg.delta != null)
+                                Text(
+                                  '${_pts(v.agg.delta! * 100)}${v.agg.ic95 == null ? '' : ' ± ${nombre((v.agg.ic95! * 1000).round() / 10)}'}',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    color: v.agg.delta! >= 0
+                                        ? lw.winText
+                                        : lw.lossText,
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: BarreParts([
+                                  (v.agg.wins, lw.win),
+                                  (v.agg.draws, lw.draw),
+                                  (v.agg.losses, lw.loss),
+                                ]),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: v.agg.delta == null
+                                    ? const SizedBox.shrink()
+                                    : _EcartIc(
+                                        v.agg.delta!,
+                                        v.agg.ic95,
+                                        echelle,
+                                      ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Legende([
+                  (lw.win, 'Victoires'),
+                  (lw.draw, 'Nuls'),
+                  (lw.loss, 'Défaites'),
+                ]),
+                const SizedBox(height: 4),
+                Text(
+                  'À droite : écart au talent, en points, centré sur 0. Trait : intervalle à 95 % '
+                  '(erreur standard × 1,96).',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+      chiffres: [
+        ['Version', 'Combats', 'V / N / D', '% V', 'Écart', '± 95 %'],
+        for (final v in list)
+          [
+            _version(v.number),
+            '${v.agg.n}',
+            '${v.agg.wins} / ${v.agg.draws} / ${v.agg.losses}',
+            _pct(v.agg.winRate),
+            v.agg.delta == null ? '?' : _pts(v.agg.delta! * 100),
+            v.agg.ic95 == null
+                ? '?'
+                : nombre((v.agg.ic95! * 1000).round() / 10),
+          ],
+      ],
+    );
+  }
+}
+
+/// Carte 4 : « Est-ce que je bats les plus forts ? »
+class CarteForts extends StatelessWidget {
+  const CarteForts({super.key, required this.fights});
+  final List<Map> fights;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final small = Theme.of(context).textTheme.bodySmall!;
+    final tranches = tranchesTalent(fights);
+    final n = tranches.fold(0, (a, t) => a + t.n);
+    return CarteStat(
+      titre: 'Est-ce que je bats les plus forts ?',
+      n: n,
+      lecture: 'Une barre au-dessus du repère : tu fais mieux que prévu contre ces adversaires.',
+      vide: n == 0 ? 'Aucun combat avec le talent des deux camps.' : null,
+      graphique: n == 0
+          ? null
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: 220,
+                  child: BarChart(
+                    BarChartData(
+                      minY: 0,
+                      maxY: 100,
+                      gridData: const FlGridData(drawVerticalLine: false),
+                      borderData: FlBorderData(show: false),
+                      barGroups: [
+                        for (final (i, t) in tranches.indexed)
+                          BarChartGroupData(
+                            x: i,
+                            barRods: [
+                              if (t.n == 0)
+                                BarChartRodData(toY: 0, width: 18)
+                              else
+                                () {
+                                  final reel = t.score! * 100,
+                                      att = t.expected! * 100;
+                                  return BarChartRodData(
+                                    toY: min(100, max(reel, att + 1.5)),
+                                    width: 18,
+                                    color: const Color(0x00000000),
+                                    borderRadius: BorderRadius.zero,
+                                    rodStackItems: [
+                                      BarChartRodStackItem(
+                                        0,
+                                        reel,
+                                        t.indice
+                                            ? scheme.primary.withValues(
+                                                alpha: 0.45,
+                                              )
+                                            : scheme.primary,
+                                      ),
+                                      BarChartRodStackItem(
+                                        max(0, att - 1.5),
+                                        min(100, att + 1.5),
+                                        scheme.onSurface,
+                                      ),
+                                    ],
+                                  );
+                                }(),
+                            ],
+                          ),
+                      ],
+                      titlesData: FlTitlesData(
+                        topTitles: const AxisTitles(),
+                        rightTitles: const AxisTitles(),
+                        leftTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: 40,
+                            interval: 25,
+                            getTitlesWidget: (v, meta) => SideTitleWidget(
+                              meta: meta,
+                              child: Text('${v.round()} %', style: small),
+                            ),
+                          ),
+                        ),
+                        bottomTitles: AxisTitles(
+                          sideTitles: SideTitles(
+                            showTitles: true,
+                            reservedSize: 34,
+                            getTitlesWidget: (v, meta) => SideTitleWidget(
+                              meta: meta,
+                              child: Text(
+                                tranchesLibelles[v.toInt()].replaceAll(
+                                  ' à ',
+                                  '\n',
+                                ),
+                                textAlign: TextAlign.center,
+                                style: small.copyWith(fontSize: 10),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      barTouchData: BarTouchData(
+                        touchTooltipData: BarTouchTooltipData(
+                          getTooltipColor: (_) => scheme.surfaceContainerHigh,
+                          getTooltipItem: (group, _, _, _) {
+                            final t = tranches[group.x];
+                            if (t.n == 0) return null;
+                            return BarTooltipItem(
+                              'Réel ${_pct(t.score!)} · attendu ${_pct(t.expected!)}\n${t.n} combats',
+                              small.copyWith(color: scheme.onSurface),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Text(
+                  'Écart de talent moyen (toi − eux).',
+                  style: small,
+                  textAlign: TextAlign.center,
+                ),
+                Legende([
+                  (scheme.primary, '% de victoire réel (nul = ½)'),
+                  (scheme.onSurface, '% attendu selon le talent'),
+                  (
+                    scheme.primary.withValues(alpha: 0.45),
+                    'moins de $seuilIndice combats',
+                  ),
+                ]),
+              ],
+            ),
+      chiffres: [
+        ['Écart de talent', 'Combats', 'Réel', 'Attendu'],
+        for (final (i, t) in tranches.indexed)
+          if (t.n > 0)
+            [tranchesLibelles[i], '${t.n}', _pct(t.score!), _pct(t.expected!)],
+      ],
+    );
+  }
+}
+
+/// Carte 5 : « Comment je perds ? »
+class CarteDefaites extends StatelessWidget {
+  const CarteDefaites({super.key, required this.fights});
+  final List<Map> fights;
+
+  @override
+  Widget build(BuildContext context) {
+    final lw = LwColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final d = partsDefaites(fights);
+    final n = d.classees;
+    String part(int v) => n == 0 ? '0 %' : '${(100 * v / n).round()} %';
+    final parts = [
+      (d.mortTot, lw.loss, 'Mort au tour 5 ou avant'),
+      (d.mortTard, lw.stat('tp', scheme), 'Mort plus tard'),
+      (
+        d.limiteLoin,
+        lw.draw,
+        'Limite de tours, adversaire à 50 % de vie ou plus',
+      ),
+      (
+        d.limitePresque,
+        lw.gold,
+        'Limite de tours, adversaire sous 50 % : presque gagné',
+      ),
+    ];
+    return CarteStat(
+      titre: 'Comment je perds ?',
+      n: n,
+      unite: 'défaites',
+      lecture: 'La plus grande part dit quoi corriger en premier.',
+      vide: d.total == 0
+          ? 'Aucune défaite sur cette période.'
+          : n == 0
+          ? 'Aucune défaite avec ses indicateurs.'
+          : null,
+      graphique: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          BarreParts([for (final (v, c, _) in parts) (v, c)], height: 22),
+          Legende([for (final (v, c, t) in parts) (c, '$t : ${part(v)} ($v)')]),
+          if (d.sansIndicateurs > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '${d.sansIndicateurs} défaite${d.sansIndicateurs > 1 ? 's' : ''} sans indicateurs, non comptée${d.sansIndicateurs > 1 ? 's' : ''}.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ),
+        ],
+      ),
+      chiffres: [
+        ['Cause', 'Défaites', 'Part'],
+        for (final (v, _, t) in parts) [t, '$v', part(v)],
+        if (d.sansIndicateurs > 0)
+          ['Sans indicateurs', '${d.sansIndicateurs}', ''],
+      ],
+    );
+  }
+}
+
+/// Barre de progression carrée (0 à 1) dans une couleur.
+class _Jauge extends StatelessWidget {
+  const _Jauge(this.value, this.color);
+  final double value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    height: 12,
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    alignment: Alignment.centerLeft,
+    child: FractionallySizedBox(
+      widthFactor: value.clamp(0, 1).toDouble(),
+      child: Container(color: color),
+    ),
+  );
+}
+
+/// Carte 6 : « Mon IA gaspille-t-elle ses tours ? »
+class CarteGaspillage extends StatelessWidget {
+  const CarteGaspillage({super.key, required this.fights, required this.leek});
+  final List<Map> fights;
+  final String? leek;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lw = LwColors.of(context);
+    final list = gaspillageParVersion(
+      fights,
+      leek: leek,
+    ).where((g) => g.partSous != null || g.analyses > 0).toList();
+    final n = list.fold(0, (a, g) => a + g.combats);
+    final analyses = list.fold(0, (a, g) => a + g.analyses);
+    return CarteStat(
+      titre: 'Mon IA gaspille-t-elle ses tours ?',
+      n: n,
+      lecture: 'Une coupure, c\'est un tour perdu faute d\'opérations.',
+      vide: list.isEmpty
+          ? 'Aucun combat d\'une version connue avec ses indicateurs.'
+          : null,
+      graphique: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final g in list)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_version(g.number)} · ${g.partSous == null ? 'PT inconnus' : '${_pct(g.partSous!)} des tours sous les PT max'}',
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                  const SizedBox(height: 4),
+                  _Jauge(g.partSous ?? 0, lw.stat('tp', theme.colorScheme)),
+                  const SizedBox(height: 2),
+                  Text(
+                    g.analyses == 0
+                        ? 'Coupures : aucun journal analysé (sur ${g.combats} combats).'
+                        : '${g.coupures} coupure${g.coupures > 1 ? 's' : ''} sur ${g.analyses} combat${g.analyses > 1 ? 's' : ''} analysé${g.analyses > 1 ? 's' : ''} (sur ${g.combats}).',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: g.coupures > 0 ? lw.lossText : null,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Text(
+            'Coupures comptées sur les $analyses combats dont le journal a été analysé (« Analyser ce combat »).',
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+      chiffres: [
+        [
+          'Version',
+          'Combats',
+          'Tours sous PT max',
+          'Journaux analysés',
+          'Coupures',
+        ],
+        for (final g in list)
+          [
+            _version(g.number),
+            '${g.combats}',
+            g.partSous == null ? '?' : _pct(g.partSous!),
+            '${g.analyses}',
+            '${g.coupures}',
+          ],
+      ],
+    );
+  }
+}
+
+/// Carte 7 : « Mon équipement sert-il ? »
+class CarteEquipement extends StatelessWidget {
+  const CarteEquipement({
+    super.key,
+    required this.fights,
+    required this.leek,
+    required this.catalog,
+  });
+  final List<Map> fights;
+  final String? leek;
+  final Map<String, dynamic> catalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final lw = LwColors.of(context);
+    const lecture = 'Un item jamais utilisé occupe une place pour rien.';
+    if (leek == null) {
+      return const CarteStat(
+        titre: 'Mon équipement sert-il ?',
+        n: 0,
+        lecture: lecture,
+        vide:
+            'Choisis un poireau en haut pour voir l\'usage de son équipement.',
+      );
+    }
+    final eq = usageEquipement(fights, leek!);
+    final top = eq.items.map((i) => i.parTour).fold(0.0, max);
+    String label(String key) => itemLabel(catalog[key] as Map?, key);
+    return CarteStat(
+      titre: 'Mon équipement sert-il ?',
+      n: eq.combats,
+      lecture: lecture,
+      vide: eq.items.isEmpty
+          ? 'Aucun combat de $leek avec ses indicateurs.'
+          : null,
+      graphique: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final it in eq.items)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    it.uses == 0 && it.equipe
+                        ? '${label(it.key)} · Jamais utilisé : à retirer'
+                        : '${label(it.key)} · ${nombre((it.parTour * 100).round() / 100)} par tour',
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: it.uses == 0 ? lw.lossText : null,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  _Jauge(
+                    top == 0 ? 0 : it.parTour / top,
+                    theme.colorScheme.primary,
+                  ),
+                ],
+              ),
+            ),
+          Text(
+            'Usages par tour joué, comptés sur les combats où l\'item était équipé. ${eq.tours} tours en tout.',
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+      chiffres: [
+        ['Item', 'Usages', 'Tours', 'Par tour'],
+        for (final it in eq.items)
+          [
+            label(it.key),
+            '${it.uses}',
+            '${it.tours}',
+            nombre((it.parTour * 100).round() / 100),
+          ],
+      ],
+    );
+  }
+}

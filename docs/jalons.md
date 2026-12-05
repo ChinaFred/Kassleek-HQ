@@ -335,7 +335,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   victoires par écart de talent (score réel, nul = ½, contre score attendu), causes des défaites (mort au tour 5 ou
   avant, plus tard, limite de tours à 50 % de vie adverse ou plus, en dessous), tours sous les PT max et coupures par
   version (coupures comptées sur les combats dont le journal a été analysé), usage par tour des items portés.
-  Calculs purs dans `stats.dart`, testés par `test/stats_test.dart`. Une couleur fixe par poireau (ordre alphabétique).
+  Courbes des cartes 1 et 2 zoomables sur l'axe du temps (pincement, molette, glisser ; « Toute la période »). Calculs purs dans `stats.dart`, testés par `test/stats_test.dart`. Une couleur fixe par poireau (ordre alphabétique).
 - « Décrypter avec Claude » envoie le résumé des cartes (`resumePourClaude`, sans donnée personnelle hormis les noms de
   poireaux et d'items). `explainStats` vérifie l'entrée (`checkStatsInput` : périmètre, filtres, 20 000 caractères au
   plus) et rend par sortie structurée 3 constats au plus (texte, chiffre, confiance forte/moyenne/indice, action,

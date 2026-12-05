@@ -41,11 +41,6 @@ Color couleurPoireau(BuildContext context, List<String> tous, String leek) {
 String _pts(double v) =>
     '${v >= 0 ? '+' : ''}${nombre((v * 10).round() / 10)} pts';
 String _pct(double v) => '${(v * 100).round()} %';
-String _date(double x) {
-  final d = DateTime.fromMillisecondsSinceEpoch((x * 86400000).round());
-  return '${d.day}/${d.month}';
-}
-
 String _version(int n) => 'version $n';
 
 /// Carte du tableau de bord : titre en question, bandeau « Indice » sous 20 combats, graphique ou état vide, phrase
@@ -216,98 +211,210 @@ Widget _courbes(
   List<(int, double)> versions = const [],
   bool zero = false,
   String Function(double)? valeur,
-}) {
-  final scheme = Theme.of(context).colorScheme;
-  final small = Theme.of(context).textTheme.bodySmall!;
-  final all = [for (final (s, _) in series) ...s.points];
-  var minX = all.map((p) => p.x).reduce(min);
-  var maxX = all.map((p) => p.x).reduce(max);
-  if (maxX - minX < 1) {
-    minX -= 0.5;
-    maxX += 0.5;
+}) => _Courbes(
+  series: series,
+  height: height,
+  versions: versions,
+  zero: zero,
+  valeur: valeur,
+);
+
+/// Courbes dans le temps, zoomables sur l'axe du temps (pincement, molette, glisser), comme la courbe du talent de
+/// l'écran Versions. Les dates de l'axe suivent la période affichée ; « Toute la période » annule le zoom.
+class _Courbes extends StatefulWidget {
+  const _Courbes({
+    required this.series,
+    required this.height,
+    required this.versions,
+    required this.zero,
+    required this.valeur,
+  });
+  final List<(Serie, Color)> series;
+  final double height;
+  final List<(int, double)> versions;
+  final bool zero;
+  final String Function(double)? valeur;
+
+  @override
+  State<_Courbes> createState() => _CourbesState();
+}
+
+class _CourbesState extends State<_Courbes> {
+  final _zoom = TransformationController();
+
+  /// Largeur de la zone tracée (sans l'axe des valeurs), pour convertir le zoom en période.
+  double _largeur = 1;
+
+  static const _axe = 44.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _zoom.addListener(_rafraichir);
   }
-  final fmt = valeur ?? (v) => nombre(v.round());
-  final shown = versions.where((v) => v.$2 >= minX && v.$2 <= maxX).toList();
-  final labels = shown.length <= 8;
-  return SizedBox(
-    height: height,
-    child: LineChart(
-      LineChartData(
-        minX: minX,
-        maxX: maxX,
-        lineBarsData: [
-          for (final (s, c) in series)
-            LineChartBarData(
-              spots: [for (final p in s.points) FlSpot(p.x, p.y)],
-              color: c,
-              barWidth: 2,
-              dotData: FlDotData(show: s.points.length == 1),
+
+  void _rafraichir() => setState(() {});
+
+  @override
+  void dispose() {
+    _zoom
+      ..removeListener(_rafraichir)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final small = Theme.of(context).textTheme.bodySmall!;
+    final series = widget.series;
+    final all = [for (final (s, _) in series) ...s.points];
+    var minX = all.map((p) => p.x).reduce(min);
+    var maxX = all.map((p) => p.x).reduce(max);
+    if (maxX - minX < 1) {
+      minX -= 0.5;
+      maxX += 0.5;
+    }
+    final fmt = widget.valeur ?? (v) => nombre(v.round());
+    // Période visible, déduite du zoom (échelle et décalage horizontal).
+    final m = _zoom.value;
+    final echelle = m.getMaxScaleOnAxis();
+    final zoome = echelle > 1.01;
+    final span = (maxX - minX) / echelle;
+    final debut =
+        (minX + (-m.getTranslation().x / (echelle * _largeur)) * (maxX - minX))
+            .clamp(minX, maxX - span);
+    final heure = span < 3;
+    String date(double x) {
+      final d = DateTime.fromMillisecondsSinceEpoch((x * 86400000).round());
+      return heure ? '${d.day}/${d.month} ${d.hour}h' : '${d.day}/${d.month}';
+    }
+
+    final shown = widget.versions
+        .where((v) => v.$2 >= debut && v.$2 <= debut + span)
+        .toList();
+    final labels = shown.length <= 8;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                zoome ? 'Du ${date(debut)} au ${date(debut + span)}.' : 'Pince ou fais tourner la molette pour zoomer sur une période.',
+                style: small.copyWith(color: scheme.onSurfaceVariant),
+              ),
             ),
-        ],
-        gridData: const FlGridData(drawVerticalLine: false),
-        borderData: FlBorderData(show: false),
-        extraLinesData: ExtraLinesData(
-          horizontalLines: [
-            if (zero)
-              HorizontalLine(y: 0, color: scheme.outline, strokeWidth: 1),
-          ],
-          verticalLines: [
-            for (final (n, x) in shown)
-              VerticalLine(
-                x: x,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
-                strokeWidth: 1,
-                dashArray: [4, 4],
-                label: VerticalLineLabel(
-                  show: labels,
-                  alignment: Alignment.topRight,
-                  padding: const EdgeInsets.only(left: 2, top: 2),
-                  style: small.copyWith(color: scheme.onSurfaceVariant),
-                  labelResolver: (_) => 'v$n',
-                ),
+            if (zoome)
+              IconButton(
+                tooltip: 'Toute la période',
+                icon: const Icon(Icons.zoom_out_map),
+                onPressed: () => _zoom.value = Matrix4.identity(),
               ),
           ],
         ),
-        titlesData: FlTitlesData(
-          topTitles: const AxisTitles(),
-          rightTitles: const AxisTitles(),
-          leftTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 44,
-              getTitlesWidget: (v, meta) => SideTitleWidget(
-                meta: meta,
-                child: Text(fmt(v), style: small),
-              ),
-            ),
-          ),
-          bottomTitles: AxisTitles(
-            sideTitles: SideTitles(
-              showTitles: true,
-              reservedSize: 24,
-              interval: max(1, (maxX - minX) / 4),
-              getTitlesWidget: (v, meta) => SideTitleWidget(
-                meta: meta,
-                child: Text(_date(v), style: small),
-              ),
-            ),
-          ),
-        ),
-        lineTouchData: LineTouchData(
-          touchTooltipData: LineTouchTooltipData(
-            getTooltipColor: (_) => scheme.surfaceContainerHigh,
-            getTooltipItems: (spots) => [
-              for (final s in spots)
-                LineTooltipItem(
-                  '${series[s.barIndex].$1.leek} · ${_date(s.x)} : ${fmt(s.y)}',
-                  small.copyWith(color: series[s.barIndex].$2),
+        LayoutBuilder(
+          builder: (context, box) {
+            _largeur = max(1, box.maxWidth - _axe);
+            return SizedBox(
+              height: widget.height,
+              child: LineChart(
+                transformationConfig: FlTransformationConfig(
+                  scaleAxis: FlScaleAxis.horizontal,
+                  // Une heure au plus serré.
+                  maxScale: max(1, min(500, (maxX - minX) * 24)),
+                  trackpadScrollCausesScale: true,
+                  transformationController: _zoom,
                 ),
-            ],
-          ),
+                LineChartData(
+                  minX: minX,
+                  maxX: maxX,
+                  clipData: const FlClipData.horizontal(),
+                  lineBarsData: [
+                    for (final (s, c) in series)
+                      LineChartBarData(
+                        spots: [for (final p in s.points) FlSpot(p.x, p.y)],
+                        color: c,
+                        barWidth: 2,
+                        dotData: FlDotData(show: s.points.length == 1),
+                      ),
+                  ],
+                  gridData: const FlGridData(drawVerticalLine: false),
+                  borderData: FlBorderData(show: false),
+                  extraLinesData: ExtraLinesData(
+                    horizontalLines: [
+                      if (widget.zero)
+                        HorizontalLine(
+                          y: 0,
+                          color: scheme.outline,
+                          strokeWidth: 1,
+                        ),
+                    ],
+                    verticalLines: [
+                      for (final (n, x) in widget.versions)
+                        VerticalLine(
+                          x: x,
+                          color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                          strokeWidth: 1,
+                          dashArray: [4, 4],
+                          label: VerticalLineLabel(
+                            show: labels,
+                            alignment: Alignment.topRight,
+                            padding: const EdgeInsets.only(left: 2, top: 2),
+                            style: small.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            labelResolver: (_) => 'v$n',
+                          ),
+                        ),
+                    ],
+                  ),
+                  titlesData: FlTitlesData(
+                    topTitles: const AxisTitles(),
+                    rightTitles: const AxisTitles(),
+                    leftTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: _axe,
+                        getTitlesWidget: (v, meta) => SideTitleWidget(
+                          meta: meta,
+                          child: Text(fmt(v), style: small),
+                        ),
+                      ),
+                    ),
+                    bottomTitles: AxisTitles(
+                      sideTitles: SideTitles(
+                        showTitles: true,
+                        reservedSize: 24,
+                        // Quatre dates sur la période visible.
+                        interval: max(1 / 24, span / 4),
+                        getTitlesWidget: (v, meta) => SideTitleWidget(
+                          meta: meta,
+                          child: Text(date(v), style: small),
+                        ),
+                      ),
+                    ),
+                  ),
+                  lineTouchData: LineTouchData(
+                    touchTooltipData: LineTouchTooltipData(
+                      getTooltipColor: (_) => scheme.surfaceContainerHigh,
+                      getTooltipItems: (spots) => [
+                        for (final s in spots)
+                          LineTooltipItem(
+                            '${series[s.barIndex].$1.leek} · ${date(s.x)} : ${fmt(s.y)}',
+                            small.copyWith(color: series[s.barIndex].$2),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
         ),
-      ),
-    ),
-  );
+      ],
+    );
+  }
 }
 
 /// Carte 1 : « Mon IA progresse-t-elle ? »

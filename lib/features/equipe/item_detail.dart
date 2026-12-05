@@ -222,6 +222,25 @@ class _ItemDetailState extends State<_ItemDetail> {
         if (effects.any((e) => e['id'] == 1)) 'wisdom',
       }.toList();
       final theme = Theme.of(context);
+      // Téléphone : actions secondaires en icônes, fermeture par la croix du titre.
+      final petit = MediaQuery.sizeOf(context).width < largeurDeuxColonnes;
+      void retirer() {
+        Navigator.pop(context);
+        widget.onRemove!();
+      }
+
+      void remplacer() {
+        Navigator.pop(context);
+        widget.onReplace!();
+      }
+
+      final acheter = widget.farmerId == null
+          ? null
+          : AcheterBouton(
+              farmerId: widget.farmerId!,
+              kind: widget.kind,
+              itemId: widget.template,
+            );
       return AlertDialog(
         title: Row(
           children: [
@@ -240,6 +259,12 @@ class _ItemDetailState extends State<_ItemDetail> {
                 ],
               ),
             ),
+            if (petit)
+              IconButton(
+                tooltip: 'Fermer',
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
+              ),
           ],
         ),
         content: SizedBox(
@@ -278,6 +303,21 @@ class _ItemDetailState extends State<_ItemDetail> {
                           runSpacing: 8,
                           children: [for (final s in used) _statField(s)],
                         ),
+                        if (_fields.values.any(
+                          (c) => c.text != '${_real(_key(c))}',
+                        ))
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.undo, size: 18),
+                              label: const Text('Valeurs du poireau'),
+                              onPressed: () => setState(() {
+                                for (final e in _fields.entries) {
+                                  e.value.text = '${_real(e.key)}';
+                                }
+                              }),
+                            ),
+                          ),
                       ],
                       const SizedBox(height: 12),
                       Text('Effets', style: theme.textTheme.titleSmall),
@@ -295,46 +335,66 @@ class _ItemDetailState extends State<_ItemDetail> {
                   ),
                 ),
         ),
-        actions: [
-          if (widget.onRemove != null)
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-                widget.onRemove!();
-              },
-              style: TextButton.styleFrom(
-                foregroundColor: theme.colorScheme.error,
-              ),
-              child: const Text('Retirer'),
-            ),
-          if (widget.onReplace != null)
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-                widget.onReplace!();
-              },
-              child: const Text('Remplacer…'),
-            ),
-          if (widget.farmerId != null)
-            AcheterBouton(
-              farmerId: widget.farmerId!,
-              kind: widget.kind,
-              itemId: widget.template,
-            ),
-          if (_fields.values.any((c) => c.text != '${_real(_key(c))}'))
-            TextButton(
-              onPressed: () => setState(() {
-                for (final e in _fields.entries) {
-                  e.value.text = '${_real(e.key)}';
-                }
-              }),
-              child: const Text('Valeurs du poireau'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Fermer'),
-          ),
-        ],
+        actions: petit
+            ? [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onRemove != null || widget.onReplace != null)
+                      Row(
+                        children: [
+                          if (widget.onRemove != null)
+                            IconButton(
+                              tooltip: 'Retirer du poireau',
+                              icon: const Icon(Icons.remove_circle_outline),
+                              color: theme.colorScheme.error,
+                              onPressed: retirer,
+                            ),
+                          if (widget.onRemove != null &&
+                              widget.onReplace != null)
+                            const SizedBox(width: 8),
+                          if (widget.onReplace != null)
+                            IconButton(
+                              tooltip: 'Remplacer par un autre objet',
+                              icon: const Icon(Icons.swap_horiz),
+                              onPressed: remplacer,
+                            ),
+                        ],
+                      ),
+                    if (acheter != null)
+                      Align(alignment: Alignment.centerRight, child: acheter),
+                  ],
+                ),
+              ]
+            : [
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (widget.onRemove != null)
+                      TextButton(
+                        onPressed: retirer,
+                        style: TextButton.styleFrom(
+                          foregroundColor: theme.colorScheme.error,
+                        ),
+                        child: const Text('Retirer'),
+                      ),
+                    if (widget.onReplace != null)
+                      TextButton(
+                        onPressed: remplacer,
+                        child: const Text('Remplacer…'),
+                      ),
+                    ?acheter,
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Fermer'),
+                    ),
+                  ],
+                ),
+              ],
       );
     },
   );

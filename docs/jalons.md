@@ -345,3 +345,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - 5 décembre : l'archive Git des combats (`LWGarden/Data/fights`, workflow « Archive des combats ») quitte le dépôt d'IA ;
   le workflow « Import des combats » de HQ est retiré. HQ archive seul (`archive.ts`) ; le dépôt d'IA lit une copie
   (`HqCopy.py`). Garden ne sert plus qu'au déploiement (`Garden.py push`, `publications.json`).
+- 5 décembre (suite) : Garden et tout le Python quittent le dépôt d'IA. Déploiement : `npm run deploy` (`scripts/deploy/`) ;
+  combats : `npm run fights:copy` et `npm run fights:summary` (`scripts/fights/`) ; historique des versions :
+  `data/publications.json` (HQ lit aussi l'ancien `LWGarden/Data/`). L'outil d'équipement `ExternalTooling/loadout` est
+  retiré : à refaire dans HQ.

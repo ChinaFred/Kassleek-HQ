@@ -25,7 +25,7 @@ test("niveaux nommés : groupes, valeurs et commentaires", () => {
   const g = parseLevels(LEVELS);
   assert.deepStrictEqual(g.map((x) => x.name), ["ATTACK", "SURVIVAL"]);
   assert.strictEqual(g[0].doc, "Attaque (`attack`) : prix d'un point.");
-  assert.deepStrictEqual(g[0].levels[1], { name: "appoint", value: 0.4, doc: "Frappe d'appoint." });
+  assert.deepStrictEqual(g[0].levels[1], { name: "appoint", value: 0.4, doc: "Frappe d'appoint.", simple: null });
   assert.strictEqual(g[1].doc, "Survie.");
 });
 
@@ -50,4 +50,22 @@ test("répliques : un « ] » dans une chaîne ne coupe pas le tableau", () => {
   const src = 'export const A = [\n  "Prends [ça] !",\n  "Fin."\n]\nexport const B = [\n  "\\x41"\n]';
   assert.deepStrictEqual(parseArray(src, "A"), ["Prends [ça] !", "Fin."]);
   assert.strictEqual(parseArray(src, "B"), null);
+});
+
+test("niveaux : ligne @simple séparée du texte technique", () => {
+  const src = `/**
+ * Attaque : prix d'un point de dégât.
+ * @simple Combien il tient à frapper.
+ */
+export const ATTACK = {
+	/** Un point vaut 1,3 point.
+	 * @simple Attaque plus que la normale. */
+	offensif: 1.3,
+	/** Sans phrase simple. */
+	principal: 1
+} as const`;
+  const [g] = parseLevels(src);
+  assert.strictEqual(g.simple, "Combien il tient à frapper.");
+  assert.strictEqual(g.doc, "Attaque : prix d'un point de dégât.");
+  assert.deepStrictEqual(g.levels.map((l) => [l.doc, l.simple]), [["Un point vaut 1,3 point.", "Attaque plus que la normale."], ["Sans phrase simple.", null]]);
 });

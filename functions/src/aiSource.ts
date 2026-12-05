@@ -4,25 +4,33 @@
  * documentée de ces fichiers. Une forme inattendue rend une liste vide, jamais une valeur inventée.
  */
 
-export type Level = { name: string; value: number; doc: string };
-export type Group = { name: string; doc: string; levels: Level[] };
+/** `doc` : texte technique du commentaire ; `simple` : sa ligne `@simple` (phrase pour l'éleveur), null si absente. */
+export type Level = { name: string; value: number; doc: string; simple: string | null };
+export type Group = { name: string; doc: string; simple: string | null; levels: Level[] };
 export type Weight = { key: string; group: string | null; level: string | null; value: number | null };
 
 /** Commentaire `/** … *\/` nettoyé (étoiles et espaces de début de ligne retirés). */
 const clean = (c: string) => c.replace(/^\/\*\*|\*\/$/g, "").split("\n").map((l) => l.replace(/^\s*\*\s?/, "").trim()).join(" ").trim();
 
 /** Groupes de niveaux de `WeightLevels.ts` : `export const GROUPE = { /** doc *\/ niveau: valeur, … } as const`. */
+/** Sépare la ligne `@simple …` d'un commentaire nettoyé du reste. */
+export function splitSimple(text: string): { doc: string; simple: string | null } {
+  const i = text.indexOf("@simple");
+  if (i < 0) return { doc: text, simple: null };
+  return { doc: text.slice(0, i).trim(), simple: text.slice(i + 7).trim().slice(0, 200) || null };
+}
+
 export function parseLevels(src: string): Group[] {
   const groups: Group[] = [];
   const re = /(\/\*\*[\s\S]*?\*\/)\s*export const ([A-Z_]+) = \{([\s\S]*?)\} as const/g;
   for (const m of src.matchAll(re)) {
     const levels: Level[] = [];
     for (const l of m[3].matchAll(/(\/\*\*[\s\S]*?\*\/)\s*([A-Za-z_]\w*)\s*:\s*(-?\d+(?:\.\d+)?)/g)) {
-      levels.push({ name: l[2], value: Number(l[3]), doc: clean(l[1]) });
+      levels.push({ name: l[2], value: Number(l[3]), ...splitSimple(clean(l[1])) });
     }
     // Le commentaire capturé peut englober les précédents : on garde le dernier bloc.
     const doc = m[1].slice(m[1].lastIndexOf("/**"));
-    groups.push({ name: m[2], doc: clean(doc), levels });
+    groups.push({ name: m[2], ...splitSimple(clean(doc)), levels });
   }
   return groups;
 }

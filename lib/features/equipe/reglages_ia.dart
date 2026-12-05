@@ -393,7 +393,7 @@ const _poidsLabels = {
 };
 
 /// Poids du profil, chacun avec ses niveaux nommés (`WeightLevels.ts`) et leur explication ; les poids changés sont
-/// marqués. Le dépôt ne donne pas de libellé lisible : le nom de code reste le titre, l'explication est dessous.
+/// marqués. Une ligne par poids (libellé, niveau, phrase du niveau) ; l'icône info ouvre l'explication et tous les niveaux.
 class _Profil extends StatelessWidget {
   const _Profil({
     required this.weights,
@@ -436,8 +436,8 @@ class _Profil extends StatelessWidget {
                   .firstOrNull;
               final isChanged =
                   wanted[key] != null && wanted[key] != w['level'];
-              final groupDoc = '${group?['doc'] ?? ''}'.trim();
-              final levelDoc = '${level?['doc'] ?? ''}'.trim();
+              final levelText = _texte(level);
+              final label = _poidsLabels[key] ?? key;
               return Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Column(
@@ -447,35 +447,25 @@ class _Profil extends StatelessWidget {
                       children: [
                         Expanded(
                           flex: 2,
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _poidsLabels[key] ?? key,
-                                style: TextStyle(
-                                  fontWeight: isChanged
-                                      ? FontWeight.bold
-                                      : null,
-                                  color: isChanged ? scheme.primary : null,
-                                ),
-                              ),
-                              if (_poidsLabels[key] != null)
-                                Text(
-                                  key,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        fontFamily: 'monospace',
-                                        color: scheme.onSurfaceVariant,
-                                      ),
-                                ),
-                            ],
+                          child: Text.rich(
+                            TextSpan(
+                              text: label,
+                              children: [
+                                if (isChanged)
+                                  const TextSpan(text: ' · modifié'),
+                              ],
+                            ),
+                            style: TextStyle(
+                              fontWeight: isChanged ? FontWeight.bold : null,
+                              color: isChanged ? scheme.primary : null,
+                            ),
                           ),
                         ),
                         Expanded(
                           flex: 3,
                           child: levels.isEmpty || current == null
                               ? Text(
-                                  '${w['level'] ?? w['value']} (non modifiable)',
+                                  '${w['level'] ?? w['value']} (aucun niveau nommé dans le dépôt)',
                                 )
                               : DropdownButton<String>(
                                   isExpanded: true,
@@ -495,20 +485,117 @@ class _Profil extends StatelessWidget {
                                   ],
                                 ),
                         ),
+                        IconButton(
+                          icon: const Icon(Icons.info_outline),
+                          tooltip: 'Explication : $label',
+                          onPressed: () => _explication(
+                            context,
+                            key: key,
+                            label: label,
+                            group: group,
+                            levels: levels,
+                            current: current,
+                            original: w['level'] as String?,
+                          ),
+                        ),
                       ],
                     ),
-                    if (levelDoc.isNotEmpty)
-                      Text(
-                        '$current : $levelDoc',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                    if (groupDoc.isNotEmpty) Text(groupDoc, style: small),
+                    if (levelText.isNotEmpty) Text(levelText, style: small),
                   ],
                 ),
               );
             },
           ),
       ],
+    );
+  }
+
+  /// Phrase pour l'éleveur (`@simple` du dépôt d'IA), sinon le texte technique.
+  static String _texte(Map? m) {
+    final simple = '${m?['simple'] ?? ''}'.trim();
+    return simple.isNotEmpty ? simple : '${m?['doc'] ?? ''}'.trim();
+  }
+
+  /// Feuille d'explication d'un poids : ce qu'il règle, puis tous ses niveaux pour les comparer ; toucher un niveau
+  /// le choisit. Le texte technique reste dans « Détails techniques ».
+  void _explication(
+    BuildContext context, {
+    required String key,
+    required String label,
+    required Map? group,
+    required List<Map> levels,
+    required String? current,
+    required String? original,
+  }) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final small = theme.textTheme.bodySmall?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    final groupDoc = '${group?['doc'] ?? ''}'.trim();
+    final groupText = _texte(group);
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              Text(label, style: theme.textTheme.titleLarge),
+              Text(key, style: small?.copyWith(fontFamily: 'monospace')),
+              if (groupText.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(groupText),
+              ],
+              const SizedBox(height: 8),
+              for (final l in levels)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  enabled: !busy && current != null,
+                  leading: Icon(
+                    l['name'] == current
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    color: l['name'] == current ? scheme.primary : null,
+                  ),
+                  title: Text(
+                    '${l['name']} (${_num(l['value'])})'
+                    '${l['name'] == original ? ' · dans le dépôt' : ''}',
+                  ),
+                  subtitle: _texte(l).isEmpty ? null : Text(_texte(l)),
+                  selected: l['name'] == current,
+                  onTap: () {
+                    onChanged(key, l['name'] as String);
+                    Navigator.pop(ctx);
+                  },
+                ),
+              if (groupDoc.isNotEmpty && '${group?['simple'] ?? ''}'.isNotEmpty)
+                ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text('Détails techniques'),
+                  children: [
+                    Text(groupDoc, style: small),
+                    for (final l in levels)
+                      if ('${l['simple'] ?? ''}'.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            '${l['name']} : ${l['doc']}',
+                            style: small,
+                          ),
+                        ),
+                  ],
+                ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

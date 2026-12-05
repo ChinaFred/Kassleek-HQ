@@ -9,7 +9,9 @@ import 'features/stats/stats_page.dart';
 
 /// Coquille de l'app : quatre onglets, barre en bas sur téléphone, rail à gauche au-delà de 840 px.
 /// Un onglet n'est construit qu'à sa première visite (pas d'appel serveur pour un onglet jamais ouvert),
-/// puis garde son état.
+/// puis garde son état. Chaque onglet a sa propre pile de pages : une page ouverte depuis un onglet (fiche d'un
+/// poireau, analyse…) s'affiche sous le menu, qui reste visible partout. Retour : la page de l'onglet d'abord ;
+/// toucher l'onglet déjà choisi revient à sa première page.
 class Accueil extends StatefulWidget {
   const Accueil({super.key});
 
@@ -20,6 +22,7 @@ class Accueil extends StatefulWidget {
 class _AccueilState extends State<Accueil> {
   final _index = ValueNotifier<int>(0);
   final _visited = <int>{0};
+  final _navs = [for (var i = 0; i < 4; i++) GlobalKey<NavigatorState>()];
 
   /// Garde l'état des onglets quand la disposition passe de la barre au rail.
   final _stackKey = GlobalKey();
@@ -53,9 +56,24 @@ class _AccueilState extends State<Accueil> {
   };
 
   void _select(int i) {
+    if (i == _index.value) {
+      _navs[i].currentState?.popUntil((r) => r.isFirst);
+      return;
+    }
     _visited.add(i);
     _index.value = i;
   }
+
+  /// Onglet `i` dans sa propre pile de pages ; le retour système ne la dépile que si l'onglet est affiché.
+  Widget _onglet(int i, int index) => NavigatorPopHandler(
+    enabled: i == index,
+    onPopWithResult: (_) => _navs[i].currentState?.maybePop(),
+    child: Navigator(
+      key: _navs[i],
+      onGenerateRoute: (settings) =>
+          MaterialPageRoute(settings: settings, builder: (_) => _page(i)),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -68,7 +86,9 @@ class _AccueilState extends State<Accueil> {
           index: index,
           children: [
             for (var i = 0; i < _destinations.length; i++)
-              _visited.contains(i) ? _page(i) : const SizedBox.shrink(),
+              _visited.contains(i)
+                  ? _onglet(i, index)
+                  : const SizedBox.shrink(),
           ],
         );
         if (wide) {

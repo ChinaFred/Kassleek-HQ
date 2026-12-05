@@ -372,9 +372,11 @@ class AgregatCarte extends StatelessWidget {
     final wins = (r['wins'] as Map?) ?? const {};
     final losses = (r['losses'] as Map?) ?? const {};
     final draws = (r['draws'] as Map?) ?? const {};
-    final withDraws = ((draws['n'] as num?) ?? 0) > 0;
     num? med(Map side, String k) =>
         ((side['metrics'] as Map?)?[k] as Map?)?['median'] as num?;
+    // Colonne vide (aucun combat de ce résultat) : « — » dans chaque case.
+    String cell(Map side, String k) =>
+        ((side['n'] as num?) ?? 0) > 0 ? nombre(med(side, k)) : '—';
     TableRow row(List<String> cells, {bool head = false}) => TableRow(
       children: [
         for (final (i, c) in cells.indexed)
@@ -432,18 +434,18 @@ class AgregatCarte extends StatelessWidget {
                 row([
                   '',
                   'Victoire (${wins['n'] ?? 0})',
-                  if (withDraws) 'Nul (${draws['n']})',
+                  'Nul (${draws['n'] ?? 0})',
                   'Défaite (${losses['n'] ?? 0})',
                 ], head: true),
                 for (final e in _metricLabels.entries)
                   if (med(wins, e.key) != null ||
                       med(losses, e.key) != null ||
-                      (withDraws && med(draws, e.key) != null))
+                      med(draws, e.key) != null)
                     row([
                       e.value,
-                      nombre(med(wins, e.key)),
-                      if (withDraws) nombre(med(draws, e.key)),
-                      nombre(med(losses, e.key)),
+                      cell(wins, e.key),
+                      cell(draws, e.key),
+                      cell(losses, e.key),
                     ]),
               ],
             ),

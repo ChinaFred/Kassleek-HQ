@@ -30,6 +30,7 @@ class _StatsPageState extends State<StatsPage> {
   final _compte = ValueNotifier<int?>(null); // null = tous les comptes
   final _type = ValueNotifier<int>(0); // solo par défaut
   final _jours = ValueNotifier<int?>(30); // null = tout
+  final _version = ValueNotifier<int?>(null); // null = toutes les versions
 
   /// Fil de questions à Claude en cours : gardé quand les filtres changent.
   final _questions = QuestionsStats();
@@ -43,6 +44,7 @@ class _StatsPageState extends State<StatsPage> {
     _compte.dispose();
     _type.dispose();
     _jours.dispose();
+    _version.dispose();
     _questions.dispose();
     super.dispose();
   }
@@ -123,6 +125,7 @@ class _StatsPageState extends State<StatsPage> {
             _compte,
             _type,
             _jours,
+            _version,
             catalog,
           ]),
           builder: (context, _) {
@@ -132,14 +135,32 @@ class _StatsPageState extends State<StatsPage> {
                 .firstOrNull;
             // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans `us`.
             final parmi = (compte?.poireaux ?? nos).toSet();
+            // Versions proposées : celles des combats des autres filtres (période comprise).
+            final versions = versionsPresentes(
+              filtrer(
+                all,
+                type: _type.value,
+                jours: _jours.value,
+                leek: leek,
+                parmi: parmi,
+                now: DateTime.now(),
+              ),
+            );
+            final version = versions.any((v) => v.$1 == _version.value)
+                ? _version.value
+                : null;
             final fights = filtrer(
               all,
               type: _type.value,
               jours: _jours.value,
               leek: leek,
               parmi: parmi,
+              version: version,
               now: DateTime.now(),
             );
+            final base =
+                leek ??
+                (compte == null ? 'Tous les poireaux' : 'Compte ${compte.nom}');
             return _Tableau(
               questions: _questions,
               fiches: fiches,
@@ -147,11 +168,7 @@ class _StatsPageState extends State<StatsPage> {
               tous: nos,
               parmi: parmi,
               leek: leek,
-              scope:
-                  leek ??
-                  (compte == null
-                      ? 'Tous les poireaux'
-                      : 'Compte ${compte.nom}'),
+              scope: version == null ? base : '$base · version $version',
               type: _type.value,
               jours: _jours.value,
               catalog: catalog.value,
@@ -167,8 +184,11 @@ class _StatsPageState extends State<StatsPage> {
                   _compte.value = v;
                   _leek.value = null;
                 },
+                versions: versions,
+                version: version,
                 onType: (v) => _type.value = v,
                 onJours: (v) => _jours.value = v,
+                onVersion: (v) => _version.value = v,
               ),
             );
           },
@@ -178,7 +198,7 @@ class _StatsPageState extends State<StatsPage> {
   }
 }
 
-/// Filtres fixes : poireau (puces), type (Solo / Fermier / Équipe), période (30 j / 90 j / Tout).
+/// Filtres fixes : poireau (puces), type (Solo / Fermier / Équipe), période (30 j / 90 j / Tout), version d'IA.
 class _Filtres extends StatelessWidget {
   const _Filtres({
     required this.comptes,
@@ -191,6 +211,9 @@ class _Filtres extends StatelessWidget {
     required this.onCompte,
     required this.onType,
     required this.onJours,
+    required this.versions,
+    required this.version,
+    required this.onVersion,
   });
   final List<Compte> comptes;
   final List<String> tous;
@@ -202,6 +225,11 @@ class _Filtres extends StatelessWidget {
   final ValueChanged<String?> onLeek;
   final ValueChanged<int> onType;
   final ValueChanged<int?> onJours;
+
+  /// Versions des combats retenus par les autres filtres (numéro, nombre de combats), la plus récente d'abord.
+  final List<(int, int)> versions;
+  final int? version;
+  final ValueChanged<int?> onVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -272,6 +300,23 @@ class _Filtres extends StatelessWidget {
               selected: {jours ?? 0},
               onSelectionChanged: (s) => onJours(s.first == 0 ? null : s.first),
             ),
+            if (versions.isNotEmpty)
+              DropdownButton<int?>(
+                value: version,
+                hint: const Text('Toutes les versions'),
+                onChanged: onVersion,
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Toutes les versions'),
+                  ),
+                  for (final (v, n) in versions)
+                    DropdownMenuItem<int?>(
+                      value: v,
+                      child: Text('Version $v · $n combat${n > 1 ? 's' : ''}'),
+                    ),
+                ],
+              ),
           ],
         ),
       ],

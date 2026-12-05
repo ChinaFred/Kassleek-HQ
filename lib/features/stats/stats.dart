@@ -113,13 +113,15 @@ Map? indicateursPoireau(Map f, String leek) =>
 const typesCombat = {0: 'solo', 1: 'fermier', 2: 'équipe'};
 
 /// Combats retenus par les filtres, triés par date croissante : combats de test (context 0) exclus,
-/// type exact, `jours` derniers jours (null = tout), poireau présent dans notre camp (null = tous).
+/// type exact, `jours` derniers jours (null = tout), poireau présent dans notre camp (null = tous), version d'IA
+/// (`aiVersion.number`, null = toutes).
 List<Map<String, dynamic>> filtrer(
   Iterable<Map<String, dynamic>> all, {
   required int type,
   int? jours,
   String? leek,
   Set<String>? parmi,
+  int? version,
   required DateTime now,
 }) {
   final depuis = jours == null ? null : now.subtract(Duration(days: jours));
@@ -127,6 +129,7 @@ List<Map<String, dynamic>> filtrer(
     if (f['context'] == 0 || f['type'] != type) return false;
     final d = dateDe(f);
     if (depuis != null && (d == null || d.isBefore(depuis))) return false;
+    if (version != null && numeroVersion(f) != version) return false;
     if (leek != null) return nomsDe(f).contains(leek);
     return parmi == null || nomsDe(f).any(parmi.contains);
   }).toList();
@@ -134,6 +137,20 @@ List<Map<String, dynamic>> filtrer(
     (a, b) => ((a['date'] as num?) ?? 0).compareTo((b['date'] as num?) ?? 0),
   );
   return out;
+}
+
+/// Numéro lisible de la version d'IA d'un combat (`aiVersion.number`), null si inconnu.
+int? numeroVersion(Map f) =>
+    ((f['aiVersion'] as Map?)?['number'] as num?)?.toInt();
+
+/// Versions présentes dans `fights`, de la plus récente à la plus ancienne, avec leur nombre de combats.
+List<(int, int)> versionsPresentes(Iterable<Map> fights) {
+  final n = <int, int>{};
+  for (final f in fights) {
+    final v = numeroVersion(f);
+    if (v != null) n[v] = (n[v] ?? 0) + 1;
+  }
+  return [for (final v in n.keys.toList()..sort((a, b) => b - a)) (v, n[v]!)];
 }
 
 /// Un de nos comptes et ses poireaux (noms triés).

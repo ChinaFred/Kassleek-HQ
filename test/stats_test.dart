@@ -332,4 +332,19 @@ void main() {
       1,
     );
   });
+  test('filtre par version et versions présentes', () {
+    Map<String, dynamic> f(int date, int? v) => {
+      'type': 0,
+      'context': 2,
+      'date': date,
+      'usNames': ['A'],
+      'aiVersion': v == null ? null : {'number': v},
+    };
+    final all = [f(1, 21), f(2, 23), f(3, 23), f(4, null)];
+    final now = DateTime.now();
+    expect(filtrer(all, type: 0, version: 23, now: now).length, 2);
+    expect(filtrer(all, type: 0, version: 21, now: now).single['date'], 1);
+    expect(filtrer(all, type: 0, now: now).length, 4);
+    expect(versionsPresentes(all), [(23, 2), (21, 1)]);
+  });
 }

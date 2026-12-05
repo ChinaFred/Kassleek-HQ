@@ -172,7 +172,7 @@ export async function storedAggregate(uid: string, name: string) {
  * tiré du journal de l'IA (`fight/get-logs`, session du compte du combat). Les deux sont rangés dans le combat ; un
  * combat déjà analysé les rend sans appel. Sans journal lisible, le rapport n'est pas rangé (nouvel essai au prochain
  * appel) et `logsError` dit pourquoi. Pas de Claude. Avec `test: true`, lit un combat de test (`testFights`, même contrôle
- * du propriétaire) ; rien n'en est rangé dans `fightRaw` (export et analyses ne voient aucun combat de test).
+ * du propriétaire) ; son détail brut est rangé à part dans `fightRaw`, marqué `test: true`, pour l'export seulement.
  */
 export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);

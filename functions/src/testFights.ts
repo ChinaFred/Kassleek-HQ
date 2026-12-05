@@ -9,14 +9,15 @@ import { Kind, summarizeFight, targetOf, toHttps } from "./fights";
 import { loadCostOf, reportTexts, safeIndicators } from "./analysis";
 import { fightReport, FightReport, RawFightLogs } from "./fightReport";
 import { fightVersion } from "./archive";
+import { saveTestRaw } from "./rawStore";
 import type { CostOf, FightIndicators } from "./indicators";
 
 /**
  * Combats de test (gratuits, hors classement) contre les robots de Leek Wars. `startTestSeries` vérifie la cible et range
  * la demande dans `testSeries/{id}` ; `playTestSeries`, déclenché par sa création, règle le scénario de test HQ du compte
- * (un par type, réutilisé), joue les combats l'un après l'autre et range chacun dans `testFights/{id}`. Les collections
- * `fights`, `fightRaw`, stats et versions ne reçoivent aucun combat de test. Fonctions pures testées par
- * `test/testFights.test.js`.
+ * (un par type, réutilisé), joue les combats l'un après l'autre et range chacun dans `testFights/{id}`. Le détail et le
+ * journal de chaque combat sont aussi rangés dans `fightRaw`, marqués `test: true` (`saveTestRaw`), pour l'export ; `fights`,
+ * stats et versions ne reçoivent aucun combat de test. Fonctions pures testées par `test/testFights.test.js`.
  */
 
 /** Robots de Leek Wars (id de poireau négatif) ; leur niveau est adapté par le jeu. */
@@ -294,7 +295,9 @@ async function playSeries(ref: DocumentReference, s: any) {
       const report = logs ? fightReport(fight, logs, names, ...texts!) : null;
       const version = fightVersion(logs, [], "", 0);
       const outcome = outcomeOf(fight.winner, report, opsPerTurnOf(fight, names, indicators));
+      const raw = await saveTestRaw(fight, logs, { ownerUid: s.ownerUid, farmerId: f, seriesId: ref.id, aiVersion: version }, "test-hq");
       await db.doc(`testFights/${fightId}`).set({
+        ...(raw ? { raw } : {}),
         ...summary, usNames: names, result: outcome.result, indicators, opsPerTurn: outcome.opsPerTurn,
         ...(report ? { fightReport: report } : { fightReportError: "Journal de l'IA illisible au moment du combat." }),
         ownerUid: s.ownerUid, farmerId: f, seriesId: ref.id, index: i + 1, bots, test: true, status: "done", aiVersion: version,

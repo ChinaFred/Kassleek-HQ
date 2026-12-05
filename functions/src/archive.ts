@@ -5,7 +5,7 @@ import { ACCOUNTS_KEY } from "./crypto";
 import { readPublications, DEFAULT_REPO, LEEKWARS_GITHUB_TOKEN } from "./github";
 import { summarizeFight } from "./fights";
 import { loadCostOf, safeIndicators } from "./analysis";
-import { saveFightRaw, saveLogsRaw, unpack, loadRaw } from "./rawStore";
+import { saveFightRaw, saveLogsRaw, saveTestRaw, unpack, loadRaw } from "./rawStore";
 import type { CostOf } from "./indicators";
 
 /**
@@ -15,6 +15,8 @@ import type { CostOf } from "./indicators";
  * détail et le journal de l'IA des combats qui manquent (`fightRaw`) et leur résumé (`fights`). Règles reprises de
  * `LWGarden/src/FightArchive.py` : 30 nouveaux combats au plus par compte et par passage ; journal pas encore prêt
  * (combat de moins de 10 min) retenté au passage suivant, journal refusé abandonné après 3 passages ; arrêt du compte après 3 refus de session de suite.
+ * Combats de test : l'historique de Leek Wars ne les liste pas. Ceux que HQ joue sont rangés à la volée (`testFights.ts`) ; ceux
+ * joués avant ce rangement sont rattrapés ici (`archiveTestFights`), marqués `test: true` dans `fightRaw`.
  * Fonctions pures testées par `test/archive.test.js`.
  */
 
@@ -142,6 +144,57 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
   return stats;
 }
 
+/** Combats de test rattrapés par passage, et essais avant d'abandonner un combat dont Leek Wars ne rend plus le détail. */
+const MAX_TEST_CATCH_UP = 30;
+const MAX_TEST_FAILURES = 3;
+
+/** Combats de test à rattraper : ceux sans `raw` « ok », pas encore abandonnés, les plus récents d'abord, `max` au plus. */
+export function testFightsToCatchUp(docs: { id: string; raw?: unknown; rawFailures?: unknown; farmerId?: unknown }[], max = MAX_TEST_CATCH_UP) {
+  return docs
+    .filter((d) => d.raw !== "ok" && Number(d.rawFailures ?? 0) < MAX_TEST_FAILURES && Number.isInteger(Number(d.farmerId)) && Number(d.farmerId) > 0 && Number(d.id) > 0)
+    .sort((a, b) => Number(b.id) - Number(a.id))
+    .slice(0, max);
+}
+
+/**
+ * Rattrape les combats de test de l'administrateur joués par HQ dont le détail n'est pas rangé (joués avant ce rangement, ou
+ * rangement en échec) : détail et journal relus sur Leek Wars avec la session du compte, rangés dans `fightRaw` marqués comme
+ * test. Un journal que Leek Wars ne rend plus compte comme un échec ; au 3e, le combat garde son détail seul (« sans-journal »)
+ * et n'est plus redemandé. Rend le nombre de combats rangés.
+ */
+export async function archiveTestFights(adminUid: string): Promise<number> {
+  const db = getFirestore();
+  const snap = await db.collection("testFights").where("ownerUid", "==", adminUid).select("raw", "rawFailures", "farmerId", "seriesId", "aiVersion").get();
+  const todo = testFightsToCatchUp(snap.docs.map((d) => ({ id: d.id, raw: d.get("raw"), rawFailures: d.get("rawFailures"), farmerId: d.get("farmerId") })));
+  let saved = 0;
+  for (const t of todo) {
+    const id = Number(t.id);
+    const farmerId = Number(t.farmerId);
+    const doc = snap.docs.find((d) => d.id === t.id)!;
+    try {
+      const fight = await lwAuth<any>(farmerId, "GET", `fight/get/${id}`, undefined, { relogin: false });
+      if (fight?.status !== FINISHED) throw new Error("combat non terminé");
+      let logs: unknown = null;
+      try {
+        logs = await lwAuth(farmerId, "GET", `fight/get-logs/${id}`, undefined, { relogin: false });
+      } catch (e: any) {
+        console.error(`Archivage : journal du combat de test ${id} illisible`, e?.message ?? e);
+      }
+      const mark = { ownerUid: adminUid, farmerId, seriesId: doc.get("seriesId") ?? null, aiVersion: doc.get("aiVersion") ?? null };
+      const raw = await saveTestRaw(fight, logs, mark, "archive-hq-test");
+      const failures = Number(t.rawFailures ?? 0) + (raw === "ok" ? 0 : 1);
+      // Sans journal : redemandé aux passages suivants, puis gardé avec son détail seul.
+      await doc.ref.update({ ...(raw ? { raw } : {}), ...(raw === "ok" ? {} : { rawFailures: failures }) });
+      if (raw) saved++;
+    } catch (e: any) {
+      await doc.ref.update({ rawFailures: FieldValue.increment(1) }).catch(() => undefined);
+      console.error(`Archivage : combat de test ${id} non rangé`, e?.message ?? e);
+      if (e instanceof NoCredentials || e instanceof CredentialsRefused) break;
+    }
+  }
+  return saved;
+}
+
 /** Archive les combats des comptes de l'administrateur ; un compte en échec n'arrête pas les autres. */
 export async function archiveAll() {
   const db = getFirestore();
@@ -172,6 +225,11 @@ export async function archiveAll() {
       }
       console.error(`Archivage ${acc.name} impossible`, e?.message ?? e);
     }
+  }
+  try {
+    console.log(`Archivage : ${await archiveTestFights(adminUid)} combats de test rangés`);
+  } catch (e: any) {
+    console.error("Archivage des combats de test impossible", e?.message ?? e);
   }
   const names = new Map(docs.map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
   console.log(`Archivage : ${await repairVersions(adminUid, pubs, names)} versions de combat revues`);

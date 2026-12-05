@@ -322,7 +322,11 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   joués restent.
 - Page de série (`TestSeriesPage`) : progression, bilan, combats (appui : analyse du combat, `analyzeFight` avec
   `test: true`), « Lancer les N restants », « Relancer la même série ». Fiche du poireau : ligne « Combats de test ».
-- `fights`, `fightRaw`, statistiques et versions ne reçoivent aucun combat de test.
+- `fights`, statistiques et versions ne reçoivent aucun combat de test. Depuis le 2026-12-05, le détail et le journal de
+  chaque combat de test sont rangés dans `fightRaw`, marqués `test: true` (`testInfo` : propriétaire, fermier, série,
+  version) ; ceux joués avant sont rattrapés par l'archivage (30 par passage). L'export les rend avec `test: true`
+  (`?list=1&tests=0` les écarte, `tests=only` ne garde qu'eux). Les tests lancés hors de HQ (éditeur du site) ne sont pas
+  vus : l'historique de Leek Wars ne les liste pas.
 
 ## Statistiques en cartes (2026-12-05)
 

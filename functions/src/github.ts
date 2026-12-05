@@ -116,7 +116,7 @@ const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Vers
 const PUBLICATIONS = "LWGarden/Data/publications.json";
 
 /** Publication de Garden : commit court publié, numéro lisible et date de publication (secondes). */
-type Pub = { commit: string; number: number; at: number };
+type Pub = { commit: string; number: number; at: number; text: string };
 
 /**
  * Publications numérotées (« version N », depuis le 3 décembre 2026) lues dans l'historique du dépôt d'IA, de la plus
@@ -130,7 +130,11 @@ async function publications(r: Repo, ref: string): Promise<Pub[]> {
     if (!Array.isArray(raw)) return [];
     return raw.slice(-1000)
       .filter((p) => typeof p?.commit === "string" && /^[0-9a-f]{7,40}$/.test(p.commit) && Number.isSafeInteger(p?.number) && p.number > 0)
-      .map((p) => ({ commit: p.commit.slice(0, 7), number: p.number, at: Number(p.published_at) || 0 }))
+      .map((p) => ({
+        commit: p.commit.slice(0, 7), number: p.number, at: Number(p.published_at) || 0,
+        // Texte de la release : ligne « Version: » du commit publié, sinon son sujet (300 caractères au plus).
+        text: String((typeof p.message === "string" ? strategy(p.message) : null) ?? p.subject ?? "").slice(0, 300),
+      }))
       .sort((a, b) => a.at - b.at);
   } catch {
     return [];
@@ -141,13 +145,15 @@ async function publications(r: Repo, ref: string): Promise<Pub[]> {
  * Numéro de version d'un commit : sa publication s'il en a une ; sinon, si `at` (secondes) est donné, la dernière
  * publication faite avant : un déploiement sans changement du code des IA garde le numéro de la version en place.
  */
-export function versionOf(pubs: Pub[], sha: string | null | undefined, at?: number): number | null {
+export function pubOf(pubs: Pub[], sha: string | null | undefined, at?: number): Pub | null {
   if (!sha) return null;
   const exact = pubs.filter((p) => p.commit === sha.slice(0, 7)).pop();
-  if (exact) return exact.number;
+  if (exact) return exact;
   if (at == null) return null;
-  return pubs.filter((p) => p.at <= at).pop()?.number ?? null;
+  return pubs.filter((p) => p.at <= at).pop() ?? null;
 }
+
+export const versionOf = (pubs: Pub[], sha: string | null | undefined, at?: number) => pubOf(pubs, sha, at)?.number ?? null;
 
 /** Ce qui est déployé, ce qui attend sur la branche par défaut, et les derniers déploiements. */
 export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
@@ -175,7 +181,11 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
   const pubs = await publications(r, branch);
   const now = Date.now() / 1000;
   const secs = (iso: string | null | undefined) => (iso ? Date.parse(iso) / 1000 : undefined);
-  if (deployed) deployed.number = versionOf(pubs, deployed.sha, now);
+  if (deployed) {
+    const p = pubOf(pubs, deployed.sha, now);
+    deployed.number = p?.number ?? null;
+    deployed.release = p?.text ?? null;
+  }
   return {
     repo: r.name,
     branch,
@@ -189,7 +199,10 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
     runs: runs.workflow_runs.map((r: any) => ({
       id: r.id, status: r.status, conclusion: r.conclusion, createdAt: r.created_at, url: r.html_url, sha: r.head_sha.slice(0, 7),
       // Un run terminé a la version publiée à sa fin (la sienne, ou celle en place si le code des IA n'a pas changé).
-      number: versionOf(pubs, r.head_sha, r.status === "completed" && r.conclusion === "success" ? secs(r.updated_at) : undefined),
+      ...(() => {
+        const p = pubOf(pubs, r.head_sha, r.status === "completed" && r.conclusion === "success" ? secs(r.updated_at) : undefined);
+        return { number: p?.number ?? null, release: p?.text ?? null };
+      })(),
       event: r.event,
     })),
   };

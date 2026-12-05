@@ -153,9 +153,18 @@ class _DeploiementPageState extends State<DeploiementPage> {
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
-                Text(
+                SelectableText(
                   'Déployé : ${deployed == null ? 'aucun tag' : '${_version(deployed['number'], deployed['sha']?.toString().substring(0, 7) ?? '?')} · ${deployed['tag']}'}',
                 ),
+                if (deployed?['release'] case final String r when r.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 16, bottom: 4),
+                    child: Text(
+                      r,
+                      style: Theme.of(context).textTheme.bodySmall
+                          ?.copyWith(fontStyle: FontStyle.italic),
+                    ),
+                  ),
                 Text(
                   '${s['repo']} · branche ${s['branch']} : ${_version(s['head']['number'], s['head']['sha'])} — ${s['head']['version'] ?? s['head']['subject']}',
                 ),
@@ -208,8 +217,16 @@ class _DeploiementPageState extends State<DeploiementPage> {
                           '$label · ${_version(r['number'], r['sha'])}',
                         ),
                         subtitle: Text(
-                          '${_date(r['createdAt'] as String?)} · ${r['event'] == 'workflow_dispatch' ? 'lancé à la main' : r['event']}',
+                          [
+                            '${_date(r['createdAt'] as String?)} · ${r['event'] == 'workflow_dispatch' ? 'lancé à la main' : r['event']}',
+                            if (r['release'] case final String t
+                                when t.isNotEmpty)
+                              t,
+                          ].join('\n'),
                         ),
+                        isThreeLine:
+                            r['release'] is String &&
+                            (r['release'] as String).isNotEmpty,
                         trailing: SelectableText(
                           '${r['id']}',
                           style: Theme.of(context).textTheme.bodySmall,

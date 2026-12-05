@@ -250,3 +250,45 @@ export const deployAIs = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY]
   });
   return { ok: true };
 });
+
+const TEST_AI_FILE = /^[A-Za-z0-9_-]{1,60}\.ts$/;
+
+/** Première phrase du premier commentaire de documentation d'un fichier (description d'une IA de test), 200 caractères au plus. */
+export function firstDocSentence(src: string): string {
+  const m = /\/\*\*([\s\S]*?)\*\//.exec(src);
+  if (!m) return "";
+  const text = m[1].split("\n").map((l) => l.replace(/^\s*\*\s?/, "").trim()).join(" ").replace(/\s+/g, " ").trim();
+  return (/^.*?[.!?](\s|$)/.exec(text)?.[0] ?? text).trim().slice(0, 200);
+}
+
+/**
+ * IA de test du dépôt d'IA de l'appelant (`src/Tests/*.ts`, 20 au plus) : chemin sur le site (`Tests/<fichier>`), nom
+ * affiché et phrase de description (premier commentaire du fichier). Liste vide si le dossier n'existe pas.
+ */
+export const testAis = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  await quota(uid, "testais", 100, "Trop de lectures des IA de test aujourd'hui.");
+  const r = await requireRepo(uid, req.auth?.token.admin === true);
+  let list: unknown;
+  try {
+    list = await gh<unknown>(r, "/contents/src/Tests");
+  } catch {
+    return { ais: [] };
+  }
+  const files = (Array.isArray(list) ? list : [])
+    .filter((f: any) => f?.type === "file" && typeof f?.name === "string" && TEST_AI_FILE.test(f.name))
+    .slice(0, 20);
+  // Lectures en parallèle : 20 fichiers au plus, une description manquante n'empêche pas les autres.
+  const ais = await Promise.all((files as any[]).map(async (f) => {
+    let doc = "";
+    try {
+      const c = await gh<any>(r, `/contents/src/Tests/${enc(f.name)}`);
+      if (c?.encoding === "base64" && typeof c.content === "string") doc = firstDocSentence(Buffer.from(c.content, "base64").toString("utf8"));
+    } catch {
+      // Sans description : l'IA reste proposée par son nom.
+    }
+    const name = f.name.replace(/\.ts$/, "").replace(/^Test_/, "").replace(/_/g, " ");
+    return { path: `Tests/${f.name}`, name, doc };
+  }));
+  return { ais };
+});

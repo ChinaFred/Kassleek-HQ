@@ -67,7 +67,31 @@ class _TestSheetState extends State<TestSheet> {
   bool _busy = false;
   String? _error;
 
+  /// IA de test jouée par nos poireaux (`Tests/<fichier>.ts`) ; null : leur IA habituelle.
+  String? _ai;
+
+  /// IA de test du dépôt d'IA (`testAis`) ; null pendant la lecture, vide si aucune ou illisible.
+  List<Map>? _ais;
+
   bool get _solo => widget.target['kind'] == 'solo';
+
+  @override
+  void initState() {
+    super.initState();
+    _chargerIas();
+  }
+
+  Future<void> _chargerIas() async {
+    try {
+      final r = await callServer('testAis') as Map;
+      if (mounted) {
+        setState(() => _ais = ((r['ais'] as List?) ?? []).cast<Map>());
+      }
+    } catch (e) {
+      debugPrint('IA de test illisibles : $e');
+      if (mounted) setState(() => _ais = const []);
+    }
+  }
 
   @override
   void dispose() {
@@ -92,6 +116,7 @@ class _TestSheetState extends State<TestSheet> {
         'bot': _solo ? _bot : null,
         'botAi': _botAi,
         'seed': _fixedSeed ? _seedValue : null,
+        'ai': _ai,
       });
       if (mounted) Navigator.pop(context, id);
     } on ServerException catch (e) {
@@ -165,6 +190,44 @@ class _TestSheetState extends State<TestSheet> {
                   ),
               ],
             ),
+            titre('IA de ${_solo ? 'ton poireau' : 'tes poireaux'}'),
+            if (_ais == null)
+              const LinearProgressIndicator()
+            else ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Son IA'),
+                    selected: _ai == null,
+                    onSelected: (_) => setState(() => _ai = null),
+                  ),
+                  for (final a in _ais!)
+                    Tooltip(
+                      message: '${a['doc'] ?? ''}',
+                      child: ChoiceChip(
+                        label: Text('${a['name']}'),
+                        selected: _ai == a['path'],
+                        onSelected: (_) =>
+                            setState(() => _ai = a['path'] as String),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                _ai == null
+                    ? (_ais!.isEmpty
+                          ? 'Aucune IA de test dans le dépôt d\'IA (dossier src/Tests) : le poireau joue son IA.'
+                          : 'Le poireau joue l\'IA qui lui est assignée sur Leek Wars.')
+                    : '${_ais!.where((a) => a['path'] == _ai).firstOrNull?['doc'] ?? ''} '
+                          'Le temps du test seulement : son IA en classé ne change pas.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
             const SizedBox(height: 8),
             ExpansionTile(
               tilePadding: EdgeInsets.zero,

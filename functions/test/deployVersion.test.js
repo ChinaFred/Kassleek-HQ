@@ -21,3 +21,12 @@ test("sans date ni publication, pas de numéro", () => {
   assert.strictEqual(versionOf(pubs, "a5f1621", 50), null);
   assert.strictEqual(versionOf([], "a5f1621", 300), null);
 });
+
+test("première phrase du commentaire d'une IA de test", () => {
+  const { firstDocSentence } = require("../lib/github.js");
+  assert.strictEqual(
+    firstDocSentence("// @version:5.8\n/**\n * Fonce sur l'ennemi et frappe fort. Ne se soigne presque pas.\n */\nconst x = 1"),
+    "Fonce sur l'ennemi et frappe fort.",
+  );
+  assert.strictEqual(firstDocSentence("const x = 1"), "");
+});

@@ -21,8 +21,11 @@ test("robots : fermier et équipe, distincts, autant que nos poireaux, 6 au plus
 });
 
 test("options : robot fixe en solo seulement, graine bornée", () => {
-  assert.deepStrictEqual(testOptions("solo", { bot: -2, botAi: "normal", seed: 42 }), { bot: -2, botAi: "normal", seed: 42 });
-  assert.deepStrictEqual(testOptions("farmer", {}), { bot: null, botAi: "lambda", seed: null });
+  assert.deepStrictEqual(testOptions("solo", { bot: -2, botAi: "normal", seed: 42 }), { bot: -2, botAi: "normal", seed: 42, ai: null });
+  assert.deepStrictEqual(testOptions("farmer", {}), { bot: null, botAi: "lambda", seed: null, ai: null });
+  assert.strictEqual(testOptions("solo", { ai: "Tests/Test_Offensif.ts" }).ai, "Tests/Test_Offensif.ts");
+  assert.throws(() => testOptions("solo", { ai: "Main/Kassbi_Book.ts" }));
+  assert.throws(() => testOptions("solo", { ai: "Tests/../x.ts" }));
   assert.strictEqual(testOptions("solo", { botAi: "confirmed" }).botAi, "confirmed");
   assert.strictEqual(testOptions("solo", { botAi: "expert" }).botAi, "expert");
   assert.strictEqual(testOptions("solo", { botAi: "toString" }).botAi, "lambda");

@@ -45,9 +45,16 @@ export const BOT_AIS = { lambda: "/lambda", normal: "/normal", confirmed: "confi
 export type BotAi = keyof typeof BOT_AIS;
 export const botAiOf = (v: unknown): BotAi => (typeof v === "string" && Object.hasOwn(BOT_AIS, v) ? (v as BotAi) : "lambda");
 
-export type TestOptions = { bot: number | null; botAi: BotAi; seed: number | null };
+/** IA de test du dépôt d'IA (`src/Tests/<nom>.ts`), par son chemin sur le site. */
+export const TEST_AI_RE = /^Tests\/[A-Za-z0-9_-]{1,60}\.ts$/;
 
-/** Options d'une série, validées : robot fixe en solo seulement, graine entière de 1 à 2147483647 ou null. */
+/** `ai` : IA de test jouée par nos poireaux à la place de la leur (null : leur IA). */
+export type TestOptions = { bot: number | null; botAi: BotAi; seed: number | null; ai: string | null };
+
+/**
+ * Options d'une série, validées : robot fixe en solo seulement, graine entière de 1 à 2147483647 ou null, IA de test de
+ * la forme `Tests/<nom>.ts` ou null.
+ */
 export function testOptions(kind: Kind, data: any): TestOptions {
   const bot = data?.bot == null ? null : Number(data.bot);
   if (bot != null && (kind !== "solo" || !BOTS[bot])) throw new HttpsError("invalid-argument", "Robot inconnu.");
@@ -55,7 +62,9 @@ export function testOptions(kind: Kind, data: any): TestOptions {
   if (seed != null && (!Number.isInteger(seed) || seed < 1 || seed > 2147483647)) {
     throw new HttpsError("invalid-argument", "Graine invalide : un entier de 1 à 2147483647.");
   }
-  return { bot, botAi: botAiOf(data?.botAi), seed };
+  const ai = data?.ai == null ? null : String(data.ai);
+  if (ai != null && !TEST_AI_RE.test(ai)) throw new HttpsError("invalid-argument", "IA de test inconnue.");
+  return { bot, botAi: botAiOf(data?.botAi), seed, ai };
 }
 
 /**
@@ -268,7 +277,9 @@ async function playSeries(ref: DocumentReference, s: any) {
   let aiVersion: any = null;
   try {
     await ref.update({ status: "running", startedAt: FieldValue.serverTimestamp() });
-    const ours = await oursOf(s);
+    // IA de test choisie : nos poireaux la jouent à la place de leur IA, le temps de la série.
+    const ai = s.options?.ai;
+    const ours = (await oursOf(s)).map((l) => (typeof ai === "string" && TEST_AI_RE.test(ai) ? { ...l, ai } : l));
     const scenario = await prepareScenario(s, ours);
     const botAi = BOT_AIS[botAiOf(s.options?.botAi)];
     let costOf: CostOf | null = null;

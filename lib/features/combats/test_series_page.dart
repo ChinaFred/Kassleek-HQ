@@ -185,6 +185,8 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
             ligne(
               [
                 adversaire,
+                if (o['ai'] is String)
+                  'IA de test ${(o['ai'] as String).replaceAll(RegExp(r'^Tests/(Test_)?|\.ts$'), '').replaceAll('_', ' ')}',
                 'IA des robots ${botAiLabels[o['botAi']] ?? 'Lambda'}',
                 o['seed'] == null ? 'graine au hasard' : 'graine ${o['seed']}',
                 if (created != null)

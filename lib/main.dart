@@ -45,10 +45,19 @@ class KassleekApp extends StatelessWidget {
   }
 }
 
-class LoginPage extends StatelessWidget {
+/// Page de connexion : nom et rôle de l'app, ce qu'elle permet, connexion Google (accès sur invitation).
+class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
 
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  bool _busy = false;
+
   Future<void> _signIn(BuildContext context) async {
+    setState(() => _busy = true);
     try {
       if (kIsWeb) {
         await FirebaseAuth.instance.signInWithPopup(
@@ -83,16 +92,120 @@ class LoginPage extends StatelessWidget {
           SnackBar(content: Text('Connexion échouée : ${e.code}')),
         );
       }
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    Widget point(IconData icon, String text) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Icon(icon, size: 20, color: scheme.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: theme.textTheme.bodyMedium)),
+        ],
+      ),
+    );
     return Scaffold(
-      body: Center(
-        child: FilledButton(
-          onPressed: () => _signIn(context),
-          child: const Text('Se connecter avec Google'),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(16),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Card(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 32, 24, 24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 72,
+                          height: 72,
+                          decoration: BoxDecoration(
+                            color: scheme.primaryContainer,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.eco,
+                            size: 40,
+                            color: scheme.onPrimaryContainer,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        "Kass'leek HQ",
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.headlineMedium?.copyWith(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Le QG de tes poireaux Leek Wars',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      point(
+                        Icons.groups_outlined,
+                        'Tous tes comptes et tes poireaux au même endroit',
+                      ),
+                      point(
+                        Icons.shield_outlined,
+                        'Équipement, capital et achats sans ouvrir le site',
+                      ),
+                      point(
+                        Icons.sports_kabaddi_outlined,
+                        'Combats, statistiques et évolution des versions',
+                      ),
+                      point(
+                        Icons.tips_and_updates_outlined,
+                        'Conseils de Claude et réglages de ton IA',
+                      ),
+                      const SizedBox(height: 24),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size.fromHeight(48),
+                        ),
+                        onPressed: _busy ? null : () => _signIn(context),
+                        icon: _busy
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.login),
+                        label: Text(
+                          _busy ? 'Connexion…' : 'Se connecter avec Google',
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Accès sur invitation : demande à l\'administrateur de t\'ajouter.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ),
     );

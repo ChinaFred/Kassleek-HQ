@@ -281,3 +281,20 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   pourquoi rien ne l'a été (`catchUp`).
 - Les analyses lisent d'abord le détail et le journal rangés (`fightRaw`), ne demandent à Leek Wars que ce qui manque
   (session du compte, revérifié) et le rangent.
+
+## Fiche du poireau allégée (2026-12-04)
+
+- Fiche : en-tête, caractéristiques, armes et puces, « Aller plus loin », 10 derniers combats (« Voir les 20 derniers »).
+  « Aller plus loin » ouvre des pages dédiées : Recommandations (équipement actuel rappelé en haut), Profil et répliques
+  de l'IA (`IaPoireauPage`), Évolution des versions, Analyse des 50 derniers combats (`ouvrirAnalyse`). Résumés vivants :
+  titres du dernier fil, nombre de tickets non terminés.
+- Armes et puces : × de retrait dans le coin (retrait annulable, message effacé après 6 s), appui sur l'objet : sa fiche
+  avec « Remplacer… » (retrait puis choix d'un autre objet) et « Retirer ». Cases pleines : phrase d'aide sous le titre.
+- Fiche d'un objet : chances de coup critique une fois sous « Effets », valeur critique sous chaque effet.
+- Page IA : Profil et Répliques repliables (compteur de modifications), une barre « Demander ce changement » en bas,
+  tickets listés même si le dépôt est illisible (liens limités à `https://github.com`). Poids affichés par leur nom
+  lisible (Attaque, Mise à mort…), clé en second.
+- Déploiement des IA : « version N (commit) », numéro lu dans `LWGarden/Data/publications.json` du dépôt d'IA par
+  `deployStatus` ; sans ce fichier, le commit seul.
+- Web : polices et ressources (`otf`, `ttf`, `bin`, `frag`) en `no-cache`, pour que les nouvelles icônes s'affichent
+  dès la mise à jour.

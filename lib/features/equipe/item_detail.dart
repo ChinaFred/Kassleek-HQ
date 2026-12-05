@@ -109,6 +109,34 @@ const _critical = 1.3;
 /// Effets bruts (« fixes ») : valeur appliquée telle quelle, sans caractéristique (`EffectRaw*` du moteur).
 const _raw = {31, 32, 37, 38, 39, 40, 41, 42, 44, 52, 54, 57};
 
+/// Cibles d'un effet (`targets` du catalogue, masque du moteur : 1 ennemis, 2 alliés, 4 lanceur, 8 poireaux,
+/// 16 bulbes), en clair ; null si le masque est vide.
+String? _cibles(int t) {
+  if (t == 0) return null;
+  if (t == 31) return 'tout le monde';
+  // Poireaux (8) et bulbes (16) restreignent les alliés et les ennemis, pas le lanceur.
+  final poireaux = t & 8 != 0, bulbes = t & 16 != 0;
+  final qui = [
+    if (t & 4 != 0) 'toi',
+    if (t & 2 != 0)
+      poireaux && !bulbes
+          ? 'tes poireaux alliés'
+          : bulbes && !poireaux
+          ? 'tes bulbes'
+          : 'tes alliés',
+    if (t & 1 != 0)
+      poireaux && !bulbes
+          ? 'les poireaux ennemis'
+          : bulbes && !poireaux
+          ? 'les bulbes ennemis'
+          : 'les ennemis',
+  ];
+  if (qui.isEmpty) return null;
+  return qui.length == 1
+      ? qui.first
+      : '${qui.sublist(0, qui.length - 1).join(', ')} et ${qui.last}';
+}
+
 /// Ouvre la fiche d'un objet : coût, portée, effets, et valeur de chaque effet selon les caractéristiques
 /// du poireau, modifiables pour simuler. `onRemove` : objet équipé sur ce poireau, bouton « Retirer ».
 Future<void> showItemDetail(
@@ -194,6 +222,25 @@ class _ItemDetailState extends State<_ItemDetail> {
         if (effects.any((e) => e['id'] == 1)) 'wisdom',
       }.toList();
       final theme = Theme.of(context);
+      // Téléphone : actions secondaires en icônes, fermeture par la croix du titre.
+      final petit = MediaQuery.sizeOf(context).width < largeurDeuxColonnes;
+      void retirer() {
+        Navigator.pop(context);
+        widget.onRemove!();
+      }
+
+      void remplacer() {
+        Navigator.pop(context);
+        widget.onReplace!();
+      }
+
+      final acheter = widget.farmerId == null
+          ? null
+          : AcheterBouton(
+              farmerId: widget.farmerId!,
+              kind: widget.kind,
+              itemId: widget.template,
+            );
       return AlertDialog(
         title: Row(
           children: [
@@ -212,6 +259,12 @@ class _ItemDetailState extends State<_ItemDetail> {
                 ],
               ),
             ),
+            if (petit)
+              IconButton(
+                tooltip: 'Fermer',
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(context),
+              ),
           ],
         ),
         content: SizedBox(
@@ -250,9 +303,25 @@ class _ItemDetailState extends State<_ItemDetail> {
                           runSpacing: 8,
                           children: [for (final s in used) _statField(s)],
                         ),
+                        if (_fields.values.any(
+                          (c) => c.text != '${_real(_key(c))}',
+                        ))
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton.icon(
+                              icon: const Icon(Icons.undo, size: 18),
+                              label: const Text('Valeurs du poireau'),
+                              onPressed: () => setState(() {
+                                for (final e in _fields.entries) {
+                                  e.value.text = '${_real(e.key)}';
+                                }
+                              }),
+                            ),
+                          ),
                       ],
                       const SizedBox(height: 12),
                       Text('Effets', style: theme.textTheme.titleSmall),
+                      if (used.contains('agility')) _critique(),
                       for (final e in effects) ..._effectLines(e),
                       if (passive.isNotEmpty) ...[
                         const SizedBox(height: 8),
@@ -266,46 +335,66 @@ class _ItemDetailState extends State<_ItemDetail> {
                   ),
                 ),
         ),
-        actions: [
-          if (widget.onRemove != null)
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-                widget.onRemove!();
-              },
-              style: TextButton.styleFrom(
-                foregroundColor: theme.colorScheme.error,
-              ),
-              child: const Text('Retirer'),
-            ),
-          if (widget.onReplace != null)
-            TextButton(
-              onPressed: () {
-                Navigator.pop(context);
-                widget.onReplace!();
-              },
-              child: const Text('Remplacer…'),
-            ),
-          if (widget.farmerId != null)
-            AcheterBouton(
-              farmerId: widget.farmerId!,
-              kind: widget.kind,
-              itemId: widget.template,
-            ),
-          if (_fields.values.any((c) => c.text != '${_real(_key(c))}'))
-            TextButton(
-              onPressed: () => setState(() {
-                for (final e in _fields.entries) {
-                  e.value.text = '${_real(e.key)}';
-                }
-              }),
-              child: const Text('Valeurs du poireau'),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Fermer'),
-          ),
-        ],
+        actions: petit
+            ? [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onRemove != null || widget.onReplace != null)
+                      Row(
+                        children: [
+                          if (widget.onRemove != null)
+                            IconButton(
+                              tooltip: 'Retirer du poireau',
+                              icon: const Icon(Icons.remove_circle_outline),
+                              color: theme.colorScheme.error,
+                              onPressed: retirer,
+                            ),
+                          if (widget.onRemove != null &&
+                              widget.onReplace != null)
+                            const SizedBox(width: 8),
+                          if (widget.onReplace != null)
+                            IconButton(
+                              tooltip: 'Remplacer par un autre objet',
+                              icon: const Icon(Icons.swap_horiz),
+                              onPressed: remplacer,
+                            ),
+                        ],
+                      ),
+                    if (acheter != null)
+                      Align(alignment: Alignment.centerRight, child: acheter),
+                  ],
+                ),
+              ]
+            : [
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (widget.onRemove != null)
+                      TextButton(
+                        onPressed: retirer,
+                        style: TextButton.styleFrom(
+                          foregroundColor: theme.colorScheme.error,
+                        ),
+                        child: const Text('Retirer'),
+                      ),
+                    if (widget.onReplace != null)
+                      TextButton(
+                        onPressed: remplacer,
+                        child: const Text('Remplacer…'),
+                      ),
+                    ?acheter,
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Fermer'),
+                    ),
+                  ],
+                ),
+              ],
       );
     },
   );
@@ -334,6 +423,29 @@ class _ItemDetailState extends State<_ItemDetail> {
   );
 
   /// Une ligne par effet, puis une ligne par caractéristique qui le modifie.
+  /// Chances de coup critique, une fois pour tous les effets ; chaque effet affiche ensuite sa valeur critique.
+  Widget _critique() {
+    final a = _sim('agility');
+    final scheme = Theme.of(context).colorScheme;
+    final lw = LwColors.of(context);
+    final pct = a % 10 == 0 ? '${a ~/ 10}' : (a / 10).toStringAsFixed(1);
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Row(
+        children: [
+          StatIcon('agility', size: 16),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Coup critique : $pct % de chances (agilité $a), tous les effets ×$_critical',
+              style: TextStyle(color: lw.stat('agility', scheme)),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   List<Widget> _effectLines(Map e) {
     final scheme = Theme.of(context).colorScheme;
     final lw = LwColors.of(context);
@@ -353,7 +465,10 @@ class _ItemDetailState extends State<_ItemDetail> {
         'à l\'infini'
       else if (turns > 0)
         'pendant $turns tour(s)',
-      if (caster) 'sur le lanceur',
+      if (caster)
+        'sur le lanceur'
+      else if (_cibles((e['targets'] as num?)?.toInt() ?? 0) case final c?)
+        'sur $c',
     ].join(' · ');
     Widget sub(String stat, String text) => Padding(
       padding: const EdgeInsets.only(left: 20, top: 2),
@@ -415,11 +530,10 @@ class _ItemDetailState extends State<_ItemDetail> {
       );
     }
     if (stat != null || _raw.contains(id)) {
-      final a = _sim('agility');
       lines.add(
         sub(
           'agility',
-          'Coup critique : ${fmt(a / 10)} % de chances (agilité $a) → ×$_critical → ${range(lo * _critical, hi * _critical)}',
+          'En coup critique : ${range(lo * _critical, hi * _critical)}',
         ),
       );
     }

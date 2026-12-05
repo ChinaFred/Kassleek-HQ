@@ -67,6 +67,9 @@ class _PoireauPageState extends State<PoireauPage> {
     _snack(
       SnackBar(
         content: Text('Retiré : $name'),
+        // Avec un bouton, Flutter garde le message affiché ; on le fait disparaître après 6 s.
+        persist: false,
+        duration: const Duration(seconds: 6),
         action: SnackBarAction(
           label: 'Annuler',
           onPressed: () => _undoRemove(kind, item['template'], name, farmerId),

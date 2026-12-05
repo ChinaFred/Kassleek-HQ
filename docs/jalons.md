@@ -322,3 +322,6 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Page de série (`TestSeriesPage`) : progression, bilan, combats (appui : analyse du combat, `analyzeFight` avec
   `test: true`), « Lancer les N restants », « Relancer la même série ». Fiche du poireau : ligne « Combats de test ».
 - `fights`, `fightRaw`, statistiques et versions ne reçoivent aucun combat de test.
+- 5 décembre : l'archive Git des combats (`LWGarden/Data/fights`, workflow « Archive des combats ») quitte le dépôt d'IA ;
+  le workflow « Import des combats » de HQ est retiré. HQ archive seul (`archive.ts`) ; le dépôt d'IA lit une copie
+  (`HqCopy.py`). Garden ne sert plus qu'au déploiement (`Garden.py push`, `publications.json`).

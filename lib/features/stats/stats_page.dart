@@ -107,7 +107,7 @@ class _StatsPageState extends State<StatsPage> {
               .toList();
           if (all.isEmpty) {
             return const EtatVide(
-              'Aucun combat importé. Lance le workflow « Import des combats » ou des combats depuis l\'app.',
+              'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
             );
           }
           final leeks =

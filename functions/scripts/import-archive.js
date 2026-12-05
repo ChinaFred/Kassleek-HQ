@@ -1,6 +1,7 @@
 // Importe les combats archivés de Leekwars-AIs (LWGarden/Data) dans Firestore : résumé dans `fights`, détail et journaux
 // complets dans `fightRaw` (seulement ce qui manque), publications dans `publications`.
-// Usage : node functions/scripts/import-archive.js <dossier LWGarden/Data>. Lancé par le workflow « Import des combats ».
+// Usage : node functions/scripts/import-archive.js <dossier au format LWGarden/Data>. Plus lancé automatiquement : l'archive Git
+// des combats a quitté le dépôt d'IA le 5 décembre 2026 (HQ archive lui-même, `archive.ts`) ; gardé pour une reprise ponctuelle.
 // Idempotent : un combat déjà présent est mis à jour (résumé, version, indicateurs), son champ `source` n'est jamais écrasé.
 // Un dossier `<id>--<fermier>` est le même combat vu par un second de nos comptes : seul son journal est rangé.
 const fs = require("node:fs");

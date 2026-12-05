@@ -7,6 +7,7 @@ import '../../core/update/release.dart';
 import 'cle_claude_dialog.dart';
 import 'depot_ia_dialog.dart';
 import 'membres_dialog.dart';
+import 'notes_version.dart';
 
 /// Menu du compte connecté, présent dans la barre de chaque écran : photo du compte Google (repli sur son
 /// initiale), clé Claude, dépôt d'IA, membres (administrateur), APK, version, déconnexion.
@@ -33,6 +34,7 @@ class MenuCompte extends StatelessWidget {
             'depot' => showDepotIaDialog(context, isAdmin: isAdmin),
             'membres' => showMembresDialog(context),
             'apk' => openApkDownload(),
+            'notes' => showNotesVersion(context),
             _ => _signOut(),
           },
           itemBuilder: (_) => [
@@ -67,10 +69,11 @@ class MenuCompte extends StatelessWidget {
                 ),
               ),
             PopupMenuItem(
-              enabled: false,
+              value: 'notes',
               child: ListTile(
                 leading: const Icon(Icons.info_outline),
                 title: Text(versionLabel),
+                subtitle: const Text('Nouveautés'),
               ),
             ),
             PopupMenuItem(

@@ -22,3 +22,7 @@ const appCommit = String.fromEnvironment('APP_COMMIT');
 
 /// Site qui sert l'app web, l'APK et leurs manifestes.
 const hostingUrl = 'https://leekwars-ais-prod.web.app';
+
+/// Notes des 5 dernières nouveautés et corrections (JSON `[{build, date, text}]`), posées au build par
+/// `tool/release_notes.sh` ; vide dans un build local.
+const appReleaseNotes = String.fromEnvironment('APP_RELEASE_NOTES');

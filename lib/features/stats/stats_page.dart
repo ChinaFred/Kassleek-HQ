@@ -63,10 +63,11 @@ class _StatsPageState extends State<StatsPage> {
               .map((d) => d.data())
               .where((f) => f['context'] != 0)
               .toList();
-          if (all.isEmpty)
+          if (all.isEmpty) {
             return const EtatVide(
               'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
             );
+          }
           // Ordre alphabétique : il fixe aussi la couleur de chaque poireau.
           final tous = poireauxParCombats(all)..sort();
           return ListenableBuilder(

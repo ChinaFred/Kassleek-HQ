@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/etats.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
+import '../../core/theme.dart';
 import '../equipe/ticket_page.dart';
 import '../reglages/menu_compte.dart';
 
@@ -202,6 +204,8 @@ class _DeploiementPageState extends State<DeploiementPage> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 8),
+                const _ApercuDeploiement(),
                 const _DemandesEnCours(),
                 if (pending.isNotEmpty) ...[
                   const SizedBox(height: 24),
@@ -324,4 +328,237 @@ class _DemandesEnCours extends StatelessWidget {
       );
     },
   );
+}
+
+/// Aperçu à blanc du déploiement par HQ (ADR-003, étape 1) : pour chaque compte, ce qui serait créé, mis à jour,
+/// inchangé ou présent seulement sur le site. `previewDeploy` n'écrit ni sur Leek Wars ni dans le dépôt d'IA.
+class _ApercuDeploiement extends StatefulWidget {
+  const _ApercuDeploiement();
+
+  @override
+  State<_ApercuDeploiement> createState() => _ApercuDeploiementState();
+}
+
+class _ApercuDeploiementState extends State<_ApercuDeploiement> {
+  final _result = ValueNotifier<Map?>(null);
+  final _error = ValueNotifier<String?>(null);
+  final _busy = ValueNotifier<bool>(false);
+
+  Future<void> _preview() async {
+    _busy.value = true;
+    _error.value = null;
+    try {
+      // La Function lit chaque IA de chaque compte, au débit de Leek Wars : jusqu'à 5 minutes.
+      _result.value = await callServer(
+        'previewDeploy',
+        null,
+        const Duration(seconds: 310),
+      ) as Map;
+    } on ServerException catch (e) {
+      _error.value = e.message;
+    } finally {
+      _busy.value = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _busy,
+    builder: (context, busy, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        OutlinedButton.icon(
+          onPressed: busy ? null : _preview,
+          icon: const Icon(Icons.preview),
+          label: const Text('Aperçu du déploiement (sans écriture)'),
+        ),
+        if (busy)
+          const EtatChargement(
+            message: 'Lecture du dépôt et des IA de chaque compte… (jusqu\'à 5 minutes)',
+          )
+        else
+          ValueListenableBuilder(
+            valueListenable: _error,
+            builder: (context, error, _) => error != null
+                ? EtatErreur(
+                    'Aperçu du déploiement indisponible.',
+                    detail: error,
+                    onRetry: _preview,
+                  )
+                : ValueListenableBuilder(
+                    valueListenable: _result,
+                    builder: (context, r, _) =>
+                        r == null ? const SizedBox.shrink() : _Apercu(r),
+                  ),
+          ),
+      ],
+    ),
+  );
+}
+
+class _Apercu extends StatelessWidget {
+  const _Apercu(this.r);
+  final Map r;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final checks = r['checks'] as Map;
+    final (label, color) = _checks(context, '${checks['etat']}');
+    final refus = r['refus'] as String?;
+    final comptes = r['comptes'] as List;
+    final noms = [
+      for (final k in ['echecs', 'enCours'])
+        if ((checks[k] as List).isNotEmpty)
+          '${k == 'echecs' ? 'en échec' : 'en cours'} : ${(checks[k] as List).join(', ')}',
+    ];
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Aperçu de ${r['sha7']} — ${r['titre'] ?? r['sujet']}',
+            style: theme.textTheme.titleMedium,
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Pastille(label, color: color),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  [
+                    '${checks['total']} check(s)',
+                    ...noms,
+                    if (checks['message'] case final String m) m,
+                  ].join(' · '),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            ],
+          ),
+          if (refus != null || r['deployable'] != true)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber, color: scheme.error, size: 20),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      refus ?? 'Checks GitHub pas au vert : HQ refuserait ce commit.',
+                      style: TextStyle(color: scheme.error),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (refus == null && comptes.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Aucun compte Leek Wars : ajoute-en un dans Équipe.'),
+            ),
+          for (final c in comptes) _Compte(c as Map),
+        ],
+      ),
+    );
+  }
+
+  static (String, Color) _checks(BuildContext context, String etat) {
+    final lw = LwColors.of(context);
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return switch (etat) {
+      'vert' => ('checks au vert', lw.winText),
+      'rouge' => ('checks en échec', lw.lossText),
+      'en_cours' => ('checks en cours', lw.gold),
+      'aucun' => ('aucun check', muted),
+      _ => ('checks illisibles', muted),
+    };
+  }
+}
+
+class _Compte extends StatelessWidget {
+  const _Compte(this.c);
+  final Map c;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final erreur = c['erreur'] as String?;
+    List<String> liste(String k) =>
+        (c[k] as List? ?? const []).map((e) => '$e').toList();
+    final creerDossiers = liste('creerDossiers');
+    final creer = liste('creer');
+    final maj = liste('maj');
+    final siteSeulement = [
+      ...liste('siteSeulement'),
+      for (final d in liste('dossiersSiteSeulement')) '$d/',
+    ];
+    return Card(
+      margin: const EdgeInsets.only(top: 8),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('${c['nom']}', style: theme.textTheme.titleSmall),
+            if (erreur != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: SelectableText(
+                  erreur,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              )
+            else ...[
+              const SizedBox(height: 4),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Pastille('${creerDossiers.length} dossier(s) à créer'),
+                  Pastille('${creer.length} IA à créer'),
+                  Pastille('${maj.length} à mettre à jour'),
+                  Pastille('${c['inchangees']} inchangée(s)'),
+                  Pastille('${siteSeulement.length} seulement sur le site'),
+                ],
+              ),
+              _Liste('Dossiers à créer', creerDossiers),
+              _Liste('IA à créer', creer),
+              _Liste('IA à mettre à jour', maj),
+              _Liste(
+                'Présentes seulement sur le site (gardées)',
+                siteSeulement,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Liste repliable de chemins ; rien si elle est vide.
+class _Liste extends StatelessWidget {
+  const _Liste(this.titre, this.chemins);
+  final String titre;
+  final List<String> chemins;
+
+  @override
+  Widget build(BuildContext context) {
+    if (chemins.isEmpty) return const SizedBox.shrink();
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 8),
+      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      title: Text(
+        '$titre (${chemins.length})',
+        style: Theme.of(context).textTheme.bodyMedium,
+      ),
+      children: [SelectableText(chemins.join('\n'))],
+    );
+  }
 }

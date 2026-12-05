@@ -7,6 +7,7 @@ initializeApp();
 
 export { addAccount, syncAccounts, equip, spendCapital } from "./sync";
 export { deployStatus, deployAIs, setGithubRepo } from "./github";
+export { previewDeploy } from "./hqDeploy";
 export { gardenStatus, fightOpponents, startFights, refreshFights } from "./fights";
 
 // Vérifie la chaîne app -> fonction -> droit de membre.

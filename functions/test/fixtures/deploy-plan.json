@@ -1,0 +1,77 @@
+{
+  "_note": "Arbre Git du commit, code du dépôt, arborescence et code du site -> actions attendues. Logique reprise de scripts/deploy/ du dépôt d'IA (planDeployment, getLocalAis) ; ADR-003.",
+  "plans": [
+    {
+      "cas": "compte vide : dossiers créés du moins profond au plus profond, archive et DEPLOYED.ts écartés",
+      "arbre": [
+        { "path": "README.md", "type": "blob", "sha": "a" },
+        { "path": "src", "type": "tree" },
+        { "path": "src/Main", "type": "tree" },
+        { "path": "src/Main/Sub", "type": "tree" },
+        { "path": "src/Main/Sub/Deep.ts", "type": "blob", "sha": "b" },
+        { "path": "src/Main/Kassbi_Book.ts", "type": "blob", "sha": "c" },
+        { "path": "src/main.ts", "type": "blob", "sha": "d" },
+        { "path": "src/DEPLOYED.ts", "type": "blob", "sha": "e" },
+        { "path": "src/notes.txt", "type": "blob", "sha": "f" },
+        { "path": "src/_oldLeekScript", "type": "tree" },
+        { "path": "src/_oldLeekScript/legacy.ts", "type": "blob", "sha": "g" },
+        { "path": "tests/x.test.mjs", "type": "blob", "sha": "h" }
+      ],
+      "code": { "Main/Sub/Deep.ts": "deep", "Main/Kassbi_Book.ts": "book", "main.ts": "main" },
+      "site": { "folders": [], "files": [] },
+      "codeSite": {},
+      "aLire": [],
+      "attendu": {
+        "creerDossiers": ["Main", "Main/Sub"],
+        "creer": ["Main/Kassbi_Book.ts", "Main/Sub/Deep.ts", "main.ts"],
+        "maj": [],
+        "inchangees": 0,
+        "siteSeulement": [],
+        "dossiersSiteSeulement": []
+      }
+    },
+    {
+      "cas": "compte à jour en partie : mise à jour si le code diffère, DEPLOYED.ts du site ignoré, restes du site listés (dossiers les plus profonds d'abord)",
+      "arbre": [
+        { "path": "src", "type": "tree" },
+        { "path": "src/Main", "type": "tree" },
+        { "path": "src/Main/A.ts", "type": "blob", "sha": "a" },
+        { "path": "src/Main/B.ts", "type": "blob", "sha": "b" },
+        { "path": "src/C.TS", "type": "blob", "sha": "c" },
+        { "path": "src/D.ts", "type": "blob", "sha": "d" }
+      ],
+      "code": { "Main/A.ts": "same", "Main/B.ts": "new", "C.ts": "c", "D.ts": "d" },
+      "site": {
+        "folders": ["Main", "Old", "Old/Sub"],
+        "files": [{ "path": "Main/A.ts" }, { "path": "Main/B.ts" }, { "path": "C.ts" }, { "path": "Old/stale" }, { "path": "Old/Sub/staler" }, { "path": "DEPLOYED.ts" }, { "path": "deployed" }]
+      },
+      "codeSite": { "Main/A.ts": "same", "Main/B.ts": "old", "C.ts": "c" },
+      "aLire": ["C.ts", "Main/A.ts", "Main/B.ts"],
+      "attendu": {
+        "creerDossiers": [],
+        "creer": ["D.ts"],
+        "maj": ["Main/B.ts"],
+        "inchangees": 2,
+        "siteSeulement": ["Old/Sub/staler", "Old/stale"],
+        "dossiersSiteSeulement": ["Old/Sub", "Old"]
+      }
+    },
+    {
+      "cas": "dossiers du site donnés comme objets { path }",
+      "arbre": [
+        { "path": "src/Main", "type": "tree" },
+        { "path": "src/Main/A.ts", "type": "blob", "sha": "a" }
+      ],
+      "code": { "Main/A.ts": "a" },
+      "site": { "folders": [{ "path": "Main" }], "files": [{ "path": "Main/A.ts" }] },
+      "codeSite": { "Main/A.ts": "a" },
+      "aLire": ["Main/A.ts"],
+      "attendu": { "creerDossiers": [], "creer": [], "maj": [], "inchangees": 1, "siteSeulement": [], "dossiersSiteSeulement": [] }
+    }
+  ],
+  "rejets": [
+    { "cas": "chemin avec ..", "arbre": [{ "path": "src/../x.ts", "type": "blob", "sha": "a" }], "message": "Chemin d'IA invalide" },
+    { "cas": "lien symbolique", "arbre": [{ "path": "src/lien.ts", "type": "blob", "mode": "120000", "sha": "a" }], "message": "Lien symbolique" },
+    { "cas": "deux fichiers pour la même IA", "arbre": [{ "path": "src/a.ts", "type": "blob", "sha": "a" }, { "path": "src/a.TS", "type": "blob", "sha": "b" }], "message": "même chemin" }
+  ]
+}

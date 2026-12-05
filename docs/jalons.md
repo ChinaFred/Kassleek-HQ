@@ -379,4 +379,18 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Mode par éleveur (`workflow` ou `hq`) ; l'administrateur passe aussi en `hq` après essai. Commit de la branche par
   défaut aux checks verts. Numérotation reprise de `publications.json` pour l'administrateur, à 1 pour un nouvel
   éleveur. Suppression sur confirmation, tous comptes. Affectation manuelle de l'IA d'un poireau.
-- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Aucune livrée.
+- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Étape 1 livrée le 2026-12-05.
+- Étape 1, aperçu à blanc : onglet Déploiement › « Aperçu du déploiement (sans écriture) ». `previewDeploy`
+  (`functions/src/hqDeploy.ts`, 300 s, 10 aperçus par jour, compteur `usage/previewdeploy-{uid}-AAAA-MM-JJ`) lit le commit
+  (tête de la branche par défaut, ou `commit` donné : refusé s'il n'est pas sur cette branche, API compare), l'état de ses
+  checks (check-runs et statuts : vert, rouge, en cours, aucun, illisible si le jeton n'a pas la permission), l'arbre
+  (`git/trees?recursive=1`) et le code de chaque IA une seule fois (`git/blobs`). Puis, compte par compte (`ownerUid` vérifié
+  avant toute session), `ai/get-farmer-tree` et `ai/read` des IA déjà présentes : dossiers et IA à créer, IA à mettre à
+  jour, inchangées, IA et dossiers présents seulement sur le site. `src/**/*.ts` hors `src/_oldLeekScript/` ; `DEPLOYED.ts`
+  hors comparaison ; un chemin avec `..` ou un lien symbolique fait échouer l'aperçu. Un compte en échec ou hors délai
+  (270 s) porte son erreur, les autres continuent. Comparaison reprise de `scripts/deploy/` du dépôt d'IA, cas dans
+  `functions/test/fixtures/deploy-plan.json` (pas encore rejoués côté dépôt d'IA). Rien n'est écrit, ni sur Leek Wars ni
+  dans le dépôt. Dépôt refusé au-delà de 2 000 IA, 1 Mo par IA ou 20 Mo au total (tailles de l'arbre Git) ; délai de
+  20 s sur chaque requête GitHub (`gh`) et Leek Wars (`lwSend`) ; `farmerId` pris dans l'id du document de compte.
+- Charge : dans le format lu par `scripts/deploy/`, `ai/get-farmer-tree` ne donne que des chemins (taille et date non vérifiées), donc un aperçu lit chaque IA présente (`ai/read`),
+  soit environ 115 requêtes par compte à 4 par seconde ; d'où le plafond de 10 aperçus par jour.

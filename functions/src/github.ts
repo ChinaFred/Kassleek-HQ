@@ -22,7 +22,7 @@ const enc = (v: string) => encodeURIComponent(v);
 const encPath = (p: string) => p.split("/").map(enc).join("/");
 
 /** Compte un appel de `uid` dans le plafond journalier `kind` (transaction, avant tout appel externe). */
-async function quota(uid: string, kind: string, cap: number, message: string) {
+export async function quota(uid: string, kind: string, cap: number, message: string) {
   const db = getFirestore();
   const ref = db.doc(`usage/${kind}-${uid}-${new Date().toISOString().slice(0, 10)}`);
   await db.runTransaction(async (t) => {
@@ -52,13 +52,24 @@ export async function requireRepo(uid: string, admin: boolean): Promise<Repo> {
 }
 
 /** Appel à l'API GitHub sur `repos/{dépôt}{sub}`, avec le jeton de ce dépôt. */
-export { encPath };
+export { enc, encPath };
+
+/** Délai de chaque appel à l'API GitHub. */
+const GH_TIMEOUT_MS = 20_000;
 
 export async function gh<T = any>(r: Repo, sub: string, init: RequestInit = {}): Promise<T> {
-  const res = await fetch(`https://api.github.com/repos/${r.name}${sub}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${r.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(init.headers ?? {}) },
-  });
+  let res: Response;
+  try {
+    res = await fetch(`https://api.github.com/repos/${r.name}${sub}`, {
+      ...init,
+      headers: { Authorization: `Bearer ${r.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", ...(init.headers ?? {}) },
+      signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+    });
+  } catch (e: any) {
+    // Chemin seulement dans le journal : ni jeton ni en-tête.
+    console.error(`GitHub ${sub} : ${e?.name === "TimeoutError" ? `pas de réponse en ${GH_TIMEOUT_MS / 1000} s` : "requête impossible"}`, e?.name ?? "");
+    throw new HttpsError("unavailable", e?.name === "TimeoutError" ? "GitHub ne répond pas : réessaie plus tard." : "GitHub injoignable : réessaie plus tard.");
+  }
   if (res.status === 204) return undefined as T;
   const body: any = await res.json().catch(() => null);
   if (!res.ok) {
@@ -111,7 +122,7 @@ export const setGithubRepo = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => 
 });
 
 const subject = (msg: string) => msg.split("\n")[0];
-const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() ?? null;
+export const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() ?? null;
 
 /** Historique des publications du dépôt d'IA : `data/` depuis le retrait de Garden, `LWGarden/Data/` avant. */
 const PUBLICATIONS = ["data/publications.json", "LWGarden/Data/publications.json"];

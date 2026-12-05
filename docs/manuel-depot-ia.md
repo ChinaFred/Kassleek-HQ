@@ -41,8 +41,9 @@ Ces secrets restent sur GitHub. Kass'leek HQ ne les lit jamais : il ne fait que 
 <https://github.com/settings/personal-access-tokens/new> (jeton à grain fin) :
 
 - **Repository access** : *Only select repositories* › ton dépôt d'IA, et lui seul.
-- **Repository permissions** : Actions *Read and write*, Contents *Read-only*, Issues *Read and write*
-  (Metadata *Read-only* est ajouté d'office).
+- **Repository permissions** : Actions *Read and write*, Contents *Read-only*, Issues *Read and write*,
+  Checks *Read-only* et Commit statuses *Read-only* (Metadata *Read-only* est ajouté d'office). Checks et Commit
+  statuses servent à l'aperçu du déploiement par HQ : sans elles, l'état des checks s'affiche « illisible ».
 - **Expiration** : au choix. Un jeton expiré se remplace dans l'app.
 
 Copie le jeton (`github_pat_…`) : GitHub ne l'affiche qu'une fois.
@@ -61,4 +62,5 @@ Menu ⋮ › « Mon dépôt d'IA » : le dépôt (`propriétaire/nom`, ou son ad
 | Jeton GitHub refusé ou expiré | jeton supprimé, expiré ou mal copié : crée-en un autre |
 | GitHub refuse (404) | dépôt mal écrit, ou jeton limité à un autre dépôt |
 | … mais pas son workflow deploy-leek.yml | workflow absent, ou permission Actions manquante |
+| Aperçu : « checks illisibles » | permissions Checks ou Commit statuses manquantes sur le jeton |
 | Le déploiement échoue sur GitHub | secrets Leek Wars absents ou faux : voir le run sur l'onglet Actions |

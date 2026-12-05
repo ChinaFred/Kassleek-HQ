@@ -1,0 +1,35 @@
+{
+  "_doc": "Logique dupliquée app / serveur (questions stratégiques) : rejouée par functions/test/statsQuestions.test.js et test/questions_test.dart. Un changement se fait des deux côtés, cas ajouté ici d'abord.",
+  "degatsParPT": [
+    { "cas": "dégâts 10 à 20, force 100", "item": { "cost": 4, "effects": [{ "id": 1, "value1": 10, "value2": 10 }] }, "stats": { "strength": 100, "agility": 0 }, "attendu": 7.5 },
+    { "cas": "deux effets de dégâts, agilité 500", "item": { "cost": 5, "effects": [{ "id": 1, "value1": 20, "value2": 0 }, { "id": 1, "value1": 10, "value2": 0 }] }, "stats": { "strength": 0, "agility": 500 }, "attendu": 6.9 },
+    { "cas": "soin seul : pas de dégâts", "item": { "cost": 3, "effects": [{ "id": 2, "value1": 40, "value2": 10 }] }, "stats": { "wisdom": 100 }, "attendu": null },
+    { "cas": "coût inconnu", "item": { "effects": [{ "id": 1, "value1": 10, "value2": 0 }] }, "stats": { "strength": 0 }, "attendu": null },
+    { "cas": "caractéristiques inconnues", "item": { "cost": 2, "effects": [{ "id": 1, "value1": 10, "value2": 0 }] }, "stats": null, "attendu": null }
+  ],
+  "maxParTour": [
+    { "cas": "puce, recharge 2", "item": { "cost": 3, "cooldown": 2, "maxUses": null }, "tp": 10, "attendu": 0.3333 },
+    { "cas": "puce sans recharge, 2 usages par tour", "item": { "cost": 2, "cooldown": 0, "maxUses": 2 }, "tp": 10, "attendu": 2 },
+    { "cas": "arme 3 usages, bornée par les PT", "item": { "cost": 4, "maxUses": 3 }, "tp": 10, "attendu": 2 },
+    { "cas": "arme sans limite d'usages", "item": { "cost": 5, "maxUses": null }, "tp": 12, "attendu": 2 },
+    { "cas": "PT inconnus, usages connus", "item": { "cost": 3, "maxUses": 2 }, "tp": null, "attendu": 2 },
+    { "cas": "rien de connu", "item": { "cost": null, "cooldown": null, "maxUses": null }, "tp": null, "attendu": null },
+    { "cas": "objet trop cher pour les PT", "item": { "cost": 6, "maxUses": null }, "tp": 4, "attendu": null }
+  ],
+  "usage": {
+    "poireau": "A",
+    "combats": [
+      { "us": [{ "name": "A", "equipment": { "weapons": [1], "chips": [5] } }], "indicators": { "turns": 10, "leeks": [{ "name": "A", "turns": 8, "uses": { "weapon_1": 6, "chip_5": 2 } }] } },
+      { "us": [{ "name": "A", "equipment": { "weapons": [1], "chips": [] } }], "indicators": { "turns": 12, "leeks": [{ "name": "A", "turns": 12, "uses": { "weapon_1": 4 } }] } },
+      { "us": [{ "name": "A", "equipment": { "weapons": [1], "chips": [] } }], "indicators": null }
+    ],
+    "attendu": {
+      "combats": 2,
+      "tours": 20,
+      "items": {
+        "weapon_1": { "uses": 10, "tours": 20, "equipe": true },
+        "chip_5": { "uses": 2, "tours": 8, "equipe": false }
+      }
+    }
+  }
+}

@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/versions.dart';
 import '../combats/indicateurs.dart';
 import 'stats.dart';
+import 'stats_questions.dart';
 
 /// Couleur fixe d'un poireau sur tous les graphiques : rang de son nom dans la liste alphabétique de nos poireaux.
 /// Pas de vert ni de rouge, réservés aux victoires et défaites ; teintes plus claires en thème sombre.
@@ -43,7 +44,25 @@ String _pts(double v) =>
 String _pct(double v) => '${(v * 100).round()} %';
 String _version(int n) => 'version $n';
 
-/// Carte du tableau de bord : titre en question, bandeau « Indice » sous 20 combats, graphique ou état vide, phrase
+/// Fournit aux cartes l'action de l'icône d'aide de leur titre : pré-remplir une question à Claude sur la carte.
+/// Sans elle (aucun ancêtre), l'icône n'apparaît pas.
+class QuestionSurCarte extends InheritedWidget {
+  const QuestionSurCarte({
+    super.key,
+    required this.poser,
+    required super.child,
+  });
+  final void Function(String titre) poser;
+
+  static QuestionSurCarte? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<QuestionSurCarte>();
+
+  @override
+  bool updateShouldNotify(QuestionSurCarte oldWidget) =>
+      oldWidget.poser != poser;
+}
+
+/// Carte du tableau de bord : titre en question, icône « Poser une question sur cette carte », bandeau « Indice » sous 20 combats, graphique ou état vide, phrase
 /// de lecture, échantillon et « Voir les chiffres » repliable.
 class CarteStat extends StatelessWidget {
   const CarteStat({
@@ -72,6 +91,7 @@ class CarteStat extends StatelessWidget {
     final theme = Theme.of(context);
     final lw = LwColors.of(context);
     final empty = vide != null || graphique == null;
+    final question = QuestionSurCarte.maybeOf(context);
     return Card(
       margin: const EdgeInsets.symmetric(vertical: 6),
       child: Padding(
@@ -79,7 +99,20 @@ class CarteStat extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(titre, style: theme.textTheme.titleMedium),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(titre, style: theme.textTheme.titleMedium),
+                ),
+                if (question != null)
+                  IconButton(
+                    tooltip: 'Poser une question sur cette carte',
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.help_outline, size: 20),
+                    onPressed: () => question.poser(titre),
+                  ),
+              ],
+            ),
             const SizedBox(height: 8),
             if (!empty && n < seuilIndice) ...[
               Container(
@@ -1070,17 +1103,21 @@ class CarteGaspillage extends StatelessWidget {
   }
 }
 
-/// Carte 7 : « Mon équipement sert-il ? »
+/// Carte 7 : « Mon équipement sert-il ? » : usages par tour, part du maximum possible, dégâts par PT.
 class CarteEquipement extends StatelessWidget {
   const CarteEquipement({
     super.key,
     required this.fights,
     required this.leek,
     required this.catalog,
+    required this.stats,
   });
   final List<Map> fights;
   final String? leek;
   final Map<String, dynamic> catalog;
+
+  /// Caractéristiques actuelles du poireau (`leeks.stats`), null si inconnues.
+  final Map? stats;
 
   @override
   Widget build(BuildContext context) {
@@ -1097,8 +1134,22 @@ class CarteEquipement extends StatelessWidget {
       );
     }
     final eq = usageEquipement(fights, leek!);
-    final top = eq.items.map((i) => i.parTour).fold(0.0, max);
     String label(String key) => itemLabel(catalog[key] as Map?, key);
+    final lignes = [
+      for (final it in eq.items)
+        () {
+          final item = catalog[it.key] as Map?;
+          final max = maxParTour(item, stats?['tp']);
+          return (
+            it: it,
+            item: item,
+            max: max,
+            pct: pctDuMax(it.parTour, max),
+            dpt: degatsParPT(item, stats),
+          );
+        }(),
+    ];
+    String tiret(Object? v) => v == null ? '—' : nombre(v);
     return CarteStat(
       titre: 'Mon équipement sert-il ?',
       n: eq.combats,
@@ -1109,42 +1160,93 @@ class CarteEquipement extends StatelessWidget {
       graphique: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final it in eq.items)
+          for (final l in lignes)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    it.uses == 0 && it.equipe
-                        ? '${label(it.key)} · Jamais utilisé : à retirer'
-                        : '${label(it.key)} · ${nombre((it.parTour * 100).round() / 100)} par tour',
+                    l.it.uses == 0 && l.it.equipe
+                        ? '${label(l.it.key)} · Jamais utilisé : à retirer'
+                        : '${label(l.it.key)} · ${nombre((l.it.parTour * 100).round() / 100)} par tour',
                     style: theme.textTheme.bodyMedium?.copyWith(
-                      color: it.uses == 0 ? lw.lossText : null,
+                      color: l.it.uses == 0 ? lw.lossText : null,
                     ),
                   ),
                   const SizedBox(height: 2),
-                  _Jauge(
-                    top == 0 ? 0 : it.parTour / top,
-                    theme.colorScheme.primary,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: l.pct == null
+                            ? Tooltip(
+                                message: raisonSansMax(l.item, stats?['tp']),
+                                child: Text(
+                                  'Usage : —',
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              )
+                            : Row(
+                                children: [
+                                  Expanded(
+                                    child: _Jauge(
+                                      l.pct! / 100,
+                                      theme.colorScheme.primary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    '${l.pct} % du max',
+                                    style: theme.textTheme.bodySmall,
+                                  ),
+                                ],
+                              ),
+                      ),
+                      const SizedBox(width: 12),
+                      l.dpt == null
+                          ? Tooltip(
+                              message: raisonSansDegats(l.item, stats),
+                              child: Text(
+                                'Dégâts / PT : —',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            )
+                          : Text(
+                              'Dégâts / PT : ${nombre(l.dpt)}',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                    ],
                   ),
                 ],
               ),
             ),
           Text(
-            'Usages par tour joué, comptés sur les combats où l\'item était équipé. ${eq.tours} tours en tout.',
+            'Usages par tour joué, comptés sur les combats où l\'item était équipé. ${eq.tours} tours en tout. '
+            '% du max : part du maximum possible par tour (recharge, usages par tour, PT du poireau). '
+            'Dégâts / PT : dégâts directs moyens avec la force actuelle du poireau, critique compris.',
             style: theme.textTheme.bodySmall,
           ),
         ],
       ),
       chiffres: [
-        ['Item', 'Usages', 'Tours', 'Par tour'],
-        for (final it in eq.items)
+        [
+          'Item',
+          'Usages',
+          'Tours',
+          'Par tour',
+          'Max / tour',
+          '% du max',
+          'Dégâts / PT',
+        ],
+        for (final l in lignes)
           [
-            label(it.key),
-            '${it.uses}',
-            '${it.tours}',
-            nombre((it.parTour * 100).round() / 100),
+            label(l.it.key),
+            '${l.it.uses}',
+            '${l.it.tours}',
+            nombre((l.it.parTour * 100).round() / 100),
+            l.max == null ? '—' : nombre((l.max! * 100).round() / 100),
+            l.pct == null ? '—' : '${l.pct} %',
+            tiret(l.dpt),
           ],
       ],
     );

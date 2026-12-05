@@ -23,6 +23,7 @@ export { leekAiSettings, requestAiChange, themedSpeech } from "./aiSettings";
 export { reviewFights, reviewIssue } from "./review";
 export { analyzeFights, analyzeFight } from "./analysis";
 export { adviseLeek, askAdvice } from "./advice";
+export { askStatsQuestion } from "./statsQuestions";
 export { versionHistory } from "./versions";
 export { exportFights } from "./exportFights";
 export { archiveFights } from "./archive";

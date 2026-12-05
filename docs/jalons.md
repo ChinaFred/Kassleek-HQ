@@ -345,3 +345,23 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - 5 décembre : l'archive Git des combats (`LWGarden/Data/fights`, workflow « Archive des combats ») quitte le dépôt d'IA ;
   le workflow « Import des combats » de HQ est retiré. HQ archive seul (`archive.ts`) ; le dépôt d'IA lit une copie
   (`HqCopy.py`). Garden ne sert plus qu'au déploiement (`Garden.py push`, `publications.json`).
+
+## Questions stratégiques (2026-12-05)
+
+- Écran Statistiques, sous les constats : « Poser une question à Claude ». 3 questions suggérées tirées des cartes (objet le
+  plus utilisé et sa part du maximum, version la plus récente en baisse, plus grande cause de défaite) ; une puce, ou
+  l'icône d'aide du titre d'une carte, pré-remplit le champ et ouvre le fil sans envoyer. Fil en panneau de 400 px à
+  droite à partir de 1 200 px de large (`largeurPanneauQuestions`, les cartes passent sur une colonne), en page entière
+  en dessous. Confirmation du coût à chaque question (« Question N sur 10 »).
+- `askStatsQuestion` (poste `question-stats`, même plafond du jour) : la première question construit côté serveur le
+  contexte du fil, figé dans `statsThreads/{id}` (120 000 caractères au plus, troncature dite à Claude) : poireaux de
+  l'appelant (8 au plus, vérifiés), fiche des objets équipés (PT, portée, ligne de vue, recharge, usages par tour,
+  valeurs réelles), usage par tour et part du maximum possible, rapports de combat (coupures, PT perdus par tour) avec
+  leur n, et le résumé des cartes. Le fil n'est rangé que si la réponse arrive. 10 questions par fil ; une question qui
+  échoue ne compte pas. Sortie structurée : verdict, réponse, faits (chiffre, n), limites, suites (ticket pour l'IA,
+  équipement, analyse des combats). HQ n'a pas d'écran de ticket libre : « Ouvrir un ticket pour l'IA » copie le texte.
+- Filtres changés pendant un fil : bandeau « Nouveau fil avec ces filtres ». « Fils précédents (n) » du même périmètre,
+  en lecture seule.
+- Carte « Mon équipement sert-il ? » : « % du max » (usages par tour sur le maximum possible : recharge, usages par
+  tour, PT) et « Dégâts / PT » (dégâts directs, force actuelle du poireau, critique moyen) ; « — » avec la raison en
+  infobulle sans donnée. Calcul en double app / serveur, cas partagés dans `functions/test/fixtures/stats-questions.json`.

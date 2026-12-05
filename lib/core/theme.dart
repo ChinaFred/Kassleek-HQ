@@ -6,6 +6,13 @@ const largeurDeuxColonnes = 840.0;
 /// Largeur maximale du contenu sur grand écran.
 const largeurLectureMax = 1200.0;
 
+/// Largeur à partir de laquelle le fil de questions à Claude s'ouvre en panneau à droite (écran Statistiques) ;
+/// en dessous, il s'ouvre en page entière.
+const largeurPanneauQuestions = 1200.0;
+
+/// Largeur du panneau de questions à Claude sur grand écran.
+const largeurPanneau = 400.0;
+
 /// Couleurs propres à Leek Wars (habillage v3) : caractéristiques, résultats de combat, lignes zébrées, or.
 @immutable
 class LwColors extends ThemeExtension<LwColors> {

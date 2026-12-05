@@ -13,7 +13,7 @@ import { readSettings } from "./aiSettings";
 import { LEEKWARS_GITHUB_TOKEN } from "./github";
 
 /** Taille maximale du fil renvoyé à Claude à chaque question (caractères, hors contexte figé). */
-const MAX_THREAD_CHARS = 60_000;
+export const MAX_THREAD_CHARS = 60_000;
 
 /** Recommandations et chat de la fiche du poireau (J9). Rien n'est appliqué : l'éleveur applique lui-même. */
 
@@ -200,7 +200,8 @@ async function currentState(uid: string, leekId: number) {
   return { leek, account, catalog };
 }
 
-function parse(msg: Anthropic.Beta.BetaMessage): any {
+/** Sortie structurée de Claude lue en JSON ; réponse tronquée ou illisible : erreur lisible. */
+export function parse(msg: Anthropic.Beta.BetaMessage): any {
   const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
   try {
     return JSON.parse(text);

@@ -17,9 +17,13 @@ const DAILY_CAP = 100;
  * - recommandations-poireau : bouton « Recommandations » de la fiche du poireau, premier appel d'un fil ;
  * - chat-poireau : question posée dans un fil de recommandations ;
  * - speechs-poireau : texte thématique de répliques (fiche du poireau › Répliques, J11) ;
- * - revue-combats : revue des 50 derniers combats d'une version (analyse des combats › « Revue par Claude », J12).
+ * - revue-combats : revue des 50 derniers combats d'une version (analyse des combats › « Revue par Claude », J12) ;
+ * - question-stats : question stratégique posée depuis l'écran Statistiques (`askStatsQuestion`).
  */
-export const COST_ITEMS = ["decryptage-stats", "recommandations", "recommandations-poireau", "chat-poireau", "speechs-poireau", "revue-combats"] as const;
+export const COST_ITEMS = [
+  "decryptage-stats", "recommandations", "recommandations-poireau", "chat-poireau", "speechs-poireau", "revue-combats",
+  "question-stats",
+] as const;
 export type CostItem = (typeof COST_ITEMS)[number];
 
 let client: { key: string; api: Anthropic } | null = null;

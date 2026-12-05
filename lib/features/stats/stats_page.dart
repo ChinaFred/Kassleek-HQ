@@ -9,11 +9,13 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
+import 'questions_claude.dart';
 import 'stats.dart';
 import 'stats_cartes.dart';
+import 'stats_questions.dart';
 
-/// Statistiques en tableau de bord : filtres fixes (poireau, type, période), constats de Claude, puis 7 cartes qui
-/// répondent chacune à une question. Calculs dans `stats.dart`, cartes dans `stats_cartes.dart`.
+/// Statistiques en tableau de bord : filtres fixes (poireau, type, période), constats et questions à Claude, puis
+/// 7 cartes qui répondent chacune à une question. Calculs dans `stats.dart`, cartes dans `stats_cartes.dart`.
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -29,6 +31,9 @@ class _StatsPageState extends State<StatsPage> {
   final _type = ValueNotifier<int>(0); // solo par défaut
   final _jours = ValueNotifier<int?>(30); // null = tout
 
+  /// Fil de questions à Claude en cours : gardé quand les filtres changent.
+  final _questions = QuestionsStats();
+
   /// Incrémenté par « Réessayer » : recrée le flux Firestore après une erreur.
   int _essai = 0;
 
@@ -38,6 +43,7 @@ class _StatsPageState extends State<StatsPage> {
     _compte.dispose();
     _type.dispose();
     _jours.dispose();
+    _questions.dispose();
     super.dispose();
   }
 
@@ -82,6 +88,11 @@ class _StatsPageState extends State<StatsPage> {
     );
     // Ordre alphabétique : il fixe aussi la couleur de chaque poireau.
     final nos = [for (final c in comptes) ...c.poireaux]..sort();
+    // Fiche de chacun de nos poireaux, par nom : id (navigation) et caractéristiques (carte 7).
+    final fiches = <String, Map<String, dynamic>>{
+      for (final d in leekSnap.data!.docs)
+        if (d.data()['name'] is String) d.data()['name'] as String: d.data(),
+    };
     return StreamBuilder(
       key: ValueKey(_essai),
       stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),
@@ -130,6 +141,8 @@ class _StatsPageState extends State<StatsPage> {
               now: DateTime.now(),
             );
             return _Tableau(
+              questions: _questions,
+              fiches: fiches,
               fights: fights,
               tous: nos,
               parmi: parmi,
@@ -266,9 +279,12 @@ class _Filtres extends StatelessWidget {
   }
 }
 
-/// Constats de Claude puis les 7 cartes, sur une colonne (téléphone) ou deux (grand écran).
+/// Constats de Claude, questions à Claude puis les 7 cartes, sur une colonne (téléphone, ou panneau du fil ouvert)
+/// ou deux (grand écran). Le fil s'ouvre en panneau à droite à partir de [largeurPanneauQuestions], sinon en page.
 class _Tableau extends StatelessWidget {
   const _Tableau({
+    required this.questions,
+    required this.fiches,
     required this.fights,
     required this.tous,
     required this.parmi,
@@ -279,6 +295,10 @@ class _Tableau extends StatelessWidget {
     required this.catalog,
     required this.filtres,
   });
+  final QuestionsStats questions;
+
+  /// Nos poireaux (`leeks`), par nom.
+  final Map<String, Map<String, dynamic>> fiches;
   final List<Map<String, dynamic>> fights;
   final List<String> tous;
   final Set<String> parmi;
@@ -293,58 +313,148 @@ class _Tableau extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final filtresClaude = {
+      'type': typesCombat[type]!,
+      'periode': jours == null ? 'tout' : '$jours jours',
+    };
+    Map<String, Object?> resume() => resumePourClaude(
+      fights: fights,
+      leek: leek,
+      parmi: parmi,
+      type: type,
+      jours: jours,
+      nomItem: (k) => itemLabel(catalog[k] as Map?, k),
+    );
     final constats = _ConstatsClaude(
       scope: scope,
-      filtres: {
-        'type': typesCombat[type],
-        'periode': jours == null ? 'tout' : '$jours jours',
-      },
+      filtres: filtresClaude,
       vide: fights.isEmpty,
-      resume: () => resumePourClaude(
-        fights: fights,
-        leek: leek,
-        parmi: parmi,
-        type: type,
-        jours: jours,
-        nomItem: (k) => itemLabel(catalog[k] as Map?, k),
-      ),
+      resume: resume,
     );
+    final courant = Perimetre(
+      scope: scope,
+      filtres: filtresClaude,
+      leekNames: leek != null
+          ? [leek!]
+          : poireauxParCombats(
+              fights,
+              parmi: parmi,
+            ).take(maxPoireauxFil).toList(),
+      resume: resume,
+      vide: fights.isEmpty,
+    );
+    final ids = <String, int>{
+      for (final e in fiches.entries)
+        if (e.value['id'] is int) e.key: e.value['id'] as int,
+    };
+    final stats = leek == null ? null : fiches[leek]?['stats'] as Map?;
+    List<String> suggestions() {
+      try {
+        return questionsSuggerees(
+          fights: fights,
+          leek: leek,
+          catalog: catalog,
+          stats: stats,
+          nomItem: (k) => itemLabel(catalog[k] as Map?, k),
+        );
+      } catch (e, s) {
+        // Données d'un combat inattendues : pas de suggestion, erreur journalisée.
+        debugPrint('Questions suggérées incalculables : $e\n$s');
+        return const [];
+      }
+    }
+
     return LayoutBuilder(
-      builder: (context, box) {
-        final wide = box.maxWidth >= largeurDeuxColonnes;
-        final cartes = fights.isEmpty
-            ? <Widget>[
-                EtatVide(
-                  messageFiltreVide(
-                    type: type,
-                    jours: jours,
-                    leek: scope == 'Tous les poireaux' ? null : scope,
+      builder: (context, box) => ValueListenableBuilder(
+        valueListenable: questions.panneau,
+        builder: (context, ouvert, _) {
+          final large = box.maxWidth >= largeurPanneauQuestions;
+          final panneau = ouvert && large;
+          void ouvrir(bool envoyer) {
+            if (large) {
+              questions.panneau.value = true;
+            } else {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => FilQuestionsPage(
+                    ctrl: questions,
+                    courant: courant,
+                    ids: ids,
                   ),
-                  icon: Icons.filter_alt_off_outlined,
                 ),
-              ]
-            : _cartes(wide);
-        return Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: largeurLectureMax),
+              );
+            }
+            if (envoyer) questions.envoyer(context, courant);
+          }
+
+          // Panneau ouvert : les cartes passent sur une colonne.
+          final wide = !panneau && box.maxWidth >= largeurDeuxColonnes;
+          final cartes = fights.isEmpty
+              ? <Widget>[
+                  EtatVide(
+                    messageFiltreVide(
+                      type: type,
+                      jours: jours,
+                      leek: scope == 'Tous les poireaux' ? null : scope,
+                    ),
+                    icon: Icons.filter_alt_off_outlined,
+                  ),
+                ]
+              : _cartes(wide, stats);
+          final liste = QuestionSurCarte(
+            poser: (titre) {
+              questions.question.text = questionSurCarte(titre);
+              ouvrir(false);
+            },
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 filtres,
                 const SizedBox(height: 12),
                 constats,
+                const SizedBox(height: 12),
+                BlocQuestions(
+                  ctrl: questions,
+                  courant: courant,
+                  suggestions: fights.isEmpty ? const [] : suggestions(),
+                  ouvrir: ouvrir,
+                ),
                 const SizedBox(height: 8),
                 ...cartes,
               ],
             ),
-          ),
-        );
-      },
+          );
+          if (!panneau) {
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: largeurLectureMax),
+                child: liste,
+              ),
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: liste),
+              const VerticalDivider(width: 1),
+              SizedBox(
+                width: largeurPanneau,
+                child: FilQuestions(
+                  ctrl: questions,
+                  courant: courant,
+                  ids: ids,
+                  onFermer: () => questions.panneau.value = false,
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
-  List<Widget> _cartes(bool wide) {
+  List<Widget> _cartes(bool wide, Map? stats) {
     final c = [
       CarteProgression(fights: fights, leek: leek, tous: tous, parmi: parmi),
       CarteMontee(fights: fights, leek: leek, tous: tous, parmi: parmi),
@@ -352,7 +462,12 @@ class _Tableau extends StatelessWidget {
       CarteForts(fights: fights),
       CarteDefaites(fights: fights),
       CarteGaspillage(fights: fights, leek: leek),
-      CarteEquipement(fights: fights, leek: leek, catalog: catalog),
+      CarteEquipement(
+        fights: fights,
+        leek: leek,
+        catalog: catalog,
+        stats: stats,
+      ),
     ];
     if (!wide) return c;
     // Deux colonnes : cartes 1 et 2 sur toute la largeur, les autres par paires.

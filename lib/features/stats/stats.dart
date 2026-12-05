@@ -323,6 +323,17 @@ const tranchesLibelles = [
   '≥ +200',
 ];
 
+/// Même tranches dites du point de vue de l'adversaire (« -200 » : il a 200 de talent de plus que toi).
+const tranchesAdversaire = [
+  'bien plus fort',
+  'plus fort',
+  'un peu plus fort',
+  'à égalité',
+  'un peu plus faible',
+  'plus faible',
+  'bien plus faible',
+];
+
 /// Indice de la tranche d'un écart de talent dans [tranchesLibelles].
 int trancheDe(double gap) {
   if (gap <= -200) return 0;

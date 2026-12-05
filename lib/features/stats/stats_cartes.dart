@@ -913,7 +913,7 @@ class CarteForts extends StatelessWidget {
                             final t = tranches[group.x];
                             if (t.n == 0) return null;
                             return BarTooltipItem(
-                              'Réel ${_pct(t.score!)} · attendu ${_pct(t.expected!)}\n${t.n} combats',
+                              'Adversaire ${tranchesAdversaire[group.x]}\nRéel ${_pct(t.score!)} · attendu ${_pct(t.expected!)}\n${t.n} combats',
                               small.copyWith(color: scheme.onSurface),
                             );
                           },
@@ -922,8 +922,31 @@ class CarteForts extends StatelessWidget {
                     ),
                   ),
                 ),
+                // Sens de l'axe en clair : à gauche, des adversaires plus forts que toi.
+                Padding(
+                  padding: const EdgeInsets.only(left: 40),
+                  child: Row(
+                    children: [
+                      Icon(Icons.arrow_back, size: 14, color: small.color),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text('Adversaire plus fort', style: small),
+                      ),
+                      Expanded(
+                        child: Text(
+                          'Adversaire plus faible',
+                          style: small,
+                          textAlign: TextAlign.end,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(Icons.arrow_forward, size: 14, color: small.color),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 4),
                 Text(
-                  'Écart de talent moyen (toi − eux).',
+                  'Ton talent moins celui de l\'adversaire : -200, il a 200 de talent de plus que toi.',
                   style: small,
                   textAlign: TextAlign.center,
                 ),
@@ -938,10 +961,16 @@ class CarteForts extends StatelessWidget {
               ],
             ),
       chiffres: [
-        ['Écart de talent', 'Combats', 'Réel', 'Attendu'],
+        ['Écart de talent', 'Adversaire', 'Combats', 'Réel', 'Attendu'],
         for (final (i, t) in tranches.indexed)
           if (t.n > 0)
-            [tranchesLibelles[i], '${t.n}', _pct(t.score!), _pct(t.expected!)],
+            [
+              tranchesLibelles[i],
+              tranchesAdversaire[i],
+              '${t.n}',
+              _pct(t.score!),
+              _pct(t.expected!),
+            ],
       ],
     );
   }

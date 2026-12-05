@@ -393,7 +393,7 @@ const _poidsLabels = {
 };
 
 /// Poids du profil, chacun avec ses niveaux nommés (`WeightLevels.ts`) et leur explication ; les poids changés sont
-/// marqués. Une ligne par poids (libellé, niveau, phrase du niveau) ; l'icône info ouvre l'explication et tous les niveaux.
+/// marqués. Une ligne par poids (libellé, niveau, phrase du niveau) ; un appui ouvre la feuille qui explique et où l'on choisit.
 class _Profil extends StatelessWidget {
   const _Profil({
     required this.weights,
@@ -438,71 +438,46 @@ class _Profil extends StatelessWidget {
                   wanted[key] != null && wanted[key] != w['level'];
               final levelText = _texte(level);
               final label = _poidsLabels[key] ?? key;
-              return Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          flex: 2,
-                          child: Text.rich(
-                            TextSpan(
-                              text: label,
-                              children: [
-                                if (isChanged)
-                                  const TextSpan(text: ' · modifié'),
-                              ],
-                            ),
-                            style: TextStyle(
-                              fontWeight: isChanged ? FontWeight.bold : null,
-                              color: isChanged ? scheme.primary : null,
-                            ),
-                          ),
+              final choix = levels.isNotEmpty && current != null;
+              void ouvrir() => _explication(
+                context,
+                key: key,
+                label: label,
+                group: group,
+                levels: levels,
+                current: current,
+                original: w['level'] as String?,
+              );
+              // Une ligne par poids : libellé, niveau et sa phrase ; un appui ouvre la feuille où l'on choisit.
+              return ListTile(
+                contentPadding: EdgeInsets.zero,
+                enabled: choix && !busy,
+                onTap: choix ? ouvrir : null,
+                title: Text.rich(
+                  TextSpan(
+                    text: label,
+                    children: [
+                      TextSpan(
+                        text: choix
+                            ? ' · ${level?['name'] ?? current} (${_num(level?['value'])})'
+                            : ' · ${w['level'] ?? w['value']} (aucun niveau nommé dans le dépôt)',
+                        style: TextStyle(
+                          fontWeight: FontWeight.normal,
+                          color: isChanged ? scheme.primary : null,
                         ),
-                        Expanded(
-                          flex: 3,
-                          child: levels.isEmpty || current == null
-                              ? Text(
-                                  '${w['level'] ?? w['value']} (aucun niveau nommé dans le dépôt)',
-                                )
-                              : DropdownButton<String>(
-                                  isExpanded: true,
-                                  value: current,
-                                  onChanged: busy
-                                      ? null
-                                      : (v) => onChanged(key, v!),
-                                  items: [
-                                    for (final l in levels)
-                                      DropdownMenuItem(
-                                        value: l['name'] as String,
-                                        child: Text(
-                                          '${l['name']} (${_num(l['value'])})',
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.info_outline),
-                          tooltip: 'Explication : $label',
-                          onPressed: () => _explication(
-                            context,
-                            key: key,
-                            label: label,
-                            group: group,
-                            levels: levels,
-                            current: current,
-                            original: w['level'] as String?,
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (levelText.isNotEmpty) Text(levelText, style: small),
-                  ],
+                      ),
+                      if (isChanged) const TextSpan(text: ' · modifié'),
+                    ],
+                  ),
+                  style: TextStyle(
+                    fontWeight: isChanged ? FontWeight.bold : FontWeight.w500,
+                    color: isChanged ? scheme.primary : null,
+                  ),
                 ),
+                subtitle: levelText.isEmpty
+                    ? null
+                    : Text(levelText, style: small),
+                trailing: choix ? const Icon(Icons.chevron_right) : null,
               );
             },
           ),
@@ -517,7 +492,7 @@ class _Profil extends StatelessWidget {
   }
 
   /// Feuille d'explication d'un poids : ce qu'il règle, puis tous ses niveaux pour les comparer ; toucher un niveau
-  /// le choisit. Le texte technique reste dans « Détails techniques ».
+  /// le choisit. « Détails techniques » : le paragraphe technique du poids.
   void _explication(
     BuildContext context, {
     required String key,
@@ -575,22 +550,12 @@ class _Profil extends StatelessWidget {
                     Navigator.pop(ctx);
                   },
                 ),
+              // Le paragraphe technique du poids seulement : les niveaux sont déjà décrits ci-dessus.
               if (groupDoc.isNotEmpty && '${group?['simple'] ?? ''}'.isNotEmpty)
                 ExpansionTile(
                   tilePadding: EdgeInsets.zero,
                   title: const Text('Détails techniques'),
-                  children: [
-                    Text(groupDoc, style: small),
-                    for (final l in levels)
-                      if ('${l['simple'] ?? ''}'.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            '${l['name']} : ${l['doc']}',
-                            style: small,
-                          ),
-                        ),
-                  ],
+                  children: [Text(groupDoc, style: small)],
                 ),
             ],
           ),

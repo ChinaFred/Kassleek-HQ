@@ -48,14 +48,16 @@ const cut = (t: unknown) => String(t ?? "").slice(0, MAX_TEXT);
 export function ticketState(auto: boolean, issue: Issue, comments: Comment[]): TicketState {
   const labels = (issue.labels ?? []).map((l) => (typeof l === "string" ? l : String(l?.name ?? ""))).filter(Boolean);
   const closed = issue.state === "closed";
-  const lastBot = [...comments].reverse().find((c) => c.user?.login === BOT) ?? null;
-  const bot = lastBot ? {
-    body: cut(lastBot.body), url: lastBot.html_url ?? null, at: lastBot.created_at ?? null,
-    commit: /Commit ([0-9a-f]{7,40})/.exec(String(lastBot.body ?? ""))?.[1] ?? null,
+  // Réponse du dépôt d'IA : dernier commentaire du workflow, ou de l'éleveur ou d'un collaborateur sur un ticket automatique
+  // (correction à la main d'une réponse fausse du workflow).
+  const answer = [...comments].reverse().find((c) => c.user?.login === BOT || (auto && TRUSTED.includes(String(c.author_association)))) ?? null;
+  const bot = answer ? {
+    body: cut(answer.body), url: answer.html_url ?? null, at: answer.created_at ?? null,
+    commit: /Commit ([0-9a-f]{7,40})|commit ([0-9a-f]{7,40})/.exec(String(answer.body ?? ""))?.slice(1).find(Boolean) ?? null,
   } : null;
   if (auto) {
     const status = labels.includes(AUTO_FAILED) ? "echec"
-      : closed && bot?.body.startsWith("Appliqué") ? "applique"
+      : closed && (issue.state_reason === "completed" || bot?.body.startsWith("Appliqué")) ? "applique"
       : closed ? "ferme" : "en-cours";
     return { status, labels, bot, proposal: null };
   }

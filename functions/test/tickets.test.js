@@ -39,3 +39,9 @@ test("proposition : un commentaire d'un inconnu est ignoré", () => {
   assert.strictEqual(p.proposal.body, "Vraie");
   assert.strictEqual(ticketState(false, { state: "open" }, [{ user: { login: "x" }, author_association: "NONE", body: "F" }]).status, "attente");
 });
+
+test("ticket automatique fermé à la main comme traité après une réponse fausse du workflow : appliqué", () => {
+  const t = ticketState(true, { state: "closed", state_reason: "completed" }, [bot("Non appliqué : fetch failed"), me("Appliqué : commit 0f8a8f1, version 10.")]);
+  assert.strictEqual(t.status, "applique");
+  assert.strictEqual(t.bot.commit, "0f8a8f1");
+});

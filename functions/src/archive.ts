@@ -2,7 +2,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
-import { gh, encPath, DEFAULT_REPO, LEEKWARS_GITHUB_TOKEN } from "./github";
+import { readPublications, DEFAULT_REPO, LEEKWARS_GITHUB_TOKEN } from "./github";
 import { summarizeFight } from "./fights";
 import { loadCostOf, safeIndicators } from "./analysis";
 import { saveFightRaw, saveLogsRaw, unpack, loadRaw } from "./rawStore";
@@ -224,16 +224,14 @@ export async function catchUpAccount(uid: string, farmerId: number): Promise<Cat
 }
 
 /**
- * Publications de Garden (`LWGarden/Data/publications.json` du dépôt d'IA de l'administrateur) copiées dans `publications` avant
+ * Publications du déploiement (`data/publications.json`, avant `LWGarden/Data/publications.json`, du dépôt d'IA de l'administrateur) copiées dans `publications` avant
  * chaque passage : sans elles, une version publiée depuis le dernier import serait inconnue. Échec journalisé, passage poursuivi.
  */
 async function refreshPublications() {
   const token = LEEKWARS_GITHUB_TOKEN.value();
   if (!token || token === "absent") return;
   try {
-    const raw = await gh<unknown>({ name: DEFAULT_REPO, token }, `/contents/${encPath("LWGarden/Data/publications.json")}`, {
-      headers: { Accept: "application/vnd.github.raw+json" },
-    });
+    const raw = await readPublications({ name: DEFAULT_REPO, token });
     if (!Array.isArray(raw)) throw new Error("publications.json n'est pas une liste");
     const db = getFirestore();
     const ok = raw.filter((p: any) => typeof p?.account === "string" && typeof p?.id === "string" && /^[\w-]{1,60}$/.test(`${p.account}-${p.id}`));

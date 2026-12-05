@@ -373,3 +373,10 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   combats : `npm run fights:copy` et `npm run fights:summary` (`scripts/fights/`) ; historique des versions :
   `data/publications.json` (HQ lit aussi l'ancien `LWGarden/Data/`). L'outil d'équipement `ExternalTooling/loadout` est
   retiré : à refaire dans HQ.
+
+## Déploiement des IA par HQ (ADR-003, décidé le 2026-12-05)
+
+- Mode par éleveur (`workflow` ou `hq`) ; l'administrateur passe aussi en `hq` après essai. Commit de la branche par
+  défaut aux checks verts. Numérotation reprise de `publications.json` pour l'administrateur, à 1 pour un nouvel
+  éleveur. Suppression sur confirmation, tous comptes. Affectation manuelle de l'IA d'un poireau.
+- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Aucune livrée.

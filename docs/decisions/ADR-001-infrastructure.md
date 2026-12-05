@@ -8,7 +8,7 @@ Statut : accepté le 2026-12-03. Plateformes : mobile et web (pas de desktop).
 - **Cloud Functions (Node/TypeScript)** : seul endroit qui parle à Leek Wars, à GitHub et à Claude.
 - **Secrets Manager** : mots de passe des comptes Leek Wars, clé Claude, jeton GitHub. Jamais dans l'app ni dans Git.
 - **GitHub Actions** de `leekwars-ais` : déploiement, combats, archive. Une fonction déclenche le workflow
-  (`workflow_dispatch`) ; l'app ne lance aucun script Python.
+  (`workflow_dispatch`) ; l'app ne lance aucun script Python. Déploiement par HQ lui-même : ADR-003.
 
 ## Pourquoi
 
@@ -33,7 +33,7 @@ le mot de passe (AES-256-GCM, clé `ACCOUNTS_KEY` dans Secret Manager, créée p
 - Accès : l'administrateur (claim `admin`) et les membres qu'il invite par adresse Google (`members/{email}`).
   Chaque membre a son espace : `accounts`, `leeks`, `fights` et `analyses` portent `ownerUid`, et un membre ne lit
   que les siens. Un compte Leek Wars n'a qu'un propriétaire. Aucun client n'écrit : tout passe par les Functions.
-- Redéploiement des IA et gestion des membres : administrateur seul. Clé Claude : une par utilisateur.
+- Gestion des membres : administrateur seul. Redéploiement des IA : chaque éleveur, sur ses comptes (ADR-003). Clé Claude : une par utilisateur.
 - Tout appel Claude : un poste de coût, un plafond journalier, confirmation avant un lot.
 - Aucune IA n'écrit dans le code des IA sans validation de l'utilisateur.
 

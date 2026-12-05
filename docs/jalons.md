@@ -312,7 +312,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 
 - Écran Combats : sélecteur « Classés | Test ». En mode Test, « Tester » ouvre une feuille (`test_sheet.dart`) : robot
   (solo : un des six ou tous à tour de rôle ; fermier et équipe : autant de robots tirés au hasard que de poireaux),
-  1 à 20 combats, IA des robots `/lambda` ou `/normal`, graine au hasard ou fixe. Gratuits, hors classement.
+  1 à 20 combats, IA des robots Lambda, Normal, Confirmé ou Expert, graine au hasard ou fixe. Gratuits, hors classement.
 - `startTestSeries` vérifie la cible comme les combats classés (`targetOf`), refuse une seconde série du même compte
   en attente ou en cours depuis moins de 15 min, et crée `testSeries/{id}`. `playTestSeries` (déclencheur, 540 s, sans
   nouvel essai) règle le scénario HQ du compte (un par type, id dans `accounts.testScenarios`), joue les combats l'un

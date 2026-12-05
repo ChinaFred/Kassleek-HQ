@@ -37,7 +37,15 @@ const POLL_MS = 2000;
 const FIGHT_WAIT_MS = 90 * 1000;
 const FINISHED = 2;
 
-export type TestOptions = { bot: number | null; botAi: "lambda" | "normal"; seed: number | null };
+/**
+ * IA de bot du site, par niveau croissant. Chemins repris tels quels du client officiel (`botAIs` de `filesystem.ts`) :
+ * « confirmed » y est sans barre initiale.
+ */
+export const BOT_AIS = { lambda: "/lambda", normal: "/normal", confirmed: "confirmed", expert: "/expert" } as const;
+export type BotAi = keyof typeof BOT_AIS;
+export const botAiOf = (v: unknown): BotAi => (typeof v === "string" && Object.hasOwn(BOT_AIS, v) ? (v as BotAi) : "lambda");
+
+export type TestOptions = { bot: number | null; botAi: BotAi; seed: number | null };
 
 /** Options d'une série, validées : robot fixe en solo seulement, graine entière de 1 à 2147483647 ou null. */
 export function testOptions(kind: Kind, data: any): TestOptions {
@@ -47,7 +55,7 @@ export function testOptions(kind: Kind, data: any): TestOptions {
   if (seed != null && (!Number.isInteger(seed) || seed < 1 || seed > 2147483647)) {
     throw new HttpsError("invalid-argument", "Graine invalide : un entier de 1 à 2147483647.");
   }
-  return { bot, botAi: data?.botAi === "normal" ? "normal" : "lambda", seed };
+  return { bot, botAi: botAiOf(data?.botAi), seed };
 }
 
 /**
@@ -262,7 +270,7 @@ async function playSeries(ref: DocumentReference, s: any) {
     await ref.update({ status: "running", startedAt: FieldValue.serverTimestamp() });
     const ours = await oursOf(s);
     const scenario = await prepareScenario(s, ours);
-    const botAi = s.options?.botAi === "normal" ? "/normal" : "/lambda";
+    const botAi = BOT_AIS[botAiOf(s.options?.botAi)];
     let costOf: CostOf | null = null;
     let texts: [Record<string, string>, Record<string, string>] | null = null;
     let bots: number[] = [];

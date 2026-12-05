@@ -185,7 +185,7 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
             ligne(
               [
                 adversaire,
-                'IA des robots ${o['botAi'] == 'normal' ? 'normale' : 'simple'}',
+                'IA des robots ${botAiLabels[o['botAi']] ?? 'Lambda'}',
                 o['seed'] == null ? 'graine au hasard' : 'graine ${o['seed']}',
                 if (created != null)
                   '${two(created.day)}/${two(created.month)} ${two(created.hour)}h${two(created.minute)}',

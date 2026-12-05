@@ -306,3 +306,19 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   servir l'APK et ses manifestes (`hostingUrl` des APK déjà installés).
 - `repairVersions` ne relit tous les combats que jusqu'à la fin de la reprise des anciens (`config/versionsRepair.done`),
   puis seulement ceux des 2 derniers jours.
+
+## Combats de test (2026-12-05)
+
+- Écran Combats : sélecteur « Classés | Test ». En mode Test, « Tester » ouvre une feuille (`test_sheet.dart`) : robot
+  (solo : un des six ou tous à tour de rôle ; fermier et équipe : autant de robots tirés au hasard que de poireaux),
+  1 à 20 combats, IA des robots `/lambda` ou `/normal`, graine au hasard ou fixe. Gratuits, hors classement.
+- `startTestSeries` vérifie la cible comme les combats classés (`targetOf`), refuse une seconde série du même compte
+  en attente ou en cours depuis moins de 15 min, et crée `testSeries/{id}`. `playTestSeries` (déclencheur, 540 s, sans
+  nouvel essai) règle le scénario HQ du compte (un par type, id dans `accounts.testScenarios`), joue les combats l'un
+  après l'autre, range chacun dans `testFights/{id}` (résumé, indicateurs, rapport du journal, version de l'IA) et met
+  le bilan à jour : V/N/D, coupures (`COUPURE` ou interruption du jeu), erreurs de l'IA, opérations par tour (max,
+  `data.ops` divisé par les tours joués). Arrêt à 480 s (« Temps écoulé ») ou au premier refus de Leek Wars : les combats
+  joués restent.
+- Page de série (`TestSeriesPage`) : progression, bilan, combats (appui : analyse du combat, `analyzeFight` avec
+  `test: true`), « Lancer les N restants », « Relancer la même série ». Fiche du poireau : ligne « Combats de test ».
+- `fights`, `fightRaw`, statistiques et versions ne reçoivent aucun combat de test.

@@ -10,10 +10,13 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'indicateurs.dart';
+import 'test_series_page.dart';
+import 'test_sheet.dart';
 import 'versions_page.dart';
 import '../reglages/menu_compte.dart';
 
-/// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu).
+/// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu). Mode Test : séries gratuites,
+/// hors classement, contre les robots de Leek Wars.
 class CombatsPage extends StatefulWidget {
   const CombatsPage({super.key});
 
@@ -23,6 +26,9 @@ class CombatsPage extends StatefulWidget {
 
 class _CombatsPageState extends State<CombatsPage> {
   final _busy = ValueNotifier<bool>(false);
+
+  /// Mode « Test » (combats contre les robots) plutôt que « Classés ».
+  final _test = ValueNotifier<bool>(false);
 
   /// farmerId -> potager (combats restants, fermier/équipe possibles, compositions) ou {'error': …}.
   final _garden = ValueNotifier<Map<int, Map>>({});
@@ -73,6 +79,23 @@ class _CombatsPageState extends State<CombatsPage> {
       };
     }
   }
+
+  /// Bouton d'une cible : « Combattre » (classés) ou « Tester » (feuille des combats de test).
+  Widget _bouton(
+    bool busy,
+    bool test,
+    Map<String, dynamic> target,
+    String label,
+    int farmerId,
+    Object? remaining,
+  ) => FilledButton.tonal(
+    onPressed: busy
+        ? null
+        : test
+        ? () => ouvrirTest(context, target: target, label: label)
+        : () => _launch(target, label, farmerId, remaining),
+    child: Text(test ? 'Tester' : 'Combattre'),
+  );
 
   /// `target` : {'kind': 'solo', 'leekId'} | {'kind': 'farmer', 'farmerId'} | {'kind': 'team', 'farmerId', 'compositionId'}.
   /// `remaining` : combats restants du compte (solo, fermier) ou de la composition (équipe), si connus.
@@ -202,72 +225,158 @@ class _CombatsPageState extends State<CombatsPage> {
               }
             });
           }
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
-            children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    maxWidth: largeurLectureMax,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final f in farmers.entries)
-                        _compte(
-                          f.key,
-                          f.value,
-                          leeks.where((l) => l['farmerId'] == f.key).toList(),
-                        ),
-                      const SizedBox(height: 12),
-                      Text(
-                        'Derniers combats lancés depuis l\'app',
-                        style: Theme.of(context).textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.bold),
-                      ),
-                      const SizedBox(height: 8),
-                      StreamBuilder(
-                        key: ValueKey(_essai),
-                        stream: mine('fights')
-                            .where('source', isEqualTo: 'app')
-                            .orderBy('launchedAt', descending: true)
-                            .limit(50)
-                            .snapshots(),
-                        builder: (context, snap) {
-                          if (snap.hasError) {
-                            return EtatErreur(
-                              'Lecture des combats impossible.',
-                              detail: snap.error,
-                              onRetry: () => setState(() => _essai++),
-                            );
-                          }
-                          if (!snap.hasData) return const EtatChargement();
-                          final fights = snap.data!.docs;
-                          if (fights.isEmpty) {
-                            return const EtatVide(
-                              'Aucun combat lancé depuis l\'app pour l\'instant.',
-                            );
-                          }
-                          return Column(
-                            children: [
-                              for (final f in fights) FightTile(f.data()),
+          return ValueListenableBuilder(
+            valueListenable: _test,
+            builder: (context, test, _) => ListView(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
+              children: [
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      maxWidth: largeurLectureMax,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: SegmentedButton<bool>(
+                            segments: const [
+                              ButtonSegment(
+                                value: false,
+                                label: Text('Classés'),
+                              ),
+                              ButtonSegment(value: true, label: Text('Test')),
                             ],
-                          );
-                        },
-                      ),
-                    ],
+                            selected: {test},
+                            onSelectionChanged: (v) => _test.value = v.first,
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        for (final f in farmers.entries)
+                          _compte(
+                            f.key,
+                            f.value,
+                            leeks.where((l) => l['farmerId'] == f.key).toList(),
+                            test,
+                          ),
+                        const SizedBox(height: 12),
+                        if (test)
+                          _seriesRecentes()
+                        else ...[
+                          Text(
+                            'Derniers combats lancés depuis l\'app',
+                            style: Theme.of(context).textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 8),
+                          StreamBuilder(
+                            key: ValueKey(_essai),
+                            stream: mine('fights')
+                                .where('source', isEqualTo: 'app')
+                                .orderBy('launchedAt', descending: true)
+                                .limit(50)
+                                .snapshots(),
+                            builder: (context, snap) {
+                              if (snap.hasError) {
+                                return EtatErreur(
+                                  'Lecture des combats impossible.',
+                                  detail: snap.error,
+                                  onRetry: () => setState(() => _essai++),
+                                );
+                              }
+                              if (!snap.hasData) return const EtatChargement();
+                              final fights = snap.data!.docs;
+                              if (fights.isEmpty) {
+                                return const EtatVide(
+                                  'Aucun combat lancé depuis l\'app pour l\'instant.',
+                                );
+                              }
+                              return Column(
+                                children: [
+                                  for (final f in fights) FightTile(f.data()),
+                                ],
+                              );
+                            },
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           );
         },
       ),
     );
   }
 
-  /// Bloc d'un compte : combats restants, poireaux (solo), combat de fermier et compositions d'équipe.
-  Widget _compte(int farmerId, String name, List<Map<String, dynamic>> leeks) {
+  /// « Dernières séries de test » : les 10 dernières séries, une ligne chacune, qui ouvre la page de la série.
+  Widget _seriesRecentes() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Text(
+        'Dernières séries de test',
+        style: Theme.of(context).textTheme.titleMedium
+            ?.copyWith(fontWeight: FontWeight.bold),
+      ),
+      const SizedBox(height: 8),
+      StreamBuilder(
+        key: ValueKey(_essai),
+        stream: mine('testSeries')
+            .orderBy('createdAt', descending: true)
+            .limit(10)
+            .snapshots(),
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return EtatErreur(
+              'Lecture des séries de test impossible.',
+              detail: snap.error,
+              onRetry: () => setState(() => _essai++),
+            );
+          }
+          if (!snap.hasData) return const EtatChargement();
+          final series = snap.data!.docs;
+          if (series.isEmpty) {
+            return const EtatVide(
+              'Aucune série de test : appuie sur « Tester » à côté d\'un poireau.',
+            );
+          }
+          return Card(
+            child: Column(
+              children: [
+                for (final d in series)
+                  ListTile(
+                    dense: true,
+                    leading: Icon(
+                      serieEnCours(d.data())
+                          ? Icons.hourglass_top
+                          : Icons.science_outlined,
+                    ),
+                    title: Text(resumeSerie(d.data())),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => TestSeriesPage(id: d.id),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    ],
+  );
+
+  /// Bloc d'un compte : combats restants (ou « Gratuit » en mode Test), poireaux (solo), combat de fermier et compositions d'équipe.
+  Widget _compte(
+    int farmerId,
+    String name,
+    List<Map<String, dynamic>> leeks,
+    bool test,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -302,6 +411,11 @@ class _CombatsPageState extends State<CombatsPage> {
                             textAlign: TextAlign.end,
                             style: TextStyle(color: scheme.error),
                           ),
+                        )
+                      else if (test)
+                        Pastille(
+                          'Gratuit, hors classement',
+                          color: LwColors.of(context).greenText,
                         )
                       else if (remaining == null)
                         Text(
@@ -347,16 +461,13 @@ class _CombatsPageState extends State<CombatsPage> {
                           leekName: l['name'] as String,
                           compact: true,
                         ),
-                        FilledButton.tonal(
-                          onPressed: busy
-                              ? null
-                              : () => _launch(
-                                  {'kind': 'solo', 'leekId': l['id']},
-                                  l['name'] as String,
-                                  farmerId,
-                                  remaining,
-                                ),
-                          child: const Text('Combattre'),
+                        _bouton(
+                          busy,
+                          test,
+                          {'kind': 'solo', 'leekId': l['id']},
+                          l['name'] as String,
+                          farmerId,
+                          remaining,
                         ),
                       ],
                     ),
@@ -385,16 +496,13 @@ class _CombatsPageState extends State<CombatsPage> {
                     dense: true,
                     leading: const Icon(Icons.groups_2_outlined),
                     title: const Text('Combat de fermier (tous les poireaux)'),
-                    trailing: FilledButton.tonal(
-                      onPressed: busy
-                          ? null
-                          : () => _launch(
-                              {'kind': 'farmer', 'farmerId': farmerId},
-                              '$name (fermier)',
-                              farmerId,
-                              remaining,
-                            ),
-                      child: const Text('Combattre'),
+                    trailing: _bouton(
+                      busy,
+                      test,
+                      {'kind': 'farmer', 'farmerId': farmerId},
+                      '$name (fermier)',
+                      farmerId,
+                      remaining,
                     ),
                   ),
                 for (final c in comps)
@@ -408,20 +516,17 @@ class _CombatsPageState extends State<CombatsPage> {
                         if (c['fights'] != null) '${c['fights']} combats',
                       ].where((x) => x.isNotEmpty).join(' · '),
                     ),
-                    trailing: FilledButton.tonal(
-                      onPressed: busy
-                          ? null
-                          : () => _launch(
-                              {
-                                'kind': 'team',
-                                'farmerId': farmerId,
-                                'compositionId': c['id'],
-                              },
-                              '${c['name']} (équipe)',
-                              farmerId,
-                              c['fights'],
-                            ),
-                      child: const Text('Combattre'),
+                    trailing: _bouton(
+                      busy,
+                      test,
+                      {
+                        'kind': 'team',
+                        'farmerId': farmerId,
+                        'compositionId': c['id'],
+                      },
+                      '${c['name']} (équipe)',
+                      farmerId,
+                      c['fights'],
                     ),
                   ),
                 if (g['teamEnabled'] == true && comps.isEmpty)

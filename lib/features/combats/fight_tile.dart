@@ -10,11 +10,12 @@ import 'indicateurs.dart';
 const _types = {0: 'solo', 1: 'fermier', 2: 'équipe', 3: 'battle royale'};
 
 /// Une ligne de combat : barre et fond de la couleur du résultat, camps, durée, date, indicateurs s'il y en a
-/// (ceux de `leekName`, sinon de notre premier poireau). Un appui ouvre le détail.
+/// (ceux de `leekName`, sinon de notre premier poireau). Un appui ouvre le détail, ou lance `onTap` s'il est donné.
 class FightTile extends StatelessWidget {
-  const FightTile(this.f, {super.key, this.leekName});
+  const FightTile(this.f, {super.key, this.leekName, this.onTap});
   final Map<String, dynamic> f;
   final String? leekName;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -39,12 +40,13 @@ class FightTile extends StatelessWidget {
         color: done ? style.background : scheme.surfaceContainerLowest,
         child: InkWell(
           onTap: done
-              ? () => showModalBottomSheet<void>(
-                  context: context,
-                  isScrollControlled: true,
-                  showDragHandle: true,
-                  builder: (_) => FightDetail(f),
-                )
+              ? onTap ??
+                    () => showModalBottomSheet<void>(
+                      context: context,
+                      isScrollControlled: true,
+                      showDragHandle: true,
+                      builder: (_) => FightDetail(f),
+                    )
               : null,
           child: Container(
             decoration: BoxDecoration(

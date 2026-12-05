@@ -187,7 +187,8 @@ LectureCombat lireCombat(Map f, Map ind, Map? report) {
 }
 
 /// Page « Analyse du combat » : résumé, ce qui a marché, ce qui a moins bien marché, coupures, bugs, puis le tour par
-/// tour de chaque poireau et de ses bulbes. Les données viennent d'`analyzeFight` (rangées dans le combat ensuite).
+/// tour de chaque poireau et de ses bulbes. Les données viennent d'`analyzeFight` (rangées dans le combat ensuite) ; un
+/// combat de test (`f['test']`) est lu dans `testFights`.
 class AnalyseCombatPage extends StatefulWidget {
   const AnalyseCombatPage(this.f, {super.key, required this.catalog});
   final Map f;
@@ -215,6 +216,7 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
       final r = Map<String, dynamic>.from(
         await callServer('analyzeFight', {
           'fightId': widget.f['id'],
+          if (widget.f['test'] == true) 'test': true,
         }, const Duration(minutes: 2)) as Map,
       );
       if (!mounted) return;

@@ -22,6 +22,9 @@ service cloud.firestore {
     match /aiRequests/{id} { allow read: if mine(); }
     // Revues des combats par Claude (J12).
     match /reviews/{id} { allow read: if mine(); }
+    // Combats de test contre les robots : séries et combats, à part des combats classés (fights).
+    match /testSeries/{id} { allow read: if mine(); }
+    match /testFights/{id} { allow read: if mine(); }
     // Fils de recommandations (J9) : le propriétaire lit le fil et ses bulles ; seules les Functions écrivent.
     match /advice/{id} {
       allow read: if mine();

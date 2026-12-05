@@ -81,6 +81,14 @@ export async function versionFights(uid: string, name: string, wanted?: string) 
   return { version, versionLabel: versionLabel(picked[0].get("aiVersion")), versions: [...versions.values()], picked };
 }
 
+/**
+ * Textes français du rapport d'un combat (`fightReport`) : messages d'erreur du jeu et noms des bulbes. Lus sur GitHub :
+ * un appel qui rapporte plusieurs combats les lit une fois.
+ */
+export async function reportTexts(): Promise<[Record<string, string>, Record<string, string>]> {
+  return Promise.all([frenchTexts("leekscript"), frenchTexts("entity")]);
+}
+
 /** Indicateurs rangés d'un combat, ou null s'ils manquent ou datent d'un calcul antérieur. */
 export const storedIndicators = (d: FirebaseFirestore.DocumentSnapshot): FightIndicators | null => {
   const ind = d.get("indicators");
@@ -163,13 +171,15 @@ export async function storedAggregate(uid: string, name: string) {
  * Analyse un seul combat de l'appelant (page « Analyse du combat ») : indicateurs (`fight/get`) et rapport tour par tour
  * tiré du journal de l'IA (`fight/get-logs`, session du compte du combat). Les deux sont rangés dans le combat ; un
  * combat déjà analysé les rend sans appel. Sans journal lisible, le rapport n'est pas rangé (nouvel essai au prochain
- * appel) et `logsError` dit pourquoi. Pas de Claude.
+ * appel) et `logsError` dit pourquoi. Pas de Claude. Avec `test: true`, lit un combat de test (`testFights`, même contrôle
+ * du propriétaire) ; rien n'en est rangé dans `fightRaw` (export et analyses ne voient aucun combat de test).
  */
 export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
   const id = Number(req.data?.fightId);
   if (!Number.isInteger(id) || id <= 0) throw new HttpsError("invalid-argument", "Combat inconnu.");
-  const ref = getFirestore().doc(`fights/${id}`);
+  const test = req.data?.test === true;
+  const ref = getFirestore().doc(`${test ? "testFights" : "fights"}/${id}`);
   const d = await ref.get();
   if (!d.exists || d.get("ownerUid") !== uid) throw new HttpsError("not-found", "Combat inconnu.");
   if (d.get("status") !== "done") throw new HttpsError("failed-precondition", "Combat pas encore terminé.");
@@ -182,7 +192,7 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
     return { indicators: stored, report: null, logsError: d.get("fightReportError") ?? "Journal de l'IA illisible : réessaie dans une heure." };
   }
   // Combat déjà rangé (archive ou app) : pas d'appel à Leek Wars pour le détail, ni pour le journal s'il y est.
-  const raw = await loadRaw(id).catch((e) => {
+  const raw = test ? null : await loadRaw(id).catch((e) => {
     console.error(`Combat ${id} : rangement illisible`, e?.message ?? e);
     return null;
   });
@@ -210,7 +220,7 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   let logsError: string | null = null;
   const fid = Number(d.get("farmerId"));
   try {
-    if (!raw) await saveFightRaw(f, "app");
+    if (!raw && !test) await saveFightRaw(f, "app");
   } catch (e: any) {
     console.error(`Combat ${id} : rangement du détail impossible`, e?.message ?? e);
   }
@@ -219,14 +229,14 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
     await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
     const stored = raw?.logs?.[String(fid)];
     logs = (stored as RawFightLogs | undefined) ?? await lwAuth<RawFightLogs>(fid, "GET", `fight/get-logs/${id}`);
-    if (!stored) {
+    if (!stored && !test) {
       await saveLogsRaw(id, fid, logs, "app").catch((e) => console.error(`Combat ${id} : journal non rangé`, e?.message ?? e));
     }
   } catch (e: any) {
     console.error(`Combat ${id} : journal de l'IA illisible`, e?.message ?? e);
     logsError = "Journal de l'IA illisible : session du compte refusée, ou combat trop ancien.";
   }
-  const [texts, entityNames] = logs ? await Promise.all([frenchTexts("leekscript"), frenchTexts("entity")]) : [{}, {}];
+  const [texts, entityNames] = logs ? await reportTexts() : [{}, {}];
   const report = fightReport(f, logs, names, texts, entityNames);
   try {
     await ref.update({

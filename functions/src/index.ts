@@ -27,3 +27,4 @@ export { versionHistory } from "./versions";
 export { exportFights } from "./exportFights";
 export { archiveFights } from "./archive";
 export { syncTickets, decideTicket } from "./tickets";
+export { startTestSeries, playTestSeries } from "./testFights";

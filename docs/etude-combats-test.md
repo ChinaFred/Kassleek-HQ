@@ -1,6 +1,6 @@
 # Étude : combats de test depuis l'app
 
-Statut : étude, rien n'est codé. Sources : front officiel (`src/component/editor/editor-test.vue`, `editor.vue`),
+Statut : séries contre les robots livrées (`jalons.md`, « Combats de test ») ; poireaux de test et comparaisons à faire. Sources : front officiel (`src/component/editor/editor-test.vue`, `editor.vue`),
 mesures du 2026-12-04 dans la session Leekwars-AIs (note de mémoire « chronométrer par combat de test »).
 
 ## Réponse courte

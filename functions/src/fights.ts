@@ -9,7 +9,8 @@ import type { CostOf } from "./indicators";
 import { saveFightRaw } from "./rawStore";
 
 
-function toHttps(e: any): HttpsError {
+/** Erreur lisible pour l'app : refus de Leek Wars traduit, compte sans identifiants, panne. Partagé avec les combats de test. */
+export function toHttps(e: any): HttpsError {
   if (e instanceof HttpsError) return e;
   if (e instanceof LwError) return new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
   if (e instanceof NoCredentials) return new HttpsError("failed-precondition", e.message);
@@ -26,7 +27,7 @@ const LW_ERRORS: Record<string, string> = {
 
 const leekOf = (leekId: number, uid: string) => ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
 
-type Kind = "solo" | "farmer" | "team";
+export type Kind = "solo" | "farmer" | "team";
 
 /** Compositions d'équipe du compte, lues dans le potager (`my_compositions`). */
 function compositionsOf(garden: any) {
@@ -58,9 +59,9 @@ export const gardenStatus = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
 
 /**
  * Cible d'un combat, vérifiée côté serveur : un poireau (solo), le compte (fermier) ou une composition du compte
- * (équipe). Rend le fermier qui lance le combat et son libellé.
+ * (équipe). Rend le fermier qui lance le combat et son libellé. Partagé avec les combats de test (`testFights.ts`).
  */
-async function targetOf(uid: string, data: any): Promise<{ kind: Kind; farmerId: number; leek: any; compositionId: number | null; label: string }> {
+export async function targetOf(uid: string, data: any): Promise<{ kind: Kind; farmerId: number; leek: any; compositionId: number | null; label: string }> {
   const kind: Kind = ["farmer", "team"].includes(data?.kind) ? data.kind : "solo";
   if (kind === "solo") {
     const leek = await leekOf(Number(data?.leekId), uid);

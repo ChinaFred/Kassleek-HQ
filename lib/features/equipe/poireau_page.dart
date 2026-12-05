@@ -10,6 +10,8 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/fight_tile.dart';
 import '../combats/indicateurs.dart';
+import '../combats/test_series_page.dart';
+import '../combats/test_sheet.dart';
 import '../combats/versions_page.dart';
 import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
@@ -505,10 +507,52 @@ class _AllerPlusLoin extends StatelessWidget {
                 leekName: leek['name'] as String,
               ),
             ),
+            const Divider(height: 1),
+            ListTile(
+              leading: const Icon(Icons.science_outlined),
+              title: const Text('Combats de test'),
+              subtitle: _ResumeTests(leekId: leek['id'] as int),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => ouvrirTest(
+                context,
+                target: {'kind': 'solo', 'leekId': leek['id']},
+                label: leek['name'] as String,
+              ),
+            ),
           ],
         ),
       ),
     ],
+  );
+}
+
+/// « Dernière série : 7 V · 2 N · 1 D » des combats de test du poireau, ou « Aucune série ».
+class _ResumeTests extends StatelessWidget {
+  const _ResumeTests({required this.leekId});
+  final int leekId;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: mine('testSeries')
+        .where('leekId', isEqualTo: leekId)
+        .orderBy('createdAt', descending: true)
+        .limit(1)
+        .snapshots(),
+    builder: (context, snap) {
+      if (snap.hasError) {
+        debugPrint('Séries de test du poireau $leekId : ${snap.error}');
+        return const Text('Séries de test illisibles');
+      }
+      if (!snap.hasData) return const Text('…');
+      final docs = snap.data!.docs;
+      if (docs.isEmpty) return const Text('Aucune série');
+      final s = docs.first.data();
+      return Text(
+        serieEnCours(s)
+            ? 'Série en cours : ${s['played'] ?? 0} / ${s['count']}'
+            : 'Dernière série : ${bilanSerie(s)}',
+      );
+    },
   );
 }
 

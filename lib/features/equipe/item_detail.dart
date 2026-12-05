@@ -109,6 +109,34 @@ const _critical = 1.3;
 /// Effets bruts (« fixes ») : valeur appliquée telle quelle, sans caractéristique (`EffectRaw*` du moteur).
 const _raw = {31, 32, 37, 38, 39, 40, 41, 42, 44, 52, 54, 57};
 
+/// Cibles d'un effet (`targets` du catalogue, masque du moteur : 1 ennemis, 2 alliés, 4 lanceur, 8 poireaux,
+/// 16 bulbes), en clair ; null si le masque est vide.
+String? _cibles(int t) {
+  if (t == 0) return null;
+  if (t == 31) return 'tout le monde';
+  // Poireaux (8) et bulbes (16) restreignent les alliés et les ennemis, pas le lanceur.
+  final poireaux = t & 8 != 0, bulbes = t & 16 != 0;
+  final qui = [
+    if (t & 4 != 0) 'toi',
+    if (t & 2 != 0)
+      poireaux && !bulbes
+          ? 'tes poireaux alliés'
+          : bulbes && !poireaux
+          ? 'tes bulbes'
+          : 'tes alliés',
+    if (t & 1 != 0)
+      poireaux && !bulbes
+          ? 'les poireaux ennemis'
+          : bulbes && !poireaux
+          ? 'les bulbes ennemis'
+          : 'les ennemis',
+  ];
+  if (qui.isEmpty) return null;
+  return qui.length == 1
+      ? qui.first
+      : '${qui.sublist(0, qui.length - 1).join(', ')} et ${qui.last}';
+}
+
 /// Ouvre la fiche d'un objet : coût, portée, effets, et valeur de chaque effet selon les caractéristiques
 /// du poireau, modifiables pour simuler. `onRemove` : objet équipé sur ce poireau, bouton « Retirer ».
 Future<void> showItemDetail(
@@ -377,7 +405,10 @@ class _ItemDetailState extends State<_ItemDetail> {
         'à l\'infini'
       else if (turns > 0)
         'pendant $turns tour(s)',
-      if (caster) 'sur le lanceur',
+      if (caster)
+        'sur le lanceur'
+      else if (_cibles((e['targets'] as num?)?.toInt() ?? 0) case final c?)
+        'sur $c',
     ].join(' · ');
     Widget sub(String stat, String text) => Padding(
       padding: const EdgeInsets.only(left: 20, top: 2),

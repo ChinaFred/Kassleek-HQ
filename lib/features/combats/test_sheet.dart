@@ -13,6 +13,14 @@ const robots = {
   -6: 'Rex',
 };
 
+/// IA de bot du site, par niveau croissant (clé envoyée au serveur, nom affiché comme sur Leek Wars).
+const botAiLabels = {
+  'lambda': 'Lambda',
+  'normal': 'Normal',
+  'confirmed': 'Confirmé',
+  'expert': 'Expert',
+};
+
 /// Lance une série de combats de test (`startTestSeries`) et rend son id. Lève une [ServerException].
 Future<String> lancerSerie(Map<String, dynamic> params) async {
   final r = await callServer('startTestSeries', params) as Map;
@@ -168,16 +176,12 @@ class _TestSheetState extends State<TestSheet> {
                 Wrap(
                   spacing: 8,
                   children: [
-                    ChoiceChip(
-                      label: const Text('Simple'),
-                      selected: _botAi == 'lambda',
-                      onSelected: (_) => setState(() => _botAi = 'lambda'),
-                    ),
-                    ChoiceChip(
-                      label: const Text('Normale'),
-                      selected: _botAi == 'normal',
-                      onSelected: (_) => setState(() => _botAi = 'normal'),
-                    ),
+                    for (final e in botAiLabels.entries)
+                      ChoiceChip(
+                        label: Text(e.value),
+                        selected: _botAi == e.key,
+                        onSelected: (_) => setState(() => _botAi = e.key),
+                      ),
                   ],
                 ),
                 titre('Graine'),

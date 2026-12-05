@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/etats.dart';
@@ -319,29 +320,12 @@ class _TalentCarte extends StatelessWidget {
               style: theme.textTheme.titleMedium,
             ),
             Text(
-              'De $first à $last (${diff >= 0 ? '+' : ''}$diff). Chaque bande de couleur est la période d\'une version. '
+              'De $first à $last (${diff >= 0 ? '+' : ''}$diff). Chaque bande de couleur est la période d\'une version (trait et numéro au début). '
               'Le talent suit les résultats avec retard : une version qui vient d\'arriver hérite du talent de la précédente.',
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 12),
-            SizedBox(
-              height: 200,
-              child: CustomPaint(
-                size: Size.infinite,
-                painter: _TalentPainter(
-                  points: points,
-                  versions: versions,
-                  line: theme.colorScheme.primary,
-                  bands: [
-                    theme.colorScheme.primaryContainer.withValues(alpha: 0.5),
-                    theme.colorScheme.tertiaryContainer.withValues(alpha: 0.5),
-                  ],
-                  text: theme.textTheme.bodySmall!.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
+            _TalentZoom(points: points, versions: versions),
           ],
         ),
       ),
@@ -349,57 +333,254 @@ class _TalentCarte extends StatelessWidget {
   }
 }
 
+/// Courbe du talent zoomable sur l'axe du temps : pincement ou glisser (doigt, souris), molette (PC), double appui
+/// pour revenir à toute la période.
+class _TalentZoom extends StatefulWidget {
+  const _TalentZoom({required this.points, required this.versions});
+  final List<Map> points;
+  final List<Map> versions;
+
+  @override
+  State<_TalentZoom> createState() => _TalentZoomState();
+}
+
+class _TalentZoomState extends State<_TalentZoom> {
+  /// Période affichée (secondes), null : toute la période.
+  double? _a, _b;
+  double _startA = 0, _startB = 0;
+  double _width = 1;
+
+  double get _t0 => (widget.points.first['date'] as num).toDouble();
+  double get _t1 =>
+      math.max(_t0 + 1, (widget.points.last['date'] as num).toDouble());
+
+  /// Une heure au plus serré.
+  static const _minSpan = 3600.0;
+
+  void _set(double a, double b) {
+    final full = _t1 - _t0;
+    var span = (b - a).clamp(math.min(_minSpan, full), full);
+    var na = a + ((b - a) - span) / 2;
+    na = na.clamp(_t0, _t1 - span);
+    setState(() {
+      if (span >= full - 1) {
+        _a = _b = null;
+      } else {
+        _a = na;
+        _b = na + span;
+      }
+    });
+  }
+
+  /// Zoom de `factor` (< 1 : rapproché) autour de la position `dx` dans le graphique.
+  void _zoom(double factor, double dx, double a, double b) {
+    final frac = ((dx - _TalentPainter.left) / (_width - _TalentPainter.left))
+        .clamp(0.0, 1.0);
+    final at = a + (b - a) * frac;
+    _set(at - (at - a) * factor, at + (b - at) * factor);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final a = _a ?? _t0, b = _b ?? _t1;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _a == null
+                    ? 'Pince ou fais tourner la molette pour zoomer sur une période.'
+                    : 'Du ${_dateHeure(a)} au ${_dateHeure(b)} · double appui pour tout revoir.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            if (_a != null)
+              IconButton(
+                tooltip: 'Toute la période',
+                icon: const Icon(Icons.zoom_out_map),
+                onPressed: () => setState(() => _a = _b = null),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        LayoutBuilder(
+          builder: (context, box) {
+            _width = box.maxWidth;
+            return Listener(
+              onPointerSignal: (e) {
+                if (e is PointerScrollEvent) {
+                  // La molette zoome le graphique au lieu de faire défiler la page.
+                  GestureBinding.instance.pointerSignalResolver.register(e, (
+                    ev,
+                  ) {
+                    final s = ev as PointerScrollEvent;
+                    _zoom(
+                      math.pow(1.0015, s.scrollDelta.dy).toDouble(),
+                      s.localPosition.dx,
+                      _a ?? _t0,
+                      _b ?? _t1,
+                    );
+                  });
+                }
+              },
+              child: GestureDetector(
+                onDoubleTap: () => setState(() => _a = _b = null),
+                onScaleStart: (_) {
+                  _startA = _a ?? _t0;
+                  _startB = _b ?? _t1;
+                },
+                onScaleUpdate: (d) {
+                  final span = _startB - _startA;
+                  final perPx = span / (_width - _TalentPainter.left);
+                  if (d.pointerCount > 1 && d.horizontalScale > 0) {
+                    final factor = 1 / d.horizontalScale;
+                    final frac =
+                        ((d.localFocalPoint.dx - _TalentPainter.left) /
+                                (_width - _TalentPainter.left))
+                            .clamp(0.0, 1.0);
+                    final at = _startA + span * frac;
+                    _set(
+                      at - (at - _startA) * factor,
+                      at + (_startB - at) * factor,
+                    );
+                  } else {
+                    // Glisser : déplace la période (le doigt tire la courbe).
+                    final a0 = _a ?? _t0, b0 = _b ?? _t1;
+                    final dt = -d.focalPointDelta.dx * perPx;
+                    _set(a0 + dt, b0 + dt);
+                  }
+                },
+                child: SizedBox(
+                  height: 220,
+                  child: CustomPaint(
+                    size: Size.infinite,
+                    painter: _TalentPainter(
+                      points: widget.points,
+                      versions: widget.versions,
+                      a: a,
+                      b: b,
+                      line: theme.colorScheme.primary,
+                      bands: [
+                        theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.55,
+                        ),
+                        theme.colorScheme.secondaryContainer.withValues(
+                          alpha: 0.25,
+                        ),
+                      ],
+                      marker: theme.colorScheme.outline,
+                      text: theme.textTheme.bodySmall!.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+/// « 5/12 14h » : jour, mois et heure (secondes depuis l'époque).
+String _dateHeure(num s) {
+  final d = DateTime.fromMillisecondsSinceEpoch((s * 1000).round());
+  return '${d.day}/${d.month} ${d.hour}h';
+}
+
 class _TalentPainter extends CustomPainter {
   _TalentPainter({
     required this.points,
     required this.versions,
+    required this.a,
+    required this.b,
     required this.line,
     required this.bands,
+    required this.marker,
     required this.text,
   });
   final List<Map> points;
   final List<Map> versions;
+
+  /// Période affichée (secondes).
+  final double a, b;
   final Color line;
   final List<Color> bands;
+  final Color marker;
   final TextStyle text;
 
+  static const left = 40.0;
+
+  TextPainter _tp(String s) => TextPainter(
+    text: TextSpan(text: s, style: text),
+    textDirection: TextDirection.ltr,
+  )..layout();
+
   void _label(Canvas c, String s, Offset at, {bool right = false}) {
-    final tp = TextPainter(
-      text: TextSpan(text: s, style: text),
-      textDirection: TextDirection.ltr,
-    )..layout();
+    final tp = _tp(s);
     tp.paint(c, right ? at - Offset(tp.width, 0) : at);
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    const left = 40.0, bottom = 18.0, top = 16.0;
+    const bottom = 18.0, top = 18.0;
     final w = size.width - left, hgt = size.height - bottom - top;
-    final t0 = (points.first['date'] as num).toDouble();
-    final t1 = math.max(t0 + 1, (points.last['date'] as num).toDouble());
-    final talents = points.map((p) => (p['talent'] as num).toDouble());
-    var lo = talents.reduce(math.min), hi = talents.reduce(math.max);
+    final span = math.max(1.0, b - a);
+    double x(num t) => left + w * ((t - a) / span);
+    // Échelle du talent sur les points visibles (et leurs voisins, pour la courbe qui entre et sort).
+    final visibles = <double>[];
+    for (final (i, p) in points.indexed) {
+      final t = (p['date'] as num).toDouble();
+      final next = i + 1 < points.length
+          ? (points[i + 1]['date'] as num).toDouble()
+          : t;
+      final prev = i > 0 ? (points[i - 1]['date'] as num).toDouble() : t;
+      if (next >= a && prev <= b) {
+        visibles.add((p['talent'] as num).toDouble());
+      }
+    }
+    if (visibles.isEmpty) return;
+    var lo = visibles.reduce(math.min), hi = visibles.reduce(math.max);
     if (hi - lo < 20) {
       lo -= 10;
       hi += 10;
     }
-    double x(num t) => left + w * ((t - t0) / (t1 - t0)).clamp(0, 1);
     double y(num v) => top + hgt * (1 - (v - lo) / (hi - lo));
+    final zone = Rect.fromLTRB(left, top, left + w, top + hgt);
+
+    canvas.save();
+    canvas.clipRect(Rect.fromLTRB(left, 0, left + w, size.height));
+    var dernierLabel = -double.infinity;
     for (final (i, v) in versions.indexed) {
       final from = x(v['from'] as num);
       final to = i + 1 < versions.length
           ? x(versions[i + 1]['from'] as num)
           : left + w;
+      if (to < left || from > left + w) continue;
       canvas.drawRect(
         Rect.fromLTRB(from, top, to, top + hgt),
         Paint()..color = bands[i % bands.length],
       );
-      if (to - from > 18) {
-        _label(
-          canvas,
-          v['number'] is num ? 'v${v['number']}' : '?',
-          Offset(from + 3, 0),
-        );
+      // Trait au début de chaque version ; numéro au-dessus, sauf s'il chevauche le précédent.
+      canvas.drawLine(
+        Offset(from, top),
+        Offset(from, top + hgt),
+        Paint()
+          ..color = marker
+          ..strokeWidth = 1,
+      );
+      final tp = _tp(v['number'] is num ? '${v['number']}' : '?');
+      final lx = math.max(from + 2, left + 2);
+      if (lx >= dernierLabel + 4) {
+        tp.paint(canvas, Offset(lx, 0));
+        dernierLabel = lx + tp.width;
       }
     }
     final path = Path();
@@ -407,6 +588,7 @@ class _TalentPainter extends CustomPainter {
       final o = Offset(x(p['date'] as num), y(p['talent'] as num));
       i == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
     }
+    canvas.clipRect(zone.inflate(2));
     canvas.drawPath(
       path,
       Paint()
@@ -414,6 +596,8 @@ class _TalentPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );
+    canvas.restore();
+
     _label(canvas, '${hi.round()}', Offset(left - 4, top - 6), right: true);
     _label(
       canvas,
@@ -421,13 +605,26 @@ class _TalentPainter extends CustomPainter {
       Offset(left - 4, top + hgt - 8),
       right: true,
     );
-    _label(canvas, _date(t0), Offset(left, top + hgt + 2));
-    _label(canvas, _date(t1), Offset(left + w, top + hgt + 2), right: true);
+    final court = span < 3 * 86400;
+    _label(
+      canvas,
+      court ? _dateHeure(a) : _date(a),
+      Offset(left, top + hgt + 2),
+    );
+    _label(
+      canvas,
+      court ? _dateHeure(b) : _date(b),
+      Offset(left + w, top + hgt + 2),
+      right: true,
+    );
   }
 
   @override
   bool shouldRepaint(_TalentPainter old) =>
-      old.points != points || old.versions != versions;
+      old.points != points ||
+      old.versions != versions ||
+      old.a != a ||
+      old.b != b;
 }
 
 class _Methode extends StatelessWidget {

@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/access.dart';
 import '../../core/etats.dart';
 import '../../core/server.dart';
+import '../equipe/ticket_page.dart';
 import '../reglages/menu_compte.dart';
 
 /// Redéploiement des IA du dépôt d'IA de l'utilisateur : état (déployé / en attente), lancement, suivi des runs.
@@ -34,16 +36,30 @@ class _DeploiementPageState extends State<DeploiementPage> {
 
   Future<void> _load() async {
     try {
+      // État des tickets relu sur GitHub (au plus toutes les 30 s côté serveur) ; un échec n'empêche pas l'écran.
+      try {
+        await callServer('syncTickets');
+      } catch (e) {
+        debugPrint('Tickets non relus : $e');
+      }
       final s = await callServer('deployStatus') as Map;
       _status.value = s;
       _error.value = null;
-      // Rafraîchit toutes les 15 s tant qu'un déploiement tourne.
+      // Rafraîchit toutes les 15 s tant qu'un déploiement tourne, toutes les 30 s tant qu'une demande est en cours.
       final running = (s['runs'] as List).any(
         (r) => r['status'] != 'completed',
       );
+      var demandes = 0;
+      try {
+        demandes = (await mine(
+          'aiRequests',
+        ).get()).docs.where((d) => !ticketFini(d.data())).length;
+      } catch (e) {
+        debugPrint('Demandes non comptées : $e');
+      }
       _timer?.cancel();
-      if (running && mounted) {
-        _timer = Timer(const Duration(seconds: 15), _load);
+      if ((running || demandes > 0) && mounted) {
+        _timer = Timer(Duration(seconds: running ? 15 : 30), _load);
       }
     } on ServerException catch (e) {
       _error.value = e.message;
@@ -186,6 +202,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
                     ),
                   ),
                 ),
+                const _DemandesEnCours(),
                 if (pending.isNotEmpty) ...[
                   const SizedBox(height: 24),
                   Text(
@@ -246,3 +263,65 @@ class _DeploiementPageState extends State<DeploiementPage> {
 /// « version N (commit) » quand la publication est numérotée, sinon le commit court.
 String _version(Object? number, Object? sha) =>
     number is num ? 'version $number ($sha)' : '$sha';
+
+/// Demandes de changement (profil, répliques, revue) envoyées depuis HQ et pas encore terminées : visibles dès
+/// l'envoi, avant que le dépôt d'IA ne les applique et ne les déploie. Un appui ouvre le ticket.
+class _DemandesEnCours extends StatelessWidget {
+  const _DemandesEnCours();
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: mine('aiRequests').snapshots(),
+    builder: (context, snap) {
+      if (snap.hasError) {
+        debugPrint('Demandes illisibles : ${snap.error}');
+        return const SizedBox.shrink();
+      }
+      final docs =
+          (snap.data?.docs ?? const [])
+              .where((d) => !ticketFini(d.data()))
+              .toList()
+            ..sort((a, b) {
+              final ta = a.data()['createdAt'], tb = b.data()['createdAt'];
+              return tb is Comparable && ta != null ? tb.compareTo(ta) : 0;
+            });
+      if (docs.isEmpty) return const SizedBox.shrink();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const SizedBox(height: 24),
+          Text(
+            'Demandes en cours (${docs.length})',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          for (final d in docs)
+            Builder(
+              builder: (context) {
+                final t = d.data();
+                final (etat, couleur) = etatTicket(context, t);
+                return ListTile(
+                  dense: true,
+                  leading: Icon(Icons.hourglass_top, color: couleur),
+                  title: Text('${t['title'] ?? 'Demande'}'),
+                  subtitle: Text(
+                    [
+                      if (t['issueNumber'] != null)
+                        'ticket n° ${t['issueNumber']}',
+                      etat,
+                    ].join(' · '),
+                    style: TextStyle(color: couleur),
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => TicketPage(id: d.id),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      );
+    },
+  );
+}

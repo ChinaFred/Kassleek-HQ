@@ -6,6 +6,10 @@ import '../../core/etats.dart';
 import '../../core/server.dart';
 import '../reglages/menu_compte.dart';
 
+/// Ticket terminé (`FINAL` de functions/src/tickets.ts) : appliqué, refusé, traité ou fermé.
+bool ticketFini(Map<String, dynamic> t) =>
+    const {'applique', 'refuse', 'traite', 'ferme'}.contains(t['status']);
+
 /// Libellé et couleur de l'état d'un ticket (`aiRequests.status`, rangé par `syncTickets`).
 (String, Color) etatTicket(BuildContext context, Map<String, dynamic> t) {
   final c = Theme.of(context).colorScheme;

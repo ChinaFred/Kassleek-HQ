@@ -115,25 +115,38 @@ const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Vers
 
 const PUBLICATIONS = "LWGarden/Data/publications.json";
 
+/** Publication de Garden : commit court publié, numéro lisible et date de publication (secondes). */
+type Pub = { commit: string; number: number; at: number };
+
 /**
- * Numéro de version lisible par commit court (« version N »), lu dans l'historique des publications Garden du dépôt
- * d'IA (`number`, attribué au déploiement depuis le 3 décembre 2026). Vide si le fichier est absent ou illisible.
+ * Publications numérotées (« version N », depuis le 3 décembre 2026) lues dans l'historique du dépôt d'IA, de la plus
+ * ancienne à la plus récente. Vide si le fichier est absent ou illisible : les versions restent affichées par leur commit.
  */
-async function versionNumbers(r: Repo, ref: string): Promise<Map<string, number>> {
-  const out = new Map<string, number>();
+async function publications(r: Repo, ref: string): Promise<Pub[]> {
   try {
-    const pubs = await gh<unknown>(r, `/contents/${encPath(PUBLICATIONS)}?ref=${enc(ref)}`, {
+    const raw = await gh<unknown>(r, `/contents/${encPath(PUBLICATIONS)}?ref=${enc(ref)}`, {
       headers: { Accept: "application/vnd.github.raw+json" },
     });
-    if (!Array.isArray(pubs)) return out;
-    for (const p of pubs.slice(-1000)) {
-      const ok = typeof p?.commit === "string" && /^[0-9a-f]{7,40}$/.test(p.commit) && Number.isSafeInteger(p?.number) && p.number > 0;
-      if (ok) out.set(p.commit.slice(0, 7), p.number);
-    }
+    if (!Array.isArray(raw)) return [];
+    return raw.slice(-1000)
+      .filter((p) => typeof p?.commit === "string" && /^[0-9a-f]{7,40}$/.test(p.commit) && Number.isSafeInteger(p?.number) && p.number > 0)
+      .map((p) => ({ commit: p.commit.slice(0, 7), number: p.number, at: Number(p.published_at) || 0 }))
+      .sort((a, b) => a.at - b.at);
   } catch {
-    // Pas d'historique de publications : les versions restent affichées par leur commit.
+    return [];
   }
-  return out;
+}
+
+/**
+ * Numéro de version d'un commit : sa publication s'il en a une ; sinon, si `at` (secondes) est donné, la dernière
+ * publication faite avant : un déploiement sans changement du code des IA garde le numéro de la version en place.
+ */
+export function versionOf(pubs: Pub[], sha: string | null | undefined, at?: number): number | null {
+  if (!sha) return null;
+  const exact = pubs.filter((p) => p.commit === sha.slice(0, 7)).pop();
+  if (exact) return exact.number;
+  if (at == null) return null;
+  return pubs.filter((p) => p.at <= at).pop()?.number ?? null;
 }
 
 /** Ce qui est déployé, ce qui attend sur la branche par défaut, et les derniers déploiements. */
@@ -159,14 +172,15 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
     }));
   }
   const runs = await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);
-  const numbers = await versionNumbers(r, branch);
-  const num = (sha: string | null | undefined) => (sha ? numbers.get(sha.slice(0, 7)) ?? null : null);
-  if (deployed) deployed.number = num(deployed.sha);
+  const pubs = await publications(r, branch);
+  const now = Date.now() / 1000;
+  const secs = (iso: string | null | undefined) => (iso ? Date.parse(iso) / 1000 : undefined);
+  if (deployed) deployed.number = versionOf(pubs, deployed.sha, now);
   return {
     repo: r.name,
     branch,
     head: {
-      sha: head.sha.slice(0, 7), number: num(head.sha), subject: subject(head.commit.message), version: strategy(head.commit.message),
+      sha: head.sha.slice(0, 7), number: versionOf(pubs, head.sha, srcChanged ? undefined : now), subject: subject(head.commit.message), version: strategy(head.commit.message),
       date: head.commit.committer?.date,
     },
     deployed,
@@ -174,7 +188,9 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
     srcChanged,
     runs: runs.workflow_runs.map((r: any) => ({
       id: r.id, status: r.status, conclusion: r.conclusion, createdAt: r.created_at, url: r.html_url, sha: r.head_sha.slice(0, 7),
-      number: num(r.head_sha), event: r.event,
+      // Un run terminé a la version publiée à sa fin (la sienne, ou celle en place si le code des IA n'a pas changé).
+      number: versionOf(pubs, r.head_sha, r.status === "completed" && r.conclusion === "success" ? secs(r.updated_at) : undefined),
+      event: r.event,
     })),
   };
 });

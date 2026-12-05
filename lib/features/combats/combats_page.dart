@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/access.dart';
 import '../../core/avatar.dart';
 import '../../core/etats.dart';
+import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
@@ -13,6 +14,7 @@ import 'indicateurs.dart';
 import 'test_series_page.dart';
 import 'test_sheet.dart';
 import 'versions_page.dart';
+import '../equipe/poireau_page.dart';
 import '../reglages/menu_compte.dart';
 
 /// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu). Mode Test : séries gratuites,
@@ -436,6 +438,12 @@ class _CombatsPageState extends State<CombatsPage> {
                 for (final l in leeks)
                   ListTile(
                     dense: true,
+                    // Un appui ouvre la fiche du poireau (profil, caractéristiques, équipement).
+                    onTap: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => PoireauPage(leekId: l['id'] as int),
+                      ),
+                    ),
                     leading: LeekAvatar(
                       level: l['level'] as int?,
                       skin: l['skin'],
@@ -451,6 +459,9 @@ class _CombatsPageState extends State<CombatsPage> {
                       children: [
                         Text('Niv. ${l['level']}'),
                         TalentPastille(l['talent']),
+                        if ((l['capital'] as num? ?? 0) > 0)
+                          CapitalPastille(l['capital']),
+                        _EquipementMini(leek: l),
                       ],
                     ),
                     trailing: Row(
@@ -621,4 +632,37 @@ class _OpponentSheetState extends State<_OpponentSheet> {
       },
     );
   }
+}
+
+/// Armes puis puces portées par un poireau, en vignettes de 22 px (nom en info-bulle).
+class _EquipementMini extends StatelessWidget {
+  const _EquipementMini({required this.leek});
+  final Map leek;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: catalog,
+    builder: (context, cat, _) => Wrap(
+      spacing: 2,
+      children: [
+        for (final kind in ['weapon', 'chip'])
+          for (final it
+              in (leek[kind == 'weapon' ? 'weapons' : 'chips'] as List?) ??
+                  const [])
+            Builder(
+              builder: (_) {
+                final info = cat['${kind}_${(it as Map)['template']}'] as Map?;
+                return Tooltip(
+                  message: itemLabel(info, it['template']),
+                  child: ItemImage(
+                    kind: kind,
+                    name: info?['name'] as String? ?? '#${it['template']}',
+                    size: 22,
+                  ),
+                );
+              },
+            ),
+      ],
+    ),
+  );
 }

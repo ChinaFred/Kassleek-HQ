@@ -365,3 +365,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Carte « Mon équipement sert-il ? » : « % du max » (usages par tour sur le maximum possible : recharge, usages par
   tour, PT) et « Dégâts / PT » (dégâts directs, force actuelle du poireau, critique moyen) ; « — » avec la raison en
   infobulle sans donnée. Calcul en double app / serveur, cas partagés dans `functions/test/fixtures/stats-questions.json`.
+- 5 décembre (suite) : Garden et tout le Python quittent le dépôt d'IA. Déploiement : `npm run deploy` (`scripts/deploy/`) ;
+  combats : `npm run fights:copy` et `npm run fights:summary` (`scripts/fights/`) ; historique des versions :
+  `data/publications.json` (HQ lit aussi l'ancien `LWGarden/Data/`). L'outil d'équipement `ExternalTooling/loadout` est
+  retiré : à refaire dans HQ.

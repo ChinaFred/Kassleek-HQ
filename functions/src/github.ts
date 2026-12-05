@@ -113,7 +113,23 @@ export const setGithubRepo = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => 
 const subject = (msg: string) => msg.split("\n")[0];
 const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() ?? null;
 
-const PUBLICATIONS = "LWGarden/Data/publications.json";
+/** Historique des publications du dépôt d'IA : `data/` depuis le retrait de Garden, `LWGarden/Data/` avant. */
+const PUBLICATIONS = ["data/publications.json", "LWGarden/Data/publications.json"];
+
+/** Contenu brut de l'historique des publications (premier emplacement trouvé) ; lève une erreur si aucun n'est lisible. */
+export async function readPublications(r: Repo, ref?: string): Promise<unknown> {
+  let last: unknown;
+  for (const path of PUBLICATIONS) {
+    try {
+      return await gh<unknown>(r, `/contents/${encPath(path)}${ref ? `?ref=${enc(ref)}` : ""}`, {
+        headers: { Accept: "application/vnd.github.raw+json" },
+      });
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last;
+}
 
 /** Publication de Garden : commit court publié, numéro lisible et date de publication (secondes). */
 type Pub = { commit: string; number: number; at: number; text: string };
@@ -124,9 +140,7 @@ type Pub = { commit: string; number: number; at: number; text: string };
  */
 async function publications(r: Repo, ref: string): Promise<Pub[]> {
   try {
-    const raw = await gh<unknown>(r, `/contents/${encPath(PUBLICATIONS)}?ref=${enc(ref)}`, {
-      headers: { Accept: "application/vnd.github.raw+json" },
-    });
+    const raw = await readPublications(r, ref);
     if (!Array.isArray(raw)) return [];
     return raw.slice(-1000)
       .filter((p) => typeof p?.commit === "string" && /^[0-9a-f]{7,40}$/.test(p.commit) && Number.isSafeInteger(p?.number) && p.number > 0)

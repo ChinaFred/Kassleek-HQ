@@ -22,7 +22,10 @@ class StatsPage extends StatefulWidget {
 }
 
 class _StatsPageState extends State<StatsPage> {
-  final _leek = ValueNotifier<String?>(null); // null = tous les poireaux
+  final _leek = ValueNotifier<String?>(
+    null,
+  ); // null = tout le compte choisi, ou tous nos poireaux
+  final _compte = ValueNotifier<int?>(null); // null = tous les comptes
   final _type = ValueNotifier<int>(0); // solo par défaut
   final _jours = ValueNotifier<int?>(30); // null = tout
 
@@ -32,6 +35,7 @@ class _StatsPageState extends State<StatsPage> {
   @override
   void dispose() {
     _leek.dispose();
+    _compte.dispose();
     _type.dispose();
     _jours.dispose();
     super.dispose();
@@ -45,63 +49,118 @@ class _StatsPageState extends State<StatsPage> {
         actions: const [MenuCompte()],
       ),
       body: StreamBuilder(
-        key: ValueKey(_essai),
-        stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),
-        builder: (context, snap) {
-          if (snap.hasError) {
-            return EtatErreur(
-              'Lecture des combats impossible.',
-              detail: snap.error,
-              onRetry: () => setState(() => _essai++),
-            );
-          }
-          if (!snap.hasData) {
-            return const EtatChargement(message: 'Chargement des combats…');
-          }
-          // Combats de test (contexte 0) exclus.
-          final all = snap.data!.docs
-              .map((d) => d.data())
-              .where((f) => f['context'] != 0)
-              .toList();
-          if (all.isEmpty) {
-            return const EtatVide(
-              'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
-            );
-          }
-          // Ordre alphabétique : il fixe aussi la couleur de chaque poireau.
-          final tous = poireauxParCombats(all)..sort();
-          return ListenableBuilder(
-            listenable: Listenable.merge([_leek, _type, _jours, catalog]),
-            builder: (context, _) {
-              final leek = tous.contains(_leek.value) ? _leek.value : null;
-              final fights = filtrer(
-                all,
-                type: _type.value,
-                jours: _jours.value,
-                leek: leek,
-                now: DateTime.now(),
-              );
-              return _Tableau(
-                fights: fights,
-                tous: tous,
-                leek: leek,
-                type: _type.value,
-                jours: _jours.value,
-                catalog: catalog.value,
-                filtres: _Filtres(
-                  tous: tous,
-                  leek: leek,
-                  type: _type.value,
-                  jours: _jours.value,
-                  onLeek: (v) => _leek.value = v,
-                  onType: (v) => _type.value = v,
-                  onJours: (v) => _jours.value = v,
-                ),
-              );
-            },
-          );
-        },
+        key: ValueKey('comptes$_essai'),
+        stream: mine('accounts').snapshots(),
+        builder: (context, accSnap) => StreamBuilder(
+          key: ValueKey('poireaux$_essai'),
+          stream: mine('leeks').snapshots(),
+          builder: (context, leekSnap) => _corps(context, accSnap, leekSnap),
+        ),
       ),
+    );
+  }
+
+  Widget _corps(
+    BuildContext context,
+    AsyncSnapshot<QuerySnapshot<Map<String, dynamic>>> accSnap,
+    AsyncSnapshot<QuerySnapshot<Map<String, dynamic>>> leekSnap,
+  ) {
+    final err = accSnap.error ?? leekSnap.error;
+    if (err != null) {
+      return EtatErreur(
+        'Lecture des comptes impossible.',
+        detail: err,
+        onRetry: () => setState(() => _essai++),
+      );
+    }
+    if (!accSnap.hasData || !leekSnap.hasData) {
+      return const EtatChargement(message: 'Chargement des comptes…');
+    }
+    final comptes = comptesDe(
+      accSnap.data!.docs.map((d) => d.data()),
+      leekSnap.data!.docs.map((d) => d.data()),
+    );
+    // Ordre alphabétique : il fixe aussi la couleur de chaque poireau.
+    final nos = [for (final c in comptes) ...c.poireaux]..sort();
+    return StreamBuilder(
+      key: ValueKey(_essai),
+      stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return EtatErreur(
+            'Lecture des combats impossible.',
+            detail: snap.error,
+            onRetry: () => setState(() => _essai++),
+          );
+        }
+        if (!snap.hasData) {
+          return const EtatChargement(message: 'Chargement des combats…');
+        }
+        // Combats de test (contexte 0) exclus.
+        final all = snap.data!.docs
+            .map((d) => d.data())
+            .where((f) => f['context'] != 0)
+            .toList();
+        if (all.isEmpty) {
+          return const EtatVide(
+            'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
+          );
+        }
+        return ListenableBuilder(
+          listenable: Listenable.merge([
+            _leek,
+            _compte,
+            _type,
+            _jours,
+            catalog,
+          ]),
+          builder: (context, _) {
+            final leek = nos.contains(_leek.value) ? _leek.value : null;
+            final compte = comptes
+                .where((c) => c.id == _compte.value)
+                .firstOrNull;
+            // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans `us`.
+            final parmi = (compte?.poireaux ?? nos).toSet();
+            final fights = filtrer(
+              all,
+              type: _type.value,
+              jours: _jours.value,
+              leek: leek,
+              parmi: parmi,
+              now: DateTime.now(),
+            );
+            return _Tableau(
+              fights: fights,
+              tous: nos,
+              parmi: parmi,
+              leek: leek,
+              scope:
+                  leek ??
+                  (compte == null
+                      ? 'Tous les poireaux'
+                      : 'Compte ${compte.nom}'),
+              type: _type.value,
+              jours: _jours.value,
+              catalog: catalog.value,
+              filtres: _Filtres(
+                comptes: comptes,
+                tous: nos,
+                leek: leek,
+                compte: compte?.id,
+                type: _type.value,
+                jours: _jours.value,
+                onLeek: (v) => _leek.value = v,
+                onCompte: (v) {
+                  _compte.value = v;
+                  _leek.value = null;
+                },
+                onType: (v) => _type.value = v,
+                onJours: (v) => _jours.value = v,
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -109,16 +168,22 @@ class _StatsPageState extends State<StatsPage> {
 /// Filtres fixes : poireau (puces), type (Solo / Fermier / Équipe), période (30 j / 90 j / Tout).
 class _Filtres extends StatelessWidget {
   const _Filtres({
+    required this.comptes,
     required this.tous,
     required this.leek,
+    required this.compte,
     required this.type,
     required this.jours,
     required this.onLeek,
+    required this.onCompte,
     required this.onType,
     required this.onJours,
   });
+  final List<Compte> comptes;
   final List<String> tous;
   final String? leek;
+  final int? compte;
+  final ValueChanged<int?> onCompte;
   final int type;
   final int? jours;
   final ValueChanged<String?> onLeek;
@@ -130,27 +195,45 @@ class _Filtres extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            ChoiceChip(
-              label: const Text('Tous'),
-              selected: leek == null,
-              onSelected: (_) => onLeek(null),
-            ),
-            for (final l in tous)
-              ChoiceChip(
-                avatar: CircleAvatar(
-                  backgroundColor: couleurPoireau(context, tous, l),
-                  radius: 6,
-                ),
-                label: Text(l),
-                selected: leek == l,
-                onSelected: (_) => onLeek(l),
-              ),
-          ],
+        ChoiceChip(
+          label: const Text('Tous mes poireaux'),
+          selected: leek == null && compte == null,
+          onSelected: (_) => onCompte(null),
         ),
+        // Une ligne par compte : son nom, « Tout le compte », puis ses poireaux.
+        for (final c in comptes) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 110,
+                child: Text(
+                  c.nom,
+                  style: Theme.of(context).textTheme.titleSmall,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              ChoiceChip(
+                label: const Text('Tout le compte'),
+                selected: leek == null && compte == c.id,
+                onSelected: (_) => onCompte(c.id),
+              ),
+              for (final l in c.poireaux)
+                ChoiceChip(
+                  avatar: CircleAvatar(
+                    backgroundColor: couleurPoireau(context, tous, l),
+                    radius: 6,
+                  ),
+                  label: Text(l),
+                  selected: leek == l,
+                  onSelected: (_) => onLeek(l),
+                ),
+            ],
+          ),
+        ],
         const SizedBox(height: 8),
         Wrap(
           spacing: 12,
@@ -188,7 +271,9 @@ class _Tableau extends StatelessWidget {
   const _Tableau({
     required this.fights,
     required this.tous,
+    required this.parmi,
     required this.leek,
+    required this.scope,
     required this.type,
     required this.jours,
     required this.catalog,
@@ -196,7 +281,11 @@ class _Tableau extends StatelessWidget {
   });
   final List<Map<String, dynamic>> fights;
   final List<String> tous;
+  final Set<String> parmi;
   final String? leek;
+
+  /// Libellé de la sélection : poireau, « Compte X » ou « Tous les poireaux ».
+  final String scope;
   final int type;
   final int? jours;
   final Map<String, dynamic> catalog;
@@ -205,7 +294,7 @@ class _Tableau extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final constats = _ConstatsClaude(
-      scope: leek ?? 'Tous les poireaux',
+      scope: scope,
       filtres: {
         'type': typesCombat[type],
         'periode': jours == null ? 'tout' : '$jours jours',
@@ -214,6 +303,7 @@ class _Tableau extends StatelessWidget {
       resume: () => resumePourClaude(
         fights: fights,
         leek: leek,
+        parmi: parmi,
         type: type,
         jours: jours,
         nomItem: (k) => itemLabel(catalog[k] as Map?, k),
@@ -225,7 +315,11 @@ class _Tableau extends StatelessWidget {
         final cartes = fights.isEmpty
             ? <Widget>[
                 EtatVide(
-                  messageFiltreVide(type: type, jours: jours, leek: leek),
+                  messageFiltreVide(
+                    type: type,
+                    jours: jours,
+                    leek: scope == 'Tous les poireaux' ? null : scope,
+                  ),
                   icon: Icons.filter_alt_off_outlined,
                 ),
               ]
@@ -252,8 +346,8 @@ class _Tableau extends StatelessWidget {
 
   List<Widget> _cartes(bool wide) {
     final c = [
-      CarteProgression(fights: fights, leek: leek, tous: tous),
-      CarteMontee(fights: fights, leek: leek, tous: tous),
+      CarteProgression(fights: fights, leek: leek, tous: tous, parmi: parmi),
+      CarteMontee(fights: fights, leek: leek, tous: tous, parmi: parmi),
       CarteVersions(fights: fights),
       CarteForts(fights: fights),
       CarteDefaites(fights: fights),

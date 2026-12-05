@@ -309,4 +309,27 @@ void main() {
       expect(constatsDe(null), isNull);
     },
   );
+
+  test('seuls nos poireaux comptent, regroupés par compte', () {
+    final comptes = comptesDe(
+      [
+        {'farmerId': 2, 'name': 'Zed'},
+        {'farmerId': 1, 'name': 'Alpha'},
+        {'farmerId': 3, 'name': 'Vide'},
+      ],
+      [
+        {'farmerId': 1, 'name': 'B'},
+        {'farmerId': 1, 'name': 'A'},
+        {'farmerId': 2, 'name': 'C'},
+      ],
+    );
+    expect([for (final c in comptes) c.nom], ['Alpha', 'Zed']);
+    expect(comptes.first.poireaux, ['A', 'B']);
+    final fights = [combat('win', leek: 'A'), combat('win', leek: 'Allie')];
+    expect(poireauxParCombats(fights, parmi: {'A', 'B'}), ['A']);
+    expect(
+      filtrer(fights, type: 0, parmi: {'A', 'B'}, now: DateTime.now()).length,
+      1,
+    );
+  });
 }

@@ -119,6 +119,7 @@ List<Map<String, dynamic>> filtrer(
   required int type,
   int? jours,
   String? leek,
+  Set<String>? parmi,
   required DateTime now,
 }) {
   final depuis = jours == null ? null : now.subtract(Duration(days: jours));
@@ -126,12 +127,38 @@ List<Map<String, dynamic>> filtrer(
     if (f['context'] == 0 || f['type'] != type) return false;
     final d = dateDe(f);
     if (depuis != null && (d == null || d.isBefore(depuis))) return false;
-    return leek == null || nomsDe(f).contains(leek);
+    if (leek != null) return nomsDe(f).contains(leek);
+    return parmi == null || nomsDe(f).any(parmi.contains);
   }).toList();
   out.sort(
     (a, b) => ((a['date'] as num?) ?? 0).compareTo((b['date'] as num?) ?? 0),
   );
   return out;
+}
+
+/// Un de nos comptes et ses poireaux (noms triés).
+class Compte {
+  Compte(this.id, this.nom, this.poireaux);
+  final int id;
+  final String nom;
+  final List<String> poireaux;
+}
+
+/// Nos comptes (`accounts`) avec leurs poireaux (`leeks`, par `farmerId`), par nom de compte. Un compte sans poireau
+/// est omis.
+List<Compte> comptesDe(Iterable<Map> accounts, Iterable<Map> leeks) {
+  final out = <Compte>[];
+  for (final a in accounts) {
+    final id = (a['farmerId'] as num?)?.toInt();
+    if (id == null) continue;
+    final noms = [
+      for (final l in leeks)
+        if ((l['farmerId'] as num?)?.toInt() == id && l['name'] is String)
+          l['name'] as String,
+    ]..sort();
+    if (noms.isNotEmpty) out.add(Compte(id, '${a['name'] ?? id}', noms));
+  }
+  return out..sort((a, b) => a.nom.compareTo(b.nom));
 }
 
 /// Phrase de l'état vide quand les filtres ne laissent aucun combat.
@@ -142,11 +169,13 @@ String messageFiltreVide({required int type, int? jours, String? leek}) {
   return 'Aucun combat ${typesCombat[type]}$de$periode.$fin';
 }
 
-/// Nos poireaux par nombre de combats, du plus joué au moins joué (à égalité, par nom).
-List<String> poireauxParCombats(Iterable<Map> fights) {
+/// Nos poireaux par nombre de combats, du plus joué au moins joué (à égalité, par nom). `parmi` : seuls ces
+/// poireaux comptent (les coéquipiers d'autres fermiers sont aussi dans `us`).
+List<String> poireauxParCombats(Iterable<Map> fights, {Set<String>? parmi}) {
   final c = <String, int>{};
   for (final f in fights) {
     for (final n in nomsDe(f).toSet()) {
+      if (parmi != null && !parmi.contains(n)) continue;
       c[n] = (c[n] ?? 0) + 1;
     }
   }
@@ -487,12 +516,13 @@ String _jourIso(double x) =>
 Map<String, Object?> resumePourClaude({
   required List<Map> fights,
   required String? leek,
+  Set<String>? parmi,
   required int type,
   required int? jours,
   required String Function(String key) nomItem,
 }) {
   final leeks = leek == null
-      ? poireauxParCombats(fights).take(4).toList()
+      ? poireauxParCombats(fights, parmi: parmi).take(4).toList()
       : [leek];
   final versions = bilanVersions(fights);
   final def = partsDefaites(fights);

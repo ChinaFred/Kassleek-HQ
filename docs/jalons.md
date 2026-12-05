@@ -327,7 +327,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 ## Statistiques en cartes (2026-12-05)
 
 - Écran Statistiques refait en tableau de bord (`fl_chart` 1.3.2, et `equatable` 3.0.0 qu'il tire). Filtres fixes :
-  poireau (puces, « Tous »), type (Solo par défaut, Fermier, Équipe ; battle royale et combats de test exclus),
+  poireau (seulement ceux de nos comptes, regroupés par compte avec « Tout le compte » ; « Tous mes poireaux »), type (Solo par défaut, Fermier, Équipe ; battle royale et combats de test exclus),
   période (30 j, 90 j, Tout). Sélecteur de critères, grand tableau, `groupBy` et `levelGapBucket` retirés.
 - 7 cartes, chacune une question, un graphique, une phrase de lecture, « n = X combats », un bandeau « Indice » sous
   20 combats et « Voir les chiffres » : progression (écart au talent en moyenne glissante sur 20 combats, débuts de

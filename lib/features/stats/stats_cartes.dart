@@ -317,15 +317,19 @@ class CarteProgression extends StatelessWidget {
     required this.fights,
     required this.leek,
     required this.tous,
+    this.parmi,
   });
   final List<Map> fights;
   final String? leek;
   final List<String> tous;
 
+  /// Poireaux de la sélection (compte ou tous les nôtres) ; null : tous les poireaux de `us`.
+  final Set<String>? parmi;
+
   @override
   Widget build(BuildContext context) {
     final leeks = leek == null
-        ? poireauxParCombats(fights).take(4).toList()
+        ? poireauxParCombats(fights, parmi: parmi).take(4).toList()
         : [leek!];
     final series = [for (final l in leeks) ecartGlissant(fights, l)]
         .where((s) => s.points.isNotEmpty)
@@ -384,16 +388,20 @@ class CarteMontee extends StatelessWidget {
     required this.fights,
     required this.leek,
     required this.tous,
+    this.parmi,
   });
   final List<Map> fights;
   final String? leek;
   final List<String> tous;
 
+  /// Poireaux de la sélection (compte ou tous les nôtres) ; null : tous les poireaux de `us`.
+  final Set<String>? parmi;
+
   @override
   Widget build(BuildContext context) {
     final small = Theme.of(context).textTheme.bodySmall;
     final leeks = leek == null
-        ? poireauxParCombats(fights).take(8).toList()
+        ? poireauxParCombats(fights, parmi: parmi).take(8).toList()
         : [leek!];
     final talents = [for (final l in leeks) evolution(fights, l, 'talent')]
         .where((s) => s.points.isNotEmpty)

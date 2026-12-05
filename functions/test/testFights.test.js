@@ -29,6 +29,11 @@ test("options : robot fixe en solo seulement, graine bornée", () => {
   assert.strictEqual(testOptions("solo", { botAi: "confirmed" }).botAi, "confirmed");
   assert.strictEqual(testOptions("solo", { botAi: "expert" }).botAi, "expert");
   assert.strictEqual(testOptions("solo", { botAi: "toString" }).botAi, "lambda");
+  assert.strictEqual(testOptions("solo", { botAi: "Tests/Test_Tank.ts" }).botAi, "Tests/Test_Tank.ts");
+  assert.strictEqual(testOptions("solo", { botAi: "Tests/../Main/x.ts" }).botAi, "lambda");
+  const { robotAiPath } = require("../lib/testFights.js");
+  assert.strictEqual(robotAiPath("expert"), "/expert");
+  assert.strictEqual(robotAiPath("Tests/Test_Tank.ts"), "Tests/Test_Tank.ts");
   assert.throws(() => testOptions("farmer", { bot: -1 }));
   assert.throws(() => testOptions("solo", { bot: -7 }));
   assert.throws(() => testOptions("solo", { seed: 0 }));

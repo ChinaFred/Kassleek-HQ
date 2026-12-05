@@ -49,7 +49,17 @@ export const botAiOf = (v: unknown): BotAi => (typeof v === "string" && Object.h
 export const TEST_AI_RE = /^Tests\/[A-Za-z0-9_-]{1,60}\.ts$/;
 
 /** `ai` : IA de test jouée par nos poireaux à la place de la leur (null : leur IA). */
-export type TestOptions = { bot: number | null; botAi: BotAi; seed: number | null; ai: string | null };
+/** `botAi` : niveau d'IA du site, ou IA de test du dépôt (`Tests/<nom>.ts`) que jouent les robots. */
+export type TestOptions = { bot: number | null; botAi: BotAi | string; seed: number | null; ai: string | null };
+
+/** IA des robots, validée : une IA de test du dépôt telle quelle, sinon un niveau du site (Lambda par défaut). */
+export const robotAiOf = (v: unknown): BotAi | string => (typeof v === "string" && TEST_AI_RE.test(v) ? v : botAiOf(v));
+
+/** Chemin passé à Leek Wars pour l'IA des robots. */
+export const robotAiPath = (v: unknown): string => {
+  const a = robotAiOf(v);
+  return TEST_AI_RE.test(a) ? a : BOT_AIS[a as BotAi];
+};
 
 /**
  * Options d'une série, validées : robot fixe en solo seulement, graine entière de 1 à 2147483647 ou null, IA de test de
@@ -64,7 +74,7 @@ export function testOptions(kind: Kind, data: any): TestOptions {
   }
   const ai = data?.ai == null ? null : String(data.ai);
   if (ai != null && !TEST_AI_RE.test(ai)) throw new HttpsError("invalid-argument", "IA de test inconnue.");
-  return { bot, botAi: botAiOf(data?.botAi), seed, ai };
+  return { bot, botAi: robotAiOf(data?.botAi), seed, ai };
 }
 
 /**
@@ -281,7 +291,7 @@ async function playSeries(ref: DocumentReference, s: any) {
     const ai = s.options?.ai;
     const ours = (await oursOf(s)).map((l) => (typeof ai === "string" && TEST_AI_RE.test(ai) ? { ...l, ai } : l));
     const scenario = await prepareScenario(s, ours);
-    const botAi = BOT_AIS[botAiOf(s.options?.botAi)];
+    const botAi = robotAiPath(s.options?.botAi);
     let costOf: CostOf | null = null;
     let texts: [Record<string, string>, Record<string, string>] | null = null;
     let bots: number[] = [];

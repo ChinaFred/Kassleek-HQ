@@ -54,6 +54,7 @@ Map<String, dynamic> memeSerie(Map s, int count) {
     'bot': o['bot'],
     'botAi': o['botAi'],
     'seed': o['seed'],
+    'ai': o['ai'],
   };
 }
 
@@ -186,8 +187,8 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
               [
                 adversaire,
                 if (o['ai'] is String)
-                  'IA de test ${(o['ai'] as String).replaceAll(RegExp(r'^Tests/(Test_)?|\.ts$'), '').replaceAll('_', ' ')}',
-                'IA des robots ${botAiLabels[o['botAi']] ?? 'Lambda'}',
+                  'IA de test ${nomIaTest(o['ai'] as String)}',
+                'IA des robots ${nomIaRobots(o['botAi'])}',
                 o['seed'] == null ? 'graine au hasard' : 'graine ${o['seed']}',
                 if (created != null)
                   '${two(created.day)}/${two(created.month)} ${two(created.hour)}h${two(created.minute)}',

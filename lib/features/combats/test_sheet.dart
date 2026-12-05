@@ -21,6 +21,15 @@ const botAiLabels = {
   'expert': 'Expert',
 };
 
+/// Nom affiché d'une IA de test (`Tests/Test_Tank.ts` → « Tank »).
+String nomIaTest(String path) =>
+    path.replaceAll(RegExp(r'^Tests/(Test_)?|\.ts$'), '').replaceAll('_', ' ');
+
+/// Nom affiché de l'IA des robots : niveau du site, ou IA de test du dépôt.
+String nomIaRobots(Object? v) => v is String && v.startsWith('Tests/')
+    ? 'test ${nomIaTest(v)}'
+    : botAiLabels[v] ?? 'Lambda';
+
 /// Lance une série de combats de test (`startTestSeries`) et rend son id. Lève une [ServerException].
 Future<String> lancerSerie(Map<String, dynamic> params) async {
   final r = await callServer('startTestSeries', params) as Map;
@@ -47,7 +56,7 @@ Future<void> ouvrirTest(
   );
 }
 
-/// Réglages d'une série de test : adversaire, nombre de combats, options avancées (IA des robots, graine).
+/// Réglages d'une série de test : adversaire, nombre de combats, IA de notre poireau et des robots, graine.
 class TestSheet extends StatefulWidget {
   const TestSheet({super.key, required this.target, required this.label});
   final Map<String, dynamic> target;
@@ -139,6 +148,17 @@ class _TestSheetState extends State<TestSheet> {
       padding: const EdgeInsets.only(top: 12, bottom: 6),
       child: Text(t, style: theme.textTheme.titleSmall),
     );
+    Widget aide(String t) => Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        t,
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+    );
+    String docIa(String? path) =>
+        '${(_ais ?? const []).where((a) => a['path'] == path).firstOrNull?['doc'] ?? ''}';
     return Padding(
       padding: EdgeInsets.only(
         bottom: MediaQuery.of(context).viewInsets.bottom,
@@ -194,38 +214,57 @@ class _TestSheetState extends State<TestSheet> {
             if (_ais == null)
               const LinearProgressIndicator()
             else ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Son IA'),
-                    selected: _ai == null,
-                    onSelected: (_) => setState(() => _ai = null),
+              DropdownButtonFormField<String?>(
+                initialValue: _ai,
+                isExpanded: true,
+                onChanged: (v) => setState(() => _ai = v),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text('Son IA (celle des combats classés)'),
                   ),
                   for (final a in _ais!)
-                    Tooltip(
-                      message: '${a['doc'] ?? ''}',
-                      child: ChoiceChip(
-                        label: Text('${a['name']}'),
-                        selected: _ai == a['path'],
-                        onSelected: (_) =>
-                            setState(() => _ai = a['path'] as String),
+                    DropdownMenuItem<String?>(
+                      value: a['path'] as String,
+                      child: Text(
+                        'Test · ${a['name']}',
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                 ],
               ),
-              const SizedBox(height: 4),
-              Text(
+              aide(
                 _ai == null
                     ? (_ais!.isEmpty
                           ? 'Aucune IA de test dans le dépôt d\'IA (dossier src/Tests) : le poireau joue son IA.'
                           : 'Le poireau joue l\'IA qui lui est assignée sur Leek Wars.')
-                    : '${_ais!.where((a) => a['path'] == _ai).firstOrNull?['doc'] ?? ''} '
-                          'Le temps du test seulement : son IA en classé ne change pas.',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: scheme.onSurfaceVariant,
-                ),
+                    : '${docIa(_ai)} Le temps du test seulement : son IA en classé ne change pas.',
+              ),
+              titre('IA des robots'),
+              DropdownButtonFormField<String>(
+                initialValue: _botAi,
+                isExpanded: true,
+                onChanged: (v) => setState(() => _botAi = v ?? 'lambda'),
+                items: [
+                  for (final e in botAiLabels.entries)
+                    DropdownMenuItem(
+                      value: e.key,
+                      child: Text('Leek Wars · ${e.value}'),
+                    ),
+                  for (final a in _ais!)
+                    DropdownMenuItem(
+                      value: a['path'] as String,
+                      child: Text(
+                        'Test · ${a['name']}',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+              ),
+              aide(
+                _botAi.startsWith('Tests/')
+                    ? '${docIa(_botAi)} Les robots jouent ton IA de test.'
+                    : 'IA du site, du plus simple (Lambda) au plus fort (Expert).',
               ),
             ],
             const SizedBox(height: 8),
@@ -235,18 +274,6 @@ class _TestSheetState extends State<TestSheet> {
               expandedCrossAxisAlignment: CrossAxisAlignment.start,
               title: const Text('Options avancées'),
               children: [
-                titre('IA des robots'),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    for (final e in botAiLabels.entries)
-                      ChoiceChip(
-                        label: Text(e.value),
-                        selected: _botAi == e.key,
-                        onSelected: (_) => setState(() => _botAi = e.key),
-                      ),
-                  ],
-                ),
                 titre('Graine'),
                 Wrap(
                   spacing: 8,

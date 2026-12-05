@@ -197,6 +197,7 @@ class _AnalysePageState extends State<_AnalysePage> {
                 'Les 50 derniers combats d\'une version, comparés entre victoires et défaites.',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
+              if (_result != null) Rattrapage(_result!['catchUp']),
               const SizedBox(height: 8),
               if (_versions.isNotEmpty)
                 DropdownButton<String>(
@@ -223,7 +224,7 @@ class _AnalysePageState extends State<_AnalysePage> {
               const SizedBox(height: 8),
               if (_loading)
                 const EtatChargement(
-                  message: 'Analyse en cours : le détail des combats manquants est téléchargé, une minute au plus.',
+                  message: 'Récupération des derniers combats sur Leek Wars, puis analyse : une à deux minutes au plus.',
                 )
               else if (_error != null)
                 EtatErreur('Analyse impossible.', detail: _error, onRetry: _run)
@@ -452,6 +453,43 @@ class AgregatCarte extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Texte du rattrapage fait avant une analyse (`catchUp` rendu par le serveur) : combats récents rangés, reste, erreur.
+String? texteRattrapage(Object? catchUp) {
+  if (catchUp is! Map) return null;
+  final n = (catchUp['archived'] as num?)?.toInt() ?? 0;
+  final parts = <String>[
+    n == 0
+        ? 'Aucun nouveau combat à récupérer sur Leek Wars.'
+        : '$n nouveau${n > 1 ? 'x' : ''} combat${n > 1 ? 's' : ''} récupéré${n > 1 ? 's' : ''} sur Leek Wars avant l\'analyse.',
+    if (catchUp['pending'] == true) 'D\'autres restent à récupérer : relance l\'analyse dans quelques minutes.',
+  ];
+  return parts.join(' ');
+}
+
+/// Ligne sous le titre d'une analyse : ce que le rattrapage a rangé, ou pourquoi il a échoué.
+class Rattrapage extends StatelessWidget {
+  const Rattrapage(this.catchUp, {super.key});
+  final Object? catchUp;
+
+  @override
+  Widget build(BuildContext context) {
+    final texte = texteRattrapage(catchUp);
+    if (texte == null) return const SizedBox.shrink();
+    final error = catchUp is Map ? (catchUp as Map)['error'] as String? : null;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Text(
+        error == null ? texte : '$texte $error',
+        style: TextStyle(
+          color: error == null
+              ? Theme.of(context).colorScheme.outline
+              : Theme.of(context).colorScheme.error,
         ),
       ),
     );

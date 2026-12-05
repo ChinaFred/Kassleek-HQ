@@ -6,6 +6,8 @@ import { callClaude, usageOf } from "./claude";
 import { gh, requireRepo, LEEKWARS_GITHUB_TOKEN } from "./github";
 import { lwAuth } from "./session";
 import { versionFights, storedIndicators } from "./analysis";
+import { catchUpAccount } from "./archive";
+import { loadRaw, saveLogsRaw } from "./rawStore";
 import { aggregate } from "./indicators";
 import { eloVerdict, reduceLogs, RawLogs } from "./reviewData";
 import { countIssue, quiet } from "./aiSettings";
@@ -89,6 +91,8 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 54
   const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
   const name = String(leek.name);
   const wanted = typeof req.data?.version === "string" ? req.data.version : undefined;
+  // Combats récents du compte rangés d'abord : la revue porte sur les données les plus récentes.
+  await catchUpAccount(uid, Number(leek.farmerId));
   const { version, versionLabel, versions, picked } = await versionFights(uid, name, wanted);
   const rows = picked.map((d) => ({ d, ind: storedIndicators(d) }));
   const withDetail = rows.filter((r) => r.ind);
@@ -125,7 +129,10 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 54
       // Session du compte du combat, revérifié : il doit appartenir à l'appelant.
       const fid = Number(r.d.get("farmerId") ?? leek.farmerId);
       await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
-      const raw = await lwAuth<RawLogs>(fid, "GET", `fight/get-logs/${r.d.id}`);
+      // Journal rangé d'abord ; sinon lu sur Leek Wars, puis rangé.
+      const kept = (await loadRaw(Number(r.d.id)))?.logs?.[String(fid)] as RawLogs | undefined;
+      const raw = kept ?? await lwAuth<RawLogs>(fid, "GET", `fight/get-logs/${r.d.id}`, undefined, { relogin: false });
+      if (!kept) await saveLogsRaw(Number(r.d.id), fid, raw, "revue").catch((e) => console.error(`Combat ${r.d.id} : journal non rangé`, e?.message ?? e));
       const red = reduceLogs(raw);
       journals.push({ combat: r.d.id, resultat: r.d.get("result"), coupures: red.cuts, tronque: red.truncated, lignes: red.lines });
     } catch (e: any) {

@@ -271,3 +271,13 @@ Décision de l'éleveur : un changement de profil ou de répliques demandé dans
   pas encore connue (import et archivage, `fightVersion`) ; publications relues sur GitHub à chaque passage ;
   `repairVersions` corrige 300 combats par passage ; `fight/get` lu avec la session du compte (sans elle : 409
   `fight_with_secret_trophy`) ; export : curseur `after`/`next` et `folders` au format de l'archive Garden.
+
+## Analyses sur les données les plus récentes (2026-12-05)
+
+Demande de l'éleveur : une analyse porte sur les combats les plus récents, rangés dans la base.
+- `catchUpAccount` (archive.ts) : avant « Analyser les 50 derniers combats », la revue par Claude et l'évolution des
+  versions, range les combats récents du compte du poireau (même travail que le passage planifié, 20 combats et 40 s au
+  plus, une fois par 3 min et par compte). Un échec n'arrête pas l'analyse : l'app affiche ce qui a été récupéré ou
+  pourquoi rien ne l'a été (`catchUp`).
+- Les analyses lisent d'abord le détail et le journal rangés (`fightRaw`), ne demandent à Leek Wars que ce qui manque
+  (session du compte, revérifié) et le rangent.

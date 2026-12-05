@@ -1,6 +1,8 @@
 import { onCall } from "firebase-functions/v2/https";
 import { getFirestore } from "firebase-admin/firestore";
 import { requireMember } from "./access";
+import { ACCOUNTS_KEY } from "./crypto";
+import { catchUpAccount } from "./archive";
 
 /**
  * Évolution des versions de l'IA d'un poireau depuis la reprise (page « Évolution des versions ») : pour chaque version,
@@ -102,18 +104,20 @@ export function versionsOf(fights: VersionFight[], name: string, ourNames: strin
   };
 }
 
-/** Évolution des versions d'un poireau de l'appelant depuis la reprise. Pas de Leek Wars, pas de Claude. */
-export const versionHistory = onCall(async (req) => {
+/** Évolution des versions d'un poireau de l'appelant depuis la reprise, après rangement de ses combats récents. Pas de Claude. */
+export const versionHistory = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
   const db = getFirestore();
   const leeks = (await db.collection("leeks").where("ownerUid", "==", uid).get()).docs.map((d) => d.data());
   const leek = leeks.find((l) => l.id === Number(req.data?.leekId));
   if (!leek) return { leeks: leeks.map((l) => ({ id: l.id, name: l.name })), history: null };
+  // Combats récents du compte rangés d'abord : l'historique va jusqu'au dernier combat.
+  const catchUp = await catchUpAccount(uid, Number(leek.farmerId));
   const snap = await db.collection("fights").where("ownerUid", "==", uid).where("usNames", "array-contains", leek.name)
     .where("date", ">=", REPRISE).orderBy("date", "desc").limit(MAX_FIGHTS).get();
   const fights = snap.docs.filter((d) => d.get("status") === "done").map((d) => d.data() as VersionFight);
   return {
     leeks: leeks.map((l) => ({ id: l.id, name: l.name })),
-    history: versionsOf(fights, String(leek.name), leeks.map((l) => String(l.name))),
+    history: versionsOf(fights, String(leek.name), leeks.map((l) => String(l.name))), catchUp,
   };
 });

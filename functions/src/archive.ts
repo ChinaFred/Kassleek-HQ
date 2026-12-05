@@ -75,17 +75,17 @@ export function fightVersion(logs: any, pubs: Publication[], account: string, da
 type Account = { farmerId: number; name: string; ownerUid: string };
 type Stats = { listed: number; archived: number; skipped: number; notReady: number; errors: number; interrupted: boolean };
 
-async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication[], costOf: CostOf): Promise<Stats> {
+async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication[], costOf: CostOf, maxNew = MAX_NEW, deadline = Infinity): Promise<Stats> {
   const db = getFirestore();
   const stats: Stats = { listed: 0, archived: 0, skipped: 0, notReady: 0, errors: 0, interrupted: false };
   const ids = historyIds(await lwAuth(acc.farmerId, "GET", `history/get-farmer-history/${acc.farmerId}`));
   stats.listed = ids.length;
   let refused = 0;
-  for (let i = 0; i < ids.length && stats.archived < MAX_NEW && !stats.interrupted; i += 50) {
+  for (let i = 0; i < ids.length && stats.archived < maxNew && !stats.interrupted && Date.now() < deadline; i += 50) {
     const chunk = ids.slice(i, i + 50);
     const raws = await db.getAll(...chunk.map((id) => db.doc(`fightRaw/${id}`)));
     for (const [k, id] of chunk.entries()) {
-      if (stats.archived >= MAX_NEW || stats.interrupted) break;
+      if (stats.archived >= maxNew || stats.interrupted || Date.now() >= deadline) break;
       const failures = Number(raws[k].get(`logsFailures.${acc.farmerId}`) ?? 0);
       if (((raws[k].get("logsFarmers") ?? []) as number[]).includes(acc.farmerId) || failures >= MAX_LOGS_FAILURES) {
         stats.skipped++;
@@ -175,6 +175,52 @@ export async function archiveAll() {
   }
   const names = new Map(docs.map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
   console.log(`Archivage : ${await repairVersions(adminUid, pubs, names)} versions de combat revues`);
+}
+
+/** Rattrapage avant une analyse : 20 combats au plus, 40 s au plus, pas plus d'une fois par 3 minutes et par compte. */
+const CATCH_UP_NEW = 20;
+const CATCH_UP_MS = 40_000;
+const CATCH_UP_EVERY_MS = 3 * 60_000;
+
+export type CatchUp = { archived: number; pending: boolean; error: string | null };
+
+/**
+ * Range les combats récents du compte `farmerId` de l'appelant avant une analyse, pour qu'elle porte sur les données les plus
+ * récentes (même travail que le passage planifié, pour ce seul compte). Ne lève jamais : un échec est journalisé et rendu dans
+ * `error`, l'analyse continue sur ce qui est déjà rangé. `pending` : il reste des combats à ranger (plafond atteint).
+ */
+export async function catchUpAccount(uid: string, farmerId: number): Promise<CatchUp> {
+  const db = getFirestore();
+  try {
+    const ref = db.doc(`accounts/${farmerId}`);
+    const doc = await ref.get();
+    if (!doc.exists || doc.get("ownerUid") !== uid) return { archived: 0, pending: false, error: "Compte du poireau inconnu." };
+    if (doc.get("credentialsRefusedAt")) {
+      return { archived: 0, pending: false, error: "Leek Wars refuse le mot de passe de ce compte : mets-le à jour pour récupérer ses derniers combats." };
+    }
+    // Réservation en transaction : deux analyses lancées ensemble ne rangent pas deux fois les mêmes combats.
+    const go = await db.runTransaction(async (t) => {
+      const at = (await t.get(ref)).get("catchUpAt")?.toMillis?.() ?? 0;
+      if (Date.now() - at < CATCH_UP_EVERY_MS) return false;
+      t.update(ref, { catchUpAt: FieldValue.serverTimestamp() });
+      return true;
+    });
+    if (!go) return { archived: 0, pending: false, error: null };
+    const owned = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs;
+    const ours = new Set(owned.map((d) => Number(d.get("farmerId"))));
+    const pubs = (await db.collection("publications").get()).docs.map((d) => d.data() as Publication)
+      .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
+    const acc = doc.data() as Account;
+    const s = await archiveAccount(acc, ours, pubs, await loadCostOf(), CATCH_UP_NEW, Date.now() + CATCH_UP_MS);
+    console.log(`Rattrapage ${acc.name} : ${JSON.stringify(s)}`);
+    return { archived: s.archived, pending: s.archived >= CATCH_UP_NEW || s.interrupted, error: s.errors ? `${s.errors} combat(s) illisible(s) sur Leek Wars.` : null };
+  } catch (e: any) {
+    if (e instanceof CredentialsRefused) {
+      await db.doc(`accounts/${farmerId}`).set({ credentialsRefusedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    console.error(`Rattrapage du compte ${farmerId} impossible`, e?.message ?? e);
+    return { archived: 0, pending: false, error: e instanceof NoCredentials || e instanceof CredentialsRefused ? String(e.message) : "Leek Wars ne répond pas : analyse faite sur les combats déjà rangés." };
+  }
 }
 
 /**

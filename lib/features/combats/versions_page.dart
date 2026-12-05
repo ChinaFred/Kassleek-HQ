@@ -6,6 +6,7 @@ import '../../core/etats.dart';
 import '../../core/server.dart';
 import '../reglages/menu_compte.dart';
 import 'analyse_combat_page.dart' show entier;
+import 'indicateurs.dart' show Rattrapage;
 import 'revue.dart';
 
 /// En dessous, une version n'a pas assez de combats pour qu'on la juge.
@@ -83,6 +84,7 @@ class _VersionsPageState extends State<VersionsPage> {
   int? _leekId;
   List<Map> _leeks = [];
   Map? _history;
+  Object? _catchUp;
   Object? _error;
   bool _loading = true;
 
@@ -100,7 +102,9 @@ class _VersionsPageState extends State<VersionsPage> {
     });
     try {
       final r = Map<String, dynamic>.from(
-        await callServer('versionHistory', {'leekId': _leekId ?? 0}) as Map,
+        await callServer('versionHistory', {
+          'leekId': _leekId ?? 0,
+        }, const Duration(minutes: 2)) as Map,
       );
       if (!mounted) return;
       final leeks = ((r['leeks'] as List?) ?? const []).cast<Map>()
@@ -113,6 +117,7 @@ class _VersionsPageState extends State<VersionsPage> {
       setState(() {
         _leeks = leeks;
         _history = r['history'] as Map?;
+        _catchUp = r['catchUp'];
         _loading = false;
       });
     } catch (e) {
@@ -158,9 +163,12 @@ class _VersionsPageState extends State<VersionsPage> {
                       ),
                   ],
                 ),
+              if (!_loading && _error == null) Rattrapage(_catchUp),
               const SizedBox(height: 12),
               if (_loading)
-                const EtatChargement(message: 'Lecture des combats…')
+                const EtatChargement(
+                  message: 'Récupération des derniers combats, puis lecture…',
+                )
               else if (_error != null)
                 EtatErreur(
                   'Évolution illisible.',

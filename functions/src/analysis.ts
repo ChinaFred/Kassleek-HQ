@@ -8,6 +8,7 @@ import { lwAuth } from "./session";
 import { fightReport, RawFightLogs, REPORT_VERSION } from "./fightReport";
 import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { usageByItem } from "./gameRules";
+import { catchUpAccount } from "./archive";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
 /** Plafond de combats analysés par appel (et donc de `fight/get` de rattrapage). */
@@ -91,10 +92,12 @@ export const storedIndicators = (d: FirebaseFirestore.DocumentSnapshot): FightIn
  * exclus. Rattrape les indicateurs manquants par `fight/get` (séquentiel, espacé par `lwGet`), les écrit, puis rend
  * l'agrégat par résultat. Pas de Claude.
  */
-export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
+export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
   const leek = await ownedDoc(`leeks/${Number(req.data?.leekId)}`, uid, "Poireau inconnu : lance une synchro.");
   const name = String(leek.name);
+  // Combats récents du compte rangés d'abord : l'analyse porte sur les données les plus récentes.
+  const catchUp = await catchUpAccount(uid, Number(leek.farmerId));
   const wanted = typeof req.data?.version === "string" ? req.data.version : undefined;
   const { version, versionLabel: label, versions, picked } = await versionFights(uid, name, wanted);
 
@@ -111,7 +114,15 @@ export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
     } else if (!ind) {
       try {
         costOf ??= await loadCostOf();
-        const f = await lwGet<any>(`fight/get/${d.id}`);
+        // Détail rangé d'abord ; sinon lu avec la session du compte (certains combats l'exigent), puis rangé.
+        let f = (await loadRaw(Number(d.id)))?.fight;
+        if (!f) {
+          // Session du compte du combat seulement, revérifié : il doit appartenir à l'appelant.
+          const fid = Number(d.get("farmerId") ?? leek.farmerId);
+          await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
+          f = await lwAuth<any>(fid, "GET", `fight/get/${d.id}`, undefined, { relogin: false });
+          await saveFightRaw(f, "analyse");
+        }
         ind = safeIndicators(f, d.get("usNames") ?? [name], costOf);
         if (ind) {
           await d.ref.update({ indicators: ind, indicatorsFailedAt: FieldValue.delete() });
@@ -130,7 +141,7 @@ export const analyzeFights = onCall({ timeoutSeconds: 300 }, async (req) => {
     rows.push({ result: d.get("result") ?? null, indicators: ind });
   }
   return {
-    leekName: name, version, versionLabel: label, versions,
+    leekName: name, version, versionLabel: label, versions, catchUp,
     fetched, failed, ...aggregate(rows, name),
   };
 });
@@ -177,7 +188,13 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   });
   let f: any = raw?.fight;
   try {
-    f ??= await lwGet<any>(`fight/get/${id}`);
+    // Sans session, Leek Wars refuse certains combats (409 fight_with_secret_trophy) : nouvel essai avec celle du compte.
+    f ??= await lwGet<any>(`fight/get/${id}`).catch(async (e: any) => {
+      console.warn(`Combat ${id} : détail public refusé, essai avec la session du compte`, e?.message ?? e);
+      const fid = Number(d.get("farmerId"));
+      await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
+      return lwAuth<any>(fid, "GET", `fight/get/${id}`, undefined, { relogin: false });
+    });
   } catch (e: any) {
     console.error(`Combat ${id} : détail illisible`, e?.message ?? e);
     await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });

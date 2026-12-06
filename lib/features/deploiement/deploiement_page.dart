@@ -635,8 +635,22 @@ class _ModeDeploiementState extends State<_ModeDeploiement> {
 }
 
 /// Derniers déploiements par HQ de l'utilisateur, du plus récent au plus ancien.
-Query<Map<String, dynamic>> _deploiements(int n) =>
-    mine('deployments').orderBy('createdAt', descending: true).limit(n);
+// Sans orderBy : la requête ne dépend d'aucun index composite (filtre ownerUid seul), le tri se fait ici.
+Query<Map<String, dynamic>> _deploiements() => mine('deployments');
+
+/// Les [n] déploiements les plus récents d'un instantané.
+List<QueryDocumentSnapshot<Map<String, dynamic>>> _recents(
+  QuerySnapshot<Map<String, dynamic>>? snap,
+  int n,
+) {
+  num t(QueryDocumentSnapshot<Map<String, dynamic>> d) {
+    final v = d.data()['createdAt'];
+    return v is Timestamp ? v.millisecondsSinceEpoch : (v is num ? v : 0);
+  }
+
+  final docs = [...?snap?.docs]..sort((a, b) => t(b).compareTo(t(a)));
+  return docs.take(n).toList();
+}
 
 /// « Déployer avec HQ » : aperçu du commit de tête, confirmation, puis `startDeploy`. Grisé pendant un déploiement.
 class _BoutonHq extends StatelessWidget {
@@ -659,12 +673,15 @@ class _BoutonHq extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => StreamBuilder(
-    stream: _deploiements(1).snapshots(),
+    stream: _deploiements().snapshots(),
     builder: (context, snap) {
       if (snap.hasError) debugPrint('Déploiements illisibles : ${snap.error}');
-      final running = snap.data?.docs.firstOrNull?.data()['etat'] == 'en cours';
+      final running =
+          _recents(snap.data, 1).firstOrNull?.data()['etat'] == 'en cours';
+      // Journal illisible : le bouton reste actif, le serveur refuse de toute façon un second déploiement.
+      final pret = snap.hasData || snap.hasError;
       return FilledButton.icon(
-        onPressed: running || !snap.hasData ? null : () => _go(context),
+        onPressed: running || !pret ? null : () => _go(context),
         icon: const Icon(Icons.rocket_launch),
         label: Text(running ? 'Déploiement en cours…' : 'Déployer avec HQ'),
       );
@@ -814,13 +831,13 @@ class _JournalHq extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => StreamBuilder(
-    stream: _deploiements(10).snapshots(),
+    stream: _deploiements().snapshots(),
     builder: (context, snap) {
       if (snap.hasError) {
         debugPrint('Journal des déploiements illisible : ${snap.error}');
         return const EtatErreur('Journal des déploiements illisible.');
       }
-      final docs = snap.data?.docs ?? const [];
+      final docs = _recents(snap.data, 10);
       final enCours = docs.where((d) => d.data()['etat'] == 'en cours');
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

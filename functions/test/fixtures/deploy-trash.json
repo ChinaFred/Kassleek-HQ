@@ -1,0 +1,901 @@
+{
+  "_note": "Arbre Git du commit, arborescence et code du site, poireaux du compte (farmer/get, champ leeks[id].ai_path ; leekAisArbre : leek_ais de ai/get-farmer-tree) -> corbeille attendue. Ordre repris de deployLocalAis (scripts/deploy/deploy.mjs du dépôt d'IA) : IA d'abord, puis dossiers vidés, les plus profonds d'abord. Gardées : IA des poireaux et ce qu'elles incluent ou importent de proche en proche, depuis toute IA de poireau, du dépôt comprise (code du dépôt : code ; codeGardees : code lu par ai/read, absent = illisible). Archive _oldLeekScript jamais proposée. ADR-003, étape 3.",
+  "cas": [
+    {
+      "cas": "IA absentes du dépôt à la corbeille, IA d'un poireau gardée (casse différente), DEPLOYED.ts jamais proposé, dossiers vidés du plus profond au moins profond",
+      "arbre": [
+        {
+          "path": "src/Main",
+          "type": "tree"
+        },
+        {
+          "path": "src/Main/Kassbi_Book.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "Main/Kassbi_Book.ts": "book"
+      },
+      "site": {
+        "folders": [
+          "Main",
+          "Old",
+          "Old/Sub"
+        ],
+        "files": [
+          {
+            "path": "Main/Kassbi_Book.ts"
+          },
+          {
+            "path": "Main/used_old.ts"
+          },
+          {
+            "path": "Old/a.ts"
+          },
+          {
+            "path": "Old/Sub/b.ts"
+          },
+          {
+            "path": "DEPLOYED.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "Main/Kassbi_Book.ts": "book"
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "Kassbi",
+            "ai_path": "main/Used_Old.ts"
+          },
+          "2": {
+            "id": 2,
+            "name": "Poireautecteur",
+            "ai_path": null
+          }
+        }
+      },
+      "attendu": {
+        "ia": [
+          "Old/Sub/b.ts",
+          "Old/a.ts"
+        ],
+        "dossiers": [
+          "Old/Sub",
+          "Old"
+        ],
+        "gardees": [
+          {
+            "path": "Main/used_old.ts",
+            "poireaux": [
+              "Kassbi"
+            ],
+            "importeePar": []
+          }
+        ],
+        "dossiersGardes": [],
+        "refus": null
+      },
+      "codeGardees": {
+        "Main/used_old.ts": "// @version:5.8\nlet x = 1\n"
+      }
+    },
+    {
+      "cas": "dossier gardé parce qu'il contient une IA jouée par deux poireaux ; son sous-dossier vidé part",
+      "arbre": [
+        {
+          "path": "src/Main",
+          "type": "tree"
+        },
+        {
+          "path": "src/Main/Book.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "Main/Book.ts": "book"
+      },
+      "site": {
+        "folders": [
+          "Legacy",
+          "Legacy/Deep",
+          "Main"
+        ],
+        "files": [
+          {
+            "path": "Legacy/x.ts"
+          },
+          {
+            "path": "Legacy/Deep/y.ts"
+          },
+          {
+            "path": "Main/Book.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "Main/Book.ts": "book"
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "A",
+            "ai_path": "Legacy/x.ts"
+          },
+          "2": {
+            "id": 2,
+            "name": "B",
+            "ai_path": "Legacy/x.ts"
+          }
+        }
+      },
+      "attendu": {
+        "ia": [
+          "Legacy/Deep/y.ts"
+        ],
+        "dossiers": [
+          "Legacy/Deep"
+        ],
+        "gardees": [
+          {
+            "path": "Legacy/x.ts",
+            "poireaux": [
+              "A",
+              "B"
+            ],
+            "importeePar": []
+          }
+        ],
+        "dossiersGardes": [
+          "Legacy"
+        ],
+        "refus": null
+      },
+      "codeGardees": {
+        "Legacy/x.ts": "export const x = 1\n"
+      }
+    },
+    {
+      "cas": "dossiers vides imbriqués : tous partent, le plus profond d'abord ; un dossier du dépôt n'est jamais candidat",
+      "arbre": [
+        {
+          "path": "src/Main",
+          "type": "tree"
+        },
+        {
+          "path": "src/Main/Book.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "Main/Book.ts": "book"
+      },
+      "site": {
+        "folders": [
+          "Empty",
+          "Empty/A",
+          "Empty/A/B",
+          "Main"
+        ],
+        "files": [
+          {
+            "path": "Main/Book.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "Main/Book.ts": "book"
+      },
+      "farmer": {
+        "leeks": {}
+      },
+      "attendu": {
+        "ia": [],
+        "dossiers": [
+          "Empty/A/B",
+          "Empty/A",
+          "Empty"
+        ],
+        "gardees": [],
+        "dossiersGardes": [],
+        "refus": null
+      },
+      "codeGardees": {}
+    },
+    {
+      "cas": "LeekScript : include relatif au dossier, include depuis la racine (/), chaîne transitive ; dossiers non vides gardés",
+      "arbre": [
+        {
+          "path": "src/Main",
+          "type": "tree"
+        },
+        {
+          "path": "src/Main/Book.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "Main/Book.ts": "book"
+      },
+      "site": {
+        "folders": [
+          "Main",
+          "Old",
+          "Old/Util",
+          "Shared"
+        ],
+        "files": [
+          {
+            "path": "Main/Book.ts"
+          },
+          {
+            "path": "Old/main"
+          },
+          {
+            "path": "Old/lib"
+          },
+          {
+            "path": "Old/Util/u"
+          },
+          {
+            "path": "Old/unused"
+          },
+          {
+            "path": "Shared/s"
+          }
+        ]
+      },
+      "codeSite": {
+        "Main/Book.ts": "book"
+      },
+      "codeGardees": {
+        "Old/main": "include(\"lib\");\ninclude(\"/Shared/s\")\n",
+        "Old/lib": "include('Util/u')\n",
+        "Old/Util/u": "// rien\n",
+        "Shared/s": "var x = 1;\n"
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "K",
+            "ai_path": "Old/main"
+          }
+        }
+      },
+      "attendu": {
+        "ia": [
+          "Old/unused"
+        ],
+        "dossiers": [],
+        "gardees": [
+          {
+            "path": "Old/Util/u",
+            "poireaux": [],
+            "importeePar": [
+              "Old/lib"
+            ]
+          },
+          {
+            "path": "Old/lib",
+            "poireaux": [],
+            "importeePar": [
+              "Old/main"
+            ]
+          },
+          {
+            "path": "Old/main",
+            "poireaux": [
+              "K"
+            ],
+            "importeePar": []
+          },
+          {
+            "path": "Shared/s",
+            "poireaux": [],
+            "importeePar": [
+              "Old/main"
+            ]
+          }
+        ],
+        "dossiersGardes": [
+          "Old/Util",
+          "Shared",
+          "Old"
+        ],
+        "refus": null
+      }
+    },
+    {
+      "cas": "TypeScript : import relatif .js -> .ts, export from, import nu, cycle A <-> B ; module du jeu et commentaires ignorés",
+      "arbre": [
+        {
+          "path": "src/Main",
+          "type": "tree"
+        },
+        {
+          "path": "src/Main/Book.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "Main/Book.ts": "book"
+      },
+      "site": {
+        "folders": [
+          "Legacy",
+          "Lib",
+          "Main"
+        ],
+        "files": [
+          {
+            "path": "Legacy/Main.ts"
+          },
+          {
+            "path": "Lib/A.ts"
+          },
+          {
+            "path": "Lib/B.ts"
+          },
+          {
+            "path": "Lib/C.ts"
+          },
+          {
+            "path": "Main/Book.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "Main/Book.ts": "book"
+      },
+      "codeGardees": {
+        "Legacy/Main.ts": "import { a } from \"../Lib/A.js\"\nimport { getLife } from \"leekwars\"\n// import { z } from \"./Gone.js\"\n/* import \"./Gone2.js\" */\n",
+        "Lib/A.ts": "export { b } from \"./B.js\"\n",
+        "Lib/B.ts": "import type { A } from \"./A.js\"\nimport \"./A\"\n"
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "P",
+            "ai_path": "Legacy/Main.ts"
+          }
+        }
+      },
+      "attendu": {
+        "ia": [
+          "Lib/C.ts"
+        ],
+        "dossiers": [],
+        "gardees": [
+          {
+            "path": "Legacy/Main.ts",
+            "poireaux": [
+              "P"
+            ],
+            "importeePar": []
+          },
+          {
+            "path": "Lib/A.ts",
+            "poireaux": [],
+            "importeePar": [
+              "Legacy/Main.ts",
+              "Lib/B.ts"
+            ]
+          },
+          {
+            "path": "Lib/B.ts",
+            "poireaux": [],
+            "importeePar": [
+              "Lib/A.ts"
+            ]
+          }
+        ],
+        "dossiersGardes": [
+          "Lib",
+          "Legacy"
+        ],
+        "refus": null
+      }
+    },
+    {
+      "cas": "poireau sur une IA du dépôt qui inclut une IA du site seulement : celle-ci est gardée (code du dépôt en mémoire)",
+      "arbre": [
+        {
+          "path": "src/Main",
+          "type": "tree"
+        },
+        {
+          "path": "src/Main/Book.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "Main/Book.ts": "include(\"Old/h\")\nimport { x } from \"../Absent.js\"\n"
+      },
+      "site": {
+        "folders": [
+          "Main",
+          "Old"
+        ],
+        "files": [
+          {
+            "path": "Main/Book.ts"
+          },
+          {
+            "path": "Old/h"
+          },
+          {
+            "path": "Old/autre"
+          }
+        ]
+      },
+      "codeSite": {
+        "Main/Book.ts": "ancien"
+      },
+      "codeGardees": {
+        "Old/h": "var a = 1;\n"
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "Kassbi",
+            "ai_path": "Main/Book.ts"
+          }
+        }
+      },
+      "attendu": {
+        "ia": [
+          "Old/autre"
+        ],
+        "dossiers": [],
+        "gardees": [
+          {
+            "path": "Old/h",
+            "poireaux": [],
+            "importeePar": [
+              "Main/Book.ts"
+            ]
+          }
+        ],
+        "dossiersGardes": [
+          "Old"
+        ],
+        "refus": null
+      }
+    },
+    {
+      "cas": "code brut : include caché derrière une chaîne qui contient // gardé ; include introuvable vu seulement en commentaire ignoré",
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [
+          "Old"
+        ],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "Old/main"
+          },
+          {
+            "path": "Old/k"
+          },
+          {
+            "path": "Old/autre"
+          }
+        ]
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "codeGardees": {
+        "Old/main": "var s = \"a//b\"; include(\"k\")\n// include(\"absent\")\n",
+        "Old/k": ""
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "K",
+            "ai_path": "Old/main"
+          }
+        }
+      },
+      "attendu": {
+        "ia": [
+          "Old/autre"
+        ],
+        "dossiers": [],
+        "gardees": [
+          {
+            "path": "Old/k",
+            "poireaux": [],
+            "importeePar": [
+              "Old/main"
+            ]
+          },
+          {
+            "path": "Old/main",
+            "poireaux": [
+              "K"
+            ],
+            "importeePar": []
+          }
+        ],
+        "dossiersGardes": [
+          "Old"
+        ],
+        "refus": null
+      }
+    },
+    {
+      "cas": "archive _oldLeekScript (casse quelconque) jamais proposée, ni ses IA ni ses dossiers",
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [
+          "_OldLeekScript",
+          "_OldLeekScript/Sub"
+        ],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "_OldLeekScript/x"
+          },
+          {
+            "path": "_OldLeekScript/Sub/y.ts"
+          },
+          {
+            "path": "z.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "codeGardees": {},
+      "farmer": {
+        "leeks": {}
+      },
+      "attendu": {
+        "ia": [
+          "z.ts"
+        ],
+        "dossiers": [],
+        "gardees": [],
+        "dossiersGardes": [],
+        "refus": null
+      }
+    },
+    {
+      "cas": "plafond dépassé (2 au plus ici) : refus, listes données pour l'affichage",
+      "max": 2,
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [
+          "X"
+        ],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "X/b.ts"
+          },
+          {
+            "path": "c.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "farmer": {
+        "leeks": {}
+      },
+      "attendu": {
+        "ia": [
+          "X/b.ts",
+          "c.ts"
+        ],
+        "dossiers": [
+          "X"
+        ],
+        "gardees": [],
+        "dossiersGardes": [],
+        "refus": "3 suppressions sur ce compte (2 IA, 1 dossiers) : HQ en fait 2 au plus en une fois et n'en fait aucune. Supprime le surplus à la main sur Leek Wars."
+      },
+      "codeGardees": {}
+    },
+    {
+      "cas": "leek_ais de ai/get-farmer-tree ajouté à farmer/get : affectation récente gardée",
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "x.ts"
+          },
+          {
+            "path": "y.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "codeGardees": {
+        "x.ts": ""
+      },
+      "farmer": {
+        "leeks": {
+          "2": {
+            "id": 2,
+            "name": "Poireautecteur",
+            "ai_path": "a.ts"
+          }
+        }
+      },
+      "leekAisArbre": {
+        "2": "x.ts"
+      },
+      "attendu": {
+        "ia": [
+          "y.ts"
+        ],
+        "dossiers": [],
+        "gardees": [
+          {
+            "path": "x.ts",
+            "poireaux": [
+              "Poireautecteur"
+            ],
+            "importeePar": []
+          }
+        ],
+        "dossiersGardes": [],
+        "refus": null
+      }
+    },
+    {
+      "cas": "IA d'un poireau introuvable sur le site et dans le dépôt : refus, rien à supprimer",
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "y.ts"
+          }
+        ]
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "codeGardees": {},
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "Kassbi",
+            "ai_path": "inconnu"
+          }
+        }
+      },
+      "attendu": {
+        "ia": [],
+        "dossiers": [],
+        "gardees": [],
+        "dossiersGardes": [],
+        "refus": "IA du poireau Kassbi introuvable sur le site et dans le dépôt (\"inconnu\") : aucune IA n'est mise à la corbeille."
+      }
+    }
+  ],
+  "refus": [
+    {
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [
+          "Old"
+        ],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "Old/main"
+          },
+          {
+            "path": "Old/x.ts"
+          },
+          {
+            "path": "Old/other"
+          }
+        ]
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "K",
+            "ai_path": "Old/main"
+          }
+        }
+      },
+      "cas": "code d'une IA gardée illisible : aucune suppression",
+      "codeGardees": {},
+      "message": "Code de Old/main illisible"
+    },
+    {
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [
+          "Old"
+        ],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "Old/main"
+          },
+          {
+            "path": "Old/x.ts"
+          },
+          {
+            "path": "Old/other"
+          }
+        ]
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "K",
+            "ai_path": "Old/main"
+          }
+        }
+      },
+      "cas": "include introuvable : aucune suppression",
+      "codeGardees": {
+        "Old/main": "include(\"absent\")"
+      },
+      "message": "Dépendance introuvable : Old/main inclut \"absent\""
+    },
+    {
+      "arbre": [
+        {
+          "path": "src/a.ts",
+          "type": "blob",
+          "sha": "a"
+        }
+      ],
+      "code": {
+        "a.ts": "a"
+      },
+      "codeSite": {
+        "a.ts": "a"
+      },
+      "site": {
+        "folders": [
+          "Old"
+        ],
+        "files": [
+          {
+            "path": "a.ts"
+          },
+          {
+            "path": "Old/main"
+          },
+          {
+            "path": "Old/x.ts"
+          },
+          {
+            "path": "Old/other"
+          }
+        ]
+      },
+      "farmer": {
+        "leeks": {
+          "1": {
+            "id": 1,
+            "name": "K",
+            "ai_path": "Old/main"
+          }
+        }
+      },
+      "cas": "import relatif introuvable (dans une dépendance) : aucune suppression",
+      "codeGardees": {
+        "Old/main": "include(\"x.ts\")",
+        "Old/x.ts": "import { a } from \"./nope.js\""
+      },
+      "message": "Dépendance introuvable : Old/x.ts importe \"./nope.js\""
+    }
+  ]
+}

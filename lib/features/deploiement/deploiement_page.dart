@@ -347,7 +347,7 @@ class _DemandesEnCours extends StatelessWidget {
 }
 
 /// Aperçu à blanc du déploiement par HQ (ADR-003, étape 1) : pour chaque compte, ce qui serait créé, mis à jour,
-/// inchangé ou présent seulement sur le site. `previewDeploy` n'écrit ni sur Leek Wars ni dans le dépôt d'IA.
+/// inchangé, mis à la corbeille (si demandé) ou gardé. `previewDeploy` n'écrit ni sur Leek Wars ni dans le dépôt d'IA.
 class _ApercuDeploiement extends StatefulWidget {
   const _ApercuDeploiement();
 
@@ -515,6 +515,18 @@ class _Compte extends StatelessWidget {
       ...liste('siteSeulement'),
       for (final d in liste('dossiersSiteSeulement')) '$d/',
     ];
+    final corbeille = c['corbeille'] as Map?;
+    final erreurCorbeille = corbeille == null
+        ? 'Corbeille non calculée par le serveur.'
+        : corbeille['erreur'] as String?;
+    final refusCorbeille = corbeille?['refus'] as String?;
+    final aCorbeille = _cheminsCorbeille(corbeille);
+    final gardees = [
+      for (final g in (corbeille?['gardees'] as List? ?? const []))
+        '${g['path']} — ${(g['poireaux'] as List? ?? const []).isNotEmpty ? 'utilisée par ${(g['poireaux'] as List).join(', ')}' : 'importée par ${(g['importeePar'] as List? ?? const []).join(', ')}'}',
+      for (final d in (corbeille?['dossiersGardes'] as List? ?? const []))
+        '$d/ — contient encore une IA gardée',
+    ];
     return Card(
       margin: const EdgeInsets.only(top: 8),
       child: Padding(
@@ -541,16 +553,40 @@ class _Compte extends StatelessWidget {
                   Pastille('${creer.length} IA à créer'),
                   Pastille('${maj.length} à mettre à jour'),
                   Pastille('${c['inchangees']} inchangée(s)'),
-                  Pastille('${siteSeulement.length} seulement sur le site'),
+                  if (erreurCorbeille == null) ...[
+                    Pastille('${aCorbeille.length} à la corbeille si demandé'),
+                    Pastille('${gardees.length} gardée(s)'),
+                  ] else
+                    Pastille('${siteSeulement.length} seulement sur le site'),
                 ],
               ),
               _Liste('Dossiers à créer', creerDossiers),
               _Liste('IA à créer', creer),
               _Liste('IA à mettre à jour', maj),
-              _Liste(
-                'Présentes seulement sur le site (gardées)',
-                siteSeulement,
-              ),
+              if (erreurCorbeille != null) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: SelectableText(
+                    erreurCorbeille,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ),
+                _Liste(
+                  'Présentes seulement sur le site (gardées)',
+                  siteSeulement,
+                ),
+              ] else ...[
+                if (refusCorbeille != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: SelectableText(
+                      refusCorbeille,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ),
+                _Liste('À mettre à la corbeille (si demandé)', aCorbeille),
+                _Liste('Gardées (jouées par un poireau ou importées)', gardees),
+              ],
             ],
           ],
         ),
@@ -558,6 +594,12 @@ class _Compte extends StatelessWidget {
     );
   }
 }
+
+/// IA puis dossiers (suffixe `/`) qu'un compte mettrait à la corbeille, dans l'ordre du serveur.
+List<String> _cheminsCorbeille(Map? corbeille) => [
+  for (final p in (corbeille?['ia'] as List? ?? const [])) '$p',
+  for (final d in (corbeille?['dossiers'] as List? ?? const [])) '$d/',
+];
 
 /// Liste repliable de chemins ; rien si elle est vide.
 class _Liste extends StatelessWidget {
@@ -705,6 +747,87 @@ class _DeployerAvecHqState extends State<_DeployerAvecHq> {
   final _error = ValueNotifier<String?>(null);
   final _busy = ValueNotifier<bool>(false);
 
+  /// Case « Mettre à la corbeille… », décochée par défaut.
+  final _supprimer = ValueNotifier<bool>(false);
+
+  /// IA et dossiers que la corbeille mettrait, tous comptes confondus (comptes refusés par le plafond exclus).
+  static ({int ia, int dossiers}) _aCorbeille(Map r) {
+    var ia = 0;
+    var dossiers = 0;
+    for (final c in r['comptes'] as List) {
+      final t = (c as Map)['corbeille'];
+      if (t is! Map || t['erreur'] != null || t['refus'] != null) continue;
+      ia += (t['ia'] as List? ?? const []).length;
+      dossiers += (t['dossiers'] as List? ?? const []).length;
+    }
+    return (ia: ia, dossiers: dossiers);
+  }
+
+  /// Chemins confirmés, par compte (`farmerId`) : ceux que la seconde confirmation affiche. Le serveur ne supprime
+  /// que ceux-là, et seulement s'il les retrouve en refaisant la liste.
+  static Map<String, List<String>> _confirmes(Map r) => {
+    for (final c in r['comptes'] as List)
+      if ((c as Map)['corbeille'] case final Map t)
+        if (t['erreur'] == null && t['refus'] == null)
+          '${c['farmerId']}': [
+            for (final p in (t['ia'] as List? ?? const [])) '$p',
+            for (final d in (t['dossiers'] as List? ?? const [])) '$d',
+          ],
+  };
+
+  /// Seconde confirmation : chemins mis à la corbeille, compte par compte.
+  Future<bool> _confirmerCorbeille(Map r) async {
+    final theme = Theme.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Mettre à la corbeille ?'),
+        content: SizedBox(
+          width: 520,
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              const Text(
+                'Après les écritures, ces IA et dossiers absents du dépôt partent à la corbeille de Leek Wars. '
+                'Les IA jouées par un poireau, les IA qu\'elles incluent ou importent, _oldLeekScript et les dossiers non vides sont gardés. '
+                'HQ refait la liste au moment d\'écrire et ne supprime que les chemins affichés ici.',
+              ),
+              for (final c in r['comptes'] as List)
+                if ((c as Map)['corbeille'] case final Map t) ...[
+                  const SizedBox(height: 12),
+                  Text('${c['nom']}', style: theme.textTheme.titleSmall),
+                  if (t['erreur'] ?? t['refus'] case final String e)
+                    Text(
+                      '$e Rien n\'y est supprimé.',
+                      style: TextStyle(color: theme.colorScheme.error),
+                    )
+                  else if (_cheminsCorbeille(t).isEmpty)
+                    const Text('Rien à mettre à la corbeille.')
+                  else
+                    SelectableText(_cheminsCorbeille(t).join('\n')),
+                ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: theme.colorScheme.error,
+              foregroundColor: theme.colorScheme.onError,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Déployer et mettre à la corbeille'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -725,13 +848,16 @@ class _DeployerAvecHqState extends State<_DeployerAvecHq> {
 
   Future<void> _deploy(Map r) async {
     final comptes = (r['comptes'] as List).length;
+    final supprimer =
+        _supprimer.value && _aCorbeille(r).ia + _aCorbeille(r).dossiers > 0;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Déployer avec HQ ?'),
         content: Text(
           'Le commit ${r['sha7']} — ${r['titre'] ?? r['sujet']} sera écrit sur $comptes compte(s), un compte à la fois. '
-          'Aucune IA n\'est supprimée. Pendant l\'écriture d\'un compte, HQ n\'y lance aucun combat ; '
+          '${supprimer ? 'Les IA absentes du dépôt sont ensuite mises à la corbeille (liste à confirmer à l\'étape suivante).' : 'Aucune IA n\'est supprimée.'} '
+          'Pendant l\'écriture d\'un compte, HQ n\'y lance aucun combat ; '
           'un combat lancé ailleurs (site, autre outil) peut jouer un code mélangé.',
         ),
         actions: [
@@ -747,11 +873,14 @@ class _DeployerAvecHqState extends State<_DeployerAvecHq> {
       ),
     );
     if (ok != true) return;
+    if (supprimer && !await _confirmerCorbeille(r)) return;
     _busy.value = true;
     try {
       // Le serveur relit le commit et son code pour numéroter la version : jusqu'à 5 minutes.
       final res = await callServer('startDeploy', {
         'commit': r['commit'],
+        'supprimer': supprimer,
+        if (supprimer) 'corbeille': _confirmes(r),
       }, const Duration(seconds: 310)) as Map;
       if (mounted) Navigator.of(context).pop('${res['id']}');
     } on ServerException catch (e) {
@@ -787,11 +916,29 @@ class _DeployerAvecHqState extends State<_DeployerAvecHq> {
                     r['refus'] == null &&
                     r['deployable'] == true &&
                     (r['comptes'] as List).isNotEmpty;
+                final corbeille = _aCorbeille(r);
                 return ListView(
                   padding: const EdgeInsets.all(16),
                   children: [
                     _Apercu(r),
                     const SizedBox(height: 16),
+                    if (corbeille.ia + corbeille.dossiers > 0)
+                      ValueListenableBuilder(
+                        valueListenable: _supprimer,
+                        builder: (_, supprimer, _) => CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          value: supprimer,
+                          onChanged: (v) => _supprimer.value = v ?? false,
+                          title: Text(
+                            'Mettre à la corbeille les ${corbeille.ia} IA absentes du dépôt',
+                          ),
+                          subtitle: Text(
+                            '${corbeille.dossiers} dossier(s) vidé(s) aussi, sur tous tes comptes. '
+                            'Les IA jouées par un poireau, ce qu\'elles importent et _oldLeekScript sont gardés. Une seconde confirmation liste les chemins.',
+                          ),
+                        ),
+                      ),
                     ValueListenableBuilder(
                       valueListenable: _busy,
                       builder: (_, busy, _) => FilledButton.icon(
@@ -949,11 +1096,25 @@ class _Comptes extends StatelessWidget {
                   if (c['aEcrire'] != null)
                     '${c['faits'] ?? 0}/${c['aEcrire']} écriture(s)',
                   '${c['dossiers'] ?? 0} dossier(s) créé(s), ${c['creees'] ?? 0} IA créée(s), ${c['maj'] ?? 0} mise(s) à jour, ${c['inchangees'] ?? 0} inchangée(s)',
+                  if (c['corbeille'] case final Map t) ...[
+                    'Corbeille : ${t['supprimees'] ?? 0} IA et ${t['dossiersSupprimes'] ?? 0} dossier(s) supprimé(s), '
+                        '${t['gardees'] ?? 0} IA gardée(s) (poireau ou import), ${t['dossiersGardes'] ?? 0} dossier(s) gardé(s), '
+                        '${t['erreurs'] ?? 0} erreur(s)',
+                    if (t['refus'] case final String refus) refus,
+                    if ((t['nonConfirmees'] ?? 0) != 0)
+                      '${t['nonConfirmees']} élément(s) absent(s) de ta confirmation, laissé(s) sur le site : '
+                          '${(t['nonConfirmeesChemins'] as List? ?? const []).join(', ')}',
+                    for (final e in (t['echecs'] as List? ?? const [])) '$e',
+                  ],
                   if (c['fichierVersion'] != null)
                     'DEPLOYED.ts ${c['fichierVersion']}',
                   if (c['erreur'] case final String e) e,
                 ].join('\n'),
-                style: c['erreur'] != null
+                style:
+                    c['erreur'] != null ||
+                        (c['corbeille'] is Map &&
+                            (((c['corbeille'] as Map)['erreurs'] ?? 0) != 0 ||
+                                (c['corbeille'] as Map)['refus'] != null))
                     ? TextStyle(color: Theme.of(context).colorScheme.error)
                     : null,
               ),

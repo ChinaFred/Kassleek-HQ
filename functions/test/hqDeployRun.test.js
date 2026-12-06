@@ -1,6 +1,7 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { startGate, MAX_ACCOUNTS } = require("../lib/hqDeployRun.js");
+const { startGate, parseConfirmed, MAX_ACCOUNTS } = require("../lib/hqDeployRun.js");
+const { pathHash } = require("../lib/deployTrash.js");
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 /** Doublures des lectures de startGate ; `repo` (première requête GitHub) compte ses appels. */
@@ -40,7 +41,31 @@ test("startDeploy : mode workflow, commit mal formé ou déploiement en cours, r
 
 test("startDeploy : sous le plafond, le dépôt est ouvert", async () => {
   const { g, calls } = gate({ used: 9 });
-  assert.deepStrictEqual(await startGate("u", false, { commit: SHA }, g), { asked: SHA, r: { name: "o/r", token: "t" } });
+  assert.deepStrictEqual(await startGate("u", false, { commit: SHA }, g), { asked: SHA, supprimer: false, confirmes: null, r: { name: "o/r", token: "t" } });
   assert.strictEqual(calls.repo, 1);
   assert.strictEqual(MAX_ACCOUNTS, 10);
+});
+
+test("startDeploy : corbeille seulement sur supprimer === true, avec la liste confirmée", async () => {
+  const corbeille = { 12: ["Old/a.ts", "Old"] };
+  for (const [supprimer, attendu] of [[true, true], ["true", false], [1, false], [undefined, false], [false, false]]) {
+    const { g } = gate();
+    const res = await startGate("u", false, { commit: SHA, supprimer, corbeille }, g);
+    assert.strictEqual(res.supprimer, attendu, String(supprimer));
+    assert.deepStrictEqual(res.confirmes, attendu ? { 12: [pathHash("Old/a.ts"), pathHash("Old")] } : null);
+  }
+  // supprimer sans liste : refus avant toute requête GitHub.
+  const { g, calls } = gate();
+  await assert.rejects(startGate("u", false, { commit: SHA, supprimer: true }, g), /Liste de la corbeille refusée/);
+  assert.strictEqual(calls.repo, 0);
+});
+
+test("liste confirmée : forme, plafonds et chemins validés", () => {
+  for (const [raw, msg] of [
+    [null, /objet attendu/], [["a"], /objet attendu/], [{ abc: [] }, /identifiant de compte/], [{ 1: "a" }, /liste attendue/],
+    [{ 1: [3] }, /chemin attendu/], [{ 1: ["../x"] }, /Chemin d'IA invalide/], [{ 1: ["a".repeat(501)] }, /Chemin d'IA invalide/],
+    [{ 1: Array.from({ length: 201 }, (_, i) => `f${i}`) }, /200 chemins au plus/],
+    [Object.fromEntries(Array.from({ length: MAX_ACCOUNTS + 1 }, (_, i) => [i + 1, []])), /10 comptes au plus/],
+  ]) assert.throws(() => parseConfirmed(raw), msg);
+  assert.deepStrictEqual(parseConfirmed({ 7: ["a\\b.ts", "a/b.ts"] }), { 7: [pathHash("a/b.ts")] });
 });

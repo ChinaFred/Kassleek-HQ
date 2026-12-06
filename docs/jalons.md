@@ -380,7 +380,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Mode par éleveur (`workflow` ou `hq`) ; l'administrateur passe aussi en `hq` après essai. Commit de la branche par
   défaut aux checks verts. Numérotation reprise de `publications.json` pour l'administrateur, à 1 pour un nouvel
   éleveur. Suppression sur confirmation, tous comptes. Affectation manuelle de l'IA d'un poireau.
-- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Étape 1 livrée le 2026-12-05. Étape 2 écrite le 2026-12-06, pas encore essayée sur Leek Wars.
+- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Étape 1 livrée le 2026-12-05. Étape 2 écrite le 2026-12-06, pas encore essayée sur Leek Wars. Étape 3, partie suppression, écrite le 2026-12-06, pas encore essayée sur Leek Wars ; retour arrière à faire.
 - Étape 1, aperçu à blanc : onglet Déploiement › « Aperçu du déploiement (sans écriture) ». `previewDeploy`
   (`functions/src/hqDeploy.ts`, 300 s, 10 aperçus par jour, compteur `usage/previewdeploy-{uid}-AAAA-MM-JJ`) lit le commit
   (tête de la branche par défaut, ou `commit` donné : refusé s'il n'est pas sur cette branche, API compare), l'état de ses
@@ -414,11 +414,12 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
     le commit sur GitHub par son sha (le code des IA n'entre pas dans Firestore) et vérifie l'empreinte du lancement.
   - Par compte (`ownerUid` et `farmerId` vérifiés avant toute session) : dossiers absents (`ai-folder/create {path}`), IA
     absentes (`ai/create {folder, name, version: 4}` puis `ai/write {path, code}`), IA dont le code diffère (`ai/write`),
-    puis `DEPLOYED.ts`, réécrit seulement si sa constante `DEPLOYED_VERSION` change. Aucune suppression. Chemin rendu par
+    puis la corbeille si demandée (étape 3), puis `DEPLOYED.ts`, réécrit seulement si sa constante `DEPLOYED_VERSION` change. Chemin rendu par
     `ai/create` différent du chemin demandé : erreur. Refus
     `rate_limit` : 3 nouveaux essais (2, 4, 8 s). Relancer le même commit n'écrit que ce qui diffère. Pendant l'écriture
     (`usage/deployAccount-{farmerId}`, gardé entre deux essais, expiré au bout de 33 min), `startFights`, `startTestSeries` et une série en cours refusent de lancer un combat.
-  - Chemins d'IA (aperçu et déploiement) : caractères de contrôle et segment de plus de 100 caractères refusés ;
+  - Chemins d'IA (aperçu et déploiement) : caractères de contrôle, segment de plus de 100 caractères et chemin de plus de
+    500 caractères refusés ;
     `src/_oldLeekScript/` exclu quelle que soit la casse.
   - Numéro : `deployCounters/{uid}` (transaction). Un commit de `src/` déjà numéroté garde son numéro, des sources
     d'empreinte identique (`hashSources` de `publications.mjs`) gardent le dernier, sinon plus grand + 1 ; un nouvel
@@ -432,4 +433,40 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
     dépôt d'IA du 2026-12-06), rejoués par `test/deployRelease.test.js`.
   - Console Google : API Cloud Tasks activée par le workflow Firebase ; le compte de service des Functions doit pouvoir
     mettre en file (rôle Cloud Tasks Enqueuer) et agir en tant que lui-même (Service Account User).
+- Étape 3, suppression (`functions/src/deployTrash.ts` ; branchée dans `hqDeploy.ts` et `hqDeployRun.ts`) :
+  - Candidats : IA et dossiers présents sur le site et absents du dépôt (`siteSeulement`, `dossiersSiteSeulement` de
+    `planOf`). Jamais supprimés : `DEPLOYED.ts` ; l'archive `_oldLeekScript/` (toute casse) ; une IA jouée par un poireau
+    du compte (« gardée : utilisée par <poireau> ») ; une IA qu'une IA de poireau inclut ou importe, de proche en proche
+    (« gardée : importée par <IA> ») ; un dossier qui contient encore une IA ou un dossier gardés. Chemins comparés sans
+    casse : en cas de doute, HQ garde.
+  - IA des poireaux : `farmer/get/{farmerId}` (API publique, champ `leeks[id].ai_path` ; `null` : poireau sans IA), plus
+    `leek_ais` de `ai/get-farmer-tree` s'il est présent (poireau -> chemin, lu par le site dans `filesystem.ts`, sans le
+    cache de l'API publique) : union des deux. Champ illisible, ou IA de poireau absente du site et du dépôt : aucune
+    suppression sur ce compte, avec le poireau et le chemin dans le refus.
+  - Dépendances, suivies depuis toutes les IA de poireau, celles du dépôt comprises (code du dépôt déjà en mémoire ; code
+    du site lu par `ai/read`, 1 Mo au plus par IA, 200 lectures au plus) : `include("…")` (LeekScript) et `import … from
+    "…"`, `export … from "…"`, `import "…"`, `import("…")` (TypeScript), cherchés dans tout fichier, hors commentaires
+    puis dans le code brut. Chemin résolu depuis le dossier de l'IA, `..`, `.` et `/` (racine) comme `FileSystem.find`
+    du site ; nom essayé tel quel, `.js` ramené à `.ts` (convention du site : `import { x } from './fichier.js'`), puis
+    `.ts`, `.leek`, `.js` ou sans extension. Aucune suppression sur le compte si un code est illisible ou trop gros, ou si
+    une IA du site inclut ou importe (chemin relatif) un fichier introuvable. Ignorés : dépendance introuvable dans le code
+    du dépôt, ou vue seulement dans le code brut ; import TypeScript sans `./`, `../` ni `/` qui ne désigne aucune IA
+    (module du jeu). Motifs bornés et commentaires retirés en un passage : temps linéaire.
+  - Ordre repris de `deployLocalAis` (`scripts/deploy/deploy.mjs`) : après les écritures, IA (`DELETE ai/delete {path}`),
+    puis dossiers vidés des plus profonds aux moins profonds (`DELETE ai-folder/delete {path}`), puis `DEPLOYED.ts`. Un
+    dossier dont une IA n'a pas pu partir, ou non confirmée, est gardé, ses parents aussi.
+  - Aperçu : chaque compte porte `corbeille` (`ia`, `dossiers`, `gardees` avec `poireaux` et `importeePar`,
+    `dossiersGardes`, `refus`), ou `corbeille.erreur` si une lecture échoue. Écran : « À mettre à la corbeille (si
+    demandé) » et « Gardées (jouées par un poireau ou importées) ».
+  - Lancement : case « Mettre à la corbeille les N IA absentes du dépôt », décochée par défaut ; cochée, une seconde
+    confirmation liste les chemins par compte. `startDeploy({commit, supprimer: true, corbeille: {farmerId: chemins}})` :
+    sans liste, refus ; 10 comptes et 200 chemins par compte au plus, chemins validés (`normalizeAiPath`, 500 caractères
+    au plus), comptes de l'appelant seulement. Empreinte de chaque chemin (SHA-256 tronqué) rangée dans
+    `deployments/{id}.corbeilleConfirmee`. La tâche du compte refait la liste au moment d'écrire et ne supprime que
+    l'intersection avec les empreintes confirmées : jamais un chemin que l'éleveur n'a pas vu.
+  - Plafond : plus de 200 suppressions (IA et dossiers) sur un compte, HQ n'en fait aucune et le dit (`corbeille.refus`).
+    Arrêt après 5 échecs sur un compte. Corbeille refusée ou en erreur : compte `partiel`, le code reste écrit.
+  - Suivi : `comptes.{id}.corbeille` (`supprimees`, `dossiersSupprimes`, `gardees`, `dossiersGardes`, `erreurs`, `echecs`,
+    `refus`, `nonConfirmees`) ; publication du compte avec `deleted_files` et `deleted_folders`. Cas dans
+    `functions/test/fixtures/deploy-trash.json`.
 - 2026-12-06 : un commit sans checks qui ne change que `data/`, `docs/` ou des `.md` (ex. `publications.json` poussé par un workflow, que GitHub ne fait pas tester) reprend les checks de son plus proche ancêtre testé (10 commits au plus, `dataOnly` dans `hqDeploy.ts`).

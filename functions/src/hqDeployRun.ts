@@ -4,8 +4,9 @@
  * - `startDeploy` : vérifie le commit (branche par défaut, checks au vert, plafonds), numérote la version (`deployCounters/{uid}`),
  *   crée `deployments/{id}` et met en file une tâche par compte. 10 déploiements par jour, un seul en cours par éleveur.
  * - `deployAccount` : file Cloud Tasks à une tâche à la fois ; chaque tâche relit le commit sur GitHub par son sha (le code
- *   des IA n'est jamais rangé dans Firestore), puis écrit le compte : dossiers absents, IA absentes, IA qui diffèrent, puis
- *   `DEPLOYED.ts`. Aucune suppression. Relancer le même commit ne réécrit que ce qui diffère.
+ *   des IA n'est jamais rangé dans Firestore), puis écrit le compte : dossiers absents, IA absentes, IA qui diffèrent, puis,
+ *   si l'éleveur l'a confirmé (`supprimer: true` et la liste vue, `corbeille`), met à la corbeille les IA et dossiers absents
+ *   du dépôt (liste recalculée par la tâche, réduite aux chemins confirmés, `deployTrash.ts`), et enfin `DEPLOYED.ts`. Relancer le même commit ne réécrit que ce qui diffère.
  * Fonctions pures dans `deployRelease.ts`.
  */
 import { onCall, HttpsError } from "firebase-functions/v2/https";
@@ -19,7 +20,9 @@ import { lwAuth, LwError } from "./session";
 import { toHttps } from "./fights";
 import {
   SHA_RE, RELEASE_FILE, isReleaseFile, normalizeAiPath, ownedFarmerId, planOf, readAccount, readBlobs, readCommit, readSources,
+  trashOfAccount,
 } from "./hqDeploy";
+import { MAX_TRASH, confirmedOnly, emptyFolders, pathHash, type Trash } from "./deployTrash";
 import {
   AccountState, Counter, FINAL_STATES, accountState, actionsOf, buildRelease, counterFromPublications, deploymentState,
   folderAndName, hashSources, hasStrategySection, nextNumber, releaseLine,
@@ -44,6 +47,8 @@ const ACCOUNT_LOCK_MS = (MAX_ATTEMPTS * TASK_TIMEOUT_S + BACKOFF_S + 120) * 1000
 /** Compteurs du suivi en direct relus dans Firestore toutes les N écritures (au plus 1 écriture par seconde sur le document). */
 const PROGRESS_EVERY = 10;
 const RATE_LIMIT_RETRIES = 3;
+/** Échecs de mise à la corbeille d'un compte au-delà desquels HQ arrête d'essayer (session refusée, panne du site…). */
+const MAX_TRASH_ERRORS = 5;
 
 const userLockPath = (uid: string) => `usage/deployLock-${uid}`;
 const today = () => new Date().toISOString().slice(0, 10);
@@ -98,25 +103,63 @@ const gate: Gate = {
 };
 
 /**
+ * Chemins confirmés par l'éleveur pour la corbeille (`corbeille` de `startDeploy`) : `{ [farmerId]: chemins }`, IA et
+ * dossiers vus dans la seconde confirmation. Au plus `maxAccounts` comptes et `MAX_TRASH` chemins par compte, chaque chemin
+ * validé par `normalizeAiPath`. Rend l'empreinte de chaque chemin (`pathHash`) par compte ; forme invalide : refus.
+ */
+export function parseConfirmed(raw: unknown, maxAccounts = MAX_ACCOUNTS): Record<string, string[]> {
+  const bad = (why: string) => new HttpsError("invalid-argument", `Liste de la corbeille refusée : ${why}.`);
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) throw bad("objet attendu (compte -> chemins)");
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > maxAccounts) throw bad(`${maxAccounts} comptes au plus`);
+  const out: Record<string, string[]> = {};
+  for (const [id, paths] of entries) {
+    if (!/^[1-9]\d{0,11}$/.test(id)) throw bad("identifiant de compte invalide");
+    if (!Array.isArray(paths)) throw bad(`liste attendue pour le compte ${id}`);
+    if (paths.length > MAX_TRASH) throw bad(`${MAX_TRASH} chemins au plus par compte`);
+    const hashes = new Set<string>();
+    for (const path of paths) {
+      if (typeof path !== "string") throw bad("chemin attendu");
+      let normalized: string;
+      try {
+        normalized = normalizeAiPath(path);
+      } catch (e: any) {
+        console.error("Déploiement : chemin confirmé refusé", e?.message ?? e);
+        throw bad(String(e?.message ?? e));
+      }
+      hashes.add(pathHash(normalized));
+    }
+    out[id] = [...hashes];
+  }
+  return out;
+}
+
+/**
  * Contrôles de `startDeploy` avant GitHub : commit bien formé, mode `hq`, plafond du jour, aucun déploiement en cours.
  * Rend le dépôt seulement si tout passe ; la transaction de `startDeploy` refait le contrôle du plafond et du verrou.
  */
-export async function startGate(uid: string, admin: boolean, data: any, g: Gate = gate): Promise<{ asked: string; r: Repo }> {
+export async function startGate(
+  uid: string, admin: boolean, data: any, g: Gate = gate,
+): Promise<{ asked: string; supprimer: boolean; confirmes: Record<string, string[]> | null; r: Repo }> {
   const asked = String(data?.commit ?? "").trim();
   if (!SHA_RE.test(asked)) throw new HttpsError("invalid-argument", "Commit attendu : 7 à 40 caractères hexadécimaux.");
+  // Corbeille seulement sur demande explicite (booléen vrai) : toute autre valeur vaut « ne rien supprimer ».
+  const supprimer = data?.supprimer === true;
+  // Seuls les chemins que l'éleveur a vus peuvent partir : sans liste, pas de corbeille.
+  const confirmes = supprimer ? parseConfirmed(data?.corbeille) : null;
   if ((await g.modeOf(uid)) !== "hq") {
     throw new HttpsError("failed-precondition", "Ton mode de déploiement est « workflow » : choisis « HQ » dans l'écran Déploiement.");
   }
   if ((await g.usedToday(uid)) >= MAX_PER_DAY) throw new HttpsError("resource-exhausted", `Plafond de ${MAX_PER_DAY} déploiements par jour atteint.`);
   if ((await g.lockUntil(uid)) > Date.now()) throw new HttpsError("failed-precondition", "Un déploiement par HQ est déjà en cours : attends sa fin.");
-  return { asked, r: await g.repo(uid, admin) };
+  return { asked, supprimer, confirmes, r: await g.repo(uid, admin) };
 }
 
 export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const started = Date.now();
   const uid = await requireMember(req);
   const admin = req.auth?.token.admin === true;
-  const { asked, r } = await startGate(uid, admin, req.data);
+  const { asked, supprimer, confirmes, r } = await startGate(uid, admin, req.data);
   const db = getFirestore();
   const lockRef = db.doc(userLockPath(uid));
 
@@ -135,6 +178,9 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   if (!accounts.length) throw new HttpsError("failed-precondition", "Aucun compte Leek Wars : ajoute-en un dans Équipe.");
   if (accounts.length > MAX_ACCOUNTS) {
     throw new HttpsError("failed-precondition", `${accounts.length} comptes : HQ en déploie ${MAX_ACCOUNTS} au plus à la fois.`);
+  }
+  for (const id of Object.keys(confirmes ?? {})) {
+    if (!accounts.some((a) => String(a.farmerId) === id)) throw new HttpsError("invalid-argument", "Liste de la corbeille refusée : compte inconnu.");
   }
 
   // Empreinte des sources : le numéro ne monte que si le code des IA change.
@@ -155,6 +201,7 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   const quotaRef = db.doc(`usage/hqdeploy-${uid}-${today()}`);
   const comptes = Object.fromEntries(accounts.map((a) => [String(a.farmerId), {
     nom: a.nom, etat: "en attente", dossiers: 0, creees: 0, maj: 0, inchangees: 0, aEcrire: null, faits: 0, fichierVersion: null, erreur: null,
+    corbeille: null,
   }]));
   const numero = await db.runTransaction(async (t) => {
     const [lock, quota, counterDoc] = await Promise.all([t.get(lockRef), t.get(quotaRef), t.get(counterRef)]);
@@ -183,7 +230,7 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
       ownerUid: uid, admin, repo: r.name, branche: info.branche, commit: info.commit, sha7: info.sha7,
       srcCommit: src.sha, srcSha7: src.sha.slice(0, 7), srcSubject: src.subject.slice(0, 500), srcMessage: src.message.slice(0, 10_000),
       srcCommittedAt: src.committedAt, titre: (info.titre ?? src.subject).slice(0, 300), numero: next.number, hash,
-      etat: "en cours", comptes, ordre: accounts.map((a) => a.farmerId), createdAt: FieldValue.serverTimestamp(), endedAt: null,
+      etat: "en cours", comptes, ordre: accounts.map((a) => a.farmerId), supprimer, corbeilleConfirmee: confirmes, createdAt: FieldValue.serverTimestamp(), endedAt: null,
     });
     return next.number;
   });
@@ -253,10 +300,10 @@ async function abandon(id: string, uid: string, erreur: string) {
 }
 
 /** Requête d'écriture Leek Wars ; refus `rate_limit` (requête non jouée) : nouvel essai après 2, 4 puis 8 s. */
-async function lwWrite(farmerId: number, path: string, body: object): Promise<any> {
+async function lwWrite(farmerId: number, path: string, body: object, method: "POST" | "DELETE" = "POST"): Promise<any> {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await lwAuth(farmerId, "POST", path, body);
+      return await lwAuth(farmerId, method, path, body);
     } catch (e: any) {
       const limited = e instanceof LwError && (e.status === 429 || e.code === "rate_limit");
       if (!limited || attempt >= RATE_LIMIT_RETRIES) throw e;
@@ -268,6 +315,68 @@ async function lwWrite(farmerId: number, path: string, body: object): Promise<an
 
 type Progress = { dossiers: number; creees: number; maj: number; faits: number };
 
+/**
+ * Bilan de la corbeille d'un compte (`comptes.{id}.corbeille`) : IA et dossiers mis à la corbeille, IA gardées (poireaux),
+ * dossiers gardés (non vides), échecs, refus (plafond). Absent (null) si la corbeille n'a pas été demandée.
+ */
+type TrashReport = {
+  aSupprimer: number; supprimees: number; dossiersSupprimes: number; gardees: number; dossiersGardes: number; erreurs: number;
+  echecs: string[]; refus: string | null;
+  /** Chemins recalculés par la tâche mais absents de la confirmation : laissés sur le site (20 cités au plus). */
+  nonConfirmees: number; nonConfirmeesChemins: string[];
+};
+
+/**
+ * Met à la corbeille ce que `trash` liste (calculé par la tâche au moment d'écrire), IA d'abord puis dossiers des plus
+ * profonds aux moins profonds (`ai/delete`, `ai-folder/delete`, DELETE {path}). Un dossier dont une IA n'a pas pu partir
+ * est gardé (`emptyFolders` refait). Un échec est compté et la suite continue, jusqu'à `MAX_TRASH_ERRORS`.
+ */
+async function emptyTrash(
+  farmerId: number, trash: Trash, remoteFiles: string[], kept: { files: string[]; folders: string[] }, rep: TrashReport,
+  onDone: () => Promise<void>, deadline: number,
+): Promise<void> {
+  if (trash.refus) return;
+  const failed = new Set<string>();
+  const attempt = async (service: string, path: string): Promise<boolean> => {
+    if (Date.now() > deadline) throw new HttpsError("deadline-exceeded", "Temps écoulé pendant la mise à la corbeille : relance le déploiement.");
+    try {
+      await lwWrite(farmerId, service, { path }, "DELETE");
+      return true;
+    } catch (e: any) {
+      console.error(`Déploiement : ${service} ${path} refusé sur le compte ${farmerId}`, e?.message ?? e);
+      rep.erreurs++;
+      if (rep.echecs.length < 20) rep.echecs.push(`${path} : ${toHttps(e).message}`.slice(0, 300));
+      return false;
+    }
+  };
+  for (const path of trash.ia) {
+    if (rep.erreurs >= MAX_TRASH_ERRORS) {
+      failed.add(path);
+      continue;
+    }
+    if (await attempt("ai/delete", path)) {
+      rep.supprimees++;
+      await onDone();
+    } else {
+      failed.add(path);
+    }
+  }
+  // Dossiers recalculés : une IA restée (échec) garde son dossier et ses parents.
+  const files = [...remoteFiles.filter((f) => !trash.ia.includes(f) || failed.has(f)), ...kept.files];
+  const { vides, nonVides } = emptyFolders(trash.dossiers, files, kept.folders);
+  rep.dossiersGardes += nonVides.length;
+  for (const path of vides) {
+    if (rep.erreurs >= MAX_TRASH_ERRORS) break;
+    if (await attempt("ai-folder/delete", path)) {
+      rep.dossiersSupprimes++;
+      await onDone();
+    }
+  }
+  if (rep.erreurs >= MAX_TRASH_ERRORS) {
+    rep.echecs.push(`${MAX_TRASH_ERRORS} échecs : HQ a arrêté la mise à la corbeille de ce compte.`);
+  }
+}
+
 /** Écrit un compte. Rend les compteurs et l'erreur éventuelle ; ne lève pas sur une erreur de Leek Wars ou de GitHub. */
 async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: number) {
   const db = getFirestore();
@@ -275,6 +384,7 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
   const p: Progress = { dossiers: 0, creees: 0, maj: 0, faits: 0 };
   let fichierVersion: "écrit" | "inchangé" | null = null;
   let iaFinies = false;
+  let corbeille: TrashReport | null = null;
   try {
     const r = await requireRepo(dep.get("ownerUid"), dep.get("admin") === true);
     const sha = String(dep.get("commit"));
@@ -283,10 +393,34 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
     const local = await readSources(r, { tree: String(commit.commit?.tree?.sha), sha7: sha.slice(0, 7) });
     const code = await readBlobs(r, local.files, deadline);
     if (hashSources(code) !== dep.get("hash")) throw new HttpsError("failed-precondition", "Le code lu sur GitHub diffère de celui du lancement.");
-    const { remote, remoteCode } = await readAccount(farmerId, local, deadline);
+    const { remote, remoteCode, treeLeekAis } = await readAccount(farmerId, local, deadline);
     const plan = planOf(local, code, remote, remoteCode);
     const actions = actionsOf(plan);
-    await dep.ref.update({ [`${key}.inchangees`]: plan.inchangees, [`${key}.aEcrire`]: actions.length + 1 });
+    // Corbeille confirmée par l'éleveur : liste recalculée ici, au moment d'écrire, puis réduite aux chemins qu'il a vus
+    // (empreintes rangées par startDeploy). Lecture impossible : la corbeille est refusée (rien n'est supprimé) et le
+    // code est quand même écrit.
+    let trash: Trash | null = null;
+    let nonConfirmees: string[] = [];
+    if (dep.get("supprimer") === true) {
+      try {
+        const confirmed = new Set<string>((dep.get(`corbeilleConfirmee.${farmerId}`) ?? []) as string[]);
+        ({ trash, nonConfirmees } = confirmedOnly(await trashOfAccount(farmerId, plan, remote, local, code, treeLeekAis), confirmed));
+      } catch (e: any) {
+        console.error(`Déploiement ${dep.id} : corbeille du compte ${farmerId} non calculée`, e?.message ?? e);
+        trash = { ia: [], dossiers: [], gardees: [], dossiersGardes: [], refus: `Corbeille non faite : ${toHttps(e).message}` };
+      }
+    }
+    if (trash) {
+      corbeille = {
+        aSupprimer: trash.refus ? 0 : trash.ia.length + trash.dossiers.length, supprimees: 0, dossiersSupprimes: 0,
+        gardees: trash.gardees.length, dossiersGardes: trash.dossiersGardes.length, erreurs: 0, echecs: [], refus: trash.refus,
+        nonConfirmees: trash.refus ? 0 : nonConfirmees.length, nonConfirmeesChemins: trash.refus ? [] : nonConfirmees.slice(0, 20),
+      };
+    }
+    await dep.ref.update({
+      [`${key}.inchangees`]: plan.inchangees, [`${key}.aEcrire`]: actions.length + 1 + (corbeille?.aSupprimer ?? 0),
+      ...(corbeille ? { [`${key}.corbeille`]: corbeille } : {}),
+    });
 
     for (const a of actions) {
       if (Date.now() > deadline) throw new HttpsError("deadline-exceeded", "Temps écoulé : relance le déploiement, seul ce qui diffère sera écrit.");
@@ -311,6 +445,19 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
 
     iaFinies = true;
 
+    // Corbeille après les écritures et avant DEPLOYED.ts (ordre de deployLocalAis).
+    if (trash && corbeille) {
+      const rep = corbeille;
+      await emptyTrash(
+        farmerId, trash, remote.files, { files: local.files.map((f) => f.path), folders: [...remote.folders, ...local.folders] }, rep,
+        async () => {
+          p.faits++;
+          if (p.faits % PROGRESS_EVERY === 0) await dep.ref.update({ [`${key}.faits`]: p.faits, [`${key}.corbeille`]: rep });
+        },
+        deadline,
+      );
+    }
+
     // DEPLOYED.ts en dernier : réécrit seulement si sa constante change (même version : rien à écrire).
     const content = buildRelease(
       { commit: dep.get("srcCommit"), subject: dep.get("srcSubject") ?? "", message: dep.get("srcMessage") ?? "" },
@@ -332,18 +479,18 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
       fichierVersion = "écrit";
     }
     p.faits++;
-    return { ...p, iaFinies, fichierVersion, erreur: null as string | null };
+    return { ...p, iaFinies, fichierVersion, corbeille, erreur: null as string | null };
   } catch (e: any) {
     // Erreur de programmation : son message interne reste dans le journal du serveur.
     const bug = e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError;
     const erreur = bug ? "Erreur inattendue du serveur." : toHttps(e).message;
     console.error(`Déploiement ${dep.id} : compte ${farmerId} arrêté après ${p.faits} écriture(s)`, erreur, e);
-    return { ...p, iaFinies, fichierVersion, erreur };
+    return { ...p, iaFinies, fichierVersion, corbeille, erreur };
   }
 }
 
 /** Publication du compte (champs de `publications.json`), sauf si sa dernière publication est déjà cette version. */
-async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: string, p: Progress) {
+async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: string, p: Progress, trash: TrashReport | null) {
   const db = getFirestore();
   const uid = String(dep.get("ownerUid"));
   const counterRef = db.doc(`deployCounters/${uid}`);
@@ -358,7 +505,7 @@ async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: s
       published_at_iso: new Date(now * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
       commit: dep.get("srcCommit"), committed_at: dep.get("srcCommittedAt") ?? null, subject: dep.get("srcSubject") ?? "", message,
       has_strategy_section: hasStrategySection(message), dirty: false, dirty_files: [],
-      changes: { created: p.creees, updated: p.maj, deleted_files: 0, deleted_folders: 0 },
+      changes: { created: p.creees, updated: p.maj, deleted_files: trash?.supprimees ?? 0, deleted_folders: trash?.dossiersSupprimes ?? 0 },
       ownerUid: uid, farmerId, deploymentId: dep.id, source: "hq",
     });
     t.set(counterRef, { lastPublished: { [farmerId]: srcSha7 } }, { merge: true });
@@ -406,11 +553,13 @@ async function runAccount(deploymentId: string, farmerId: number, lastAttempt: b
   let release = lastAttempt;
   try {
     const res = await writeAccount(dep, farmerId, Date.now() + TASK_BUDGET_MS);
-    const etat: AccountState = accountState(res.faits, res.erreur);
+    const trashIssue = !!res.corbeille && (res.corbeille.erreurs > 0 || res.corbeille.refus !== null);
+    const etat: AccountState = accountState(res.faits, res.erreur, trashIssue);
+    const deleted = (res.corbeille?.supprimees ?? 0) + (res.corbeille?.dossiersSupprimes ?? 0);
     // Comme push.mjs : publication enregistrée dès que les IA sont écrites, même si DEPLOYED.ts échoue ensuite.
-    if (res.iaFinies && res.creees + res.maj > 0) {
+    if (res.iaFinies && res.creees + res.maj + deleted > 0) {
       try {
-        await recordPublication(dep, farmerId, String(entry.nom ?? account.get("name") ?? farmerId), res);
+        await recordPublication(dep, farmerId, String(entry.nom ?? account.get("name") ?? farmerId), res, res.corbeille);
       } catch (e: any) {
         console.error(`Déploiement ${deploymentId} : publication du compte ${farmerId} non enregistrée`, e?.message ?? e);
       }
@@ -418,6 +567,7 @@ async function runAccount(deploymentId: string, farmerId: number, lastAttempt: b
     await depRef.update({
       [`${key}.etat`]: etat, [`${key}.dossiers`]: res.dossiers, [`${key}.creees`]: res.creees, [`${key}.maj`]: res.maj,
       [`${key}.faits`]: res.faits, [`${key}.fichierVersion`]: res.fichierVersion, [`${key}.erreur`]: res.erreur,
+      ...(res.corbeille ? { [`${key}.corbeille`]: res.corbeille } : {}),
       [`${key}.finiAt`]: FieldValue.serverTimestamp(),
     });
     release = true;

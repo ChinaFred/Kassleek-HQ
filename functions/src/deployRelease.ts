@@ -118,7 +118,8 @@ export type Action = { kind: "dossier" | "creer" | "maj"; path: string };
 
 /**
  * Écritures d'un compte, dans l'ordre (ADR-003) : dossiers absents (les moins profonds d'abord, ordre de `planOf`), IA
- * absentes (création puis écriture), IA dont le code diffère. Aucune suppression. `DEPLOYED.ts` vient après, à part.
+ * absentes (création puis écriture), IA dont le code diffère. La corbeille (`deployTrash.ts`, sur demande) et
+ * `DEPLOYED.ts` viennent après, à part.
  */
 export function actionsOf(plan: Pick<Plan, "creerDossiers" | "creer" | "maj">): Action[] {
   return [
@@ -140,9 +141,10 @@ export const FINAL_STATES: AccountState[] = ["ok", "partiel", "échec"];
 /**
  * État d'un compte une fois son travail fini : `ok` si toutes les écritures et `DEPLOYED.ts` sont faits, `échec` si une
  * erreur est survenue avant toute écriture, `partiel` sinon (le site mélange deux versions : relancer le déploiement).
+ * `trashIssue` : mise à la corbeille demandée mais refusée (plafond) ou en erreur, le reste écrit : `partiel`.
  */
-export function accountState(done: number, error: string | null): AccountState {
-  if (!error) return "ok";
+export function accountState(done: number, error: string | null, trashIssue = false): AccountState {
+  if (!error) return trashIssue ? "partiel" : "ok";
   return done > 0 ? "partiel" : "échec";
 }
 

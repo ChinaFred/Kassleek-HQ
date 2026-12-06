@@ -1,6 +1,7 @@
 /**
  * Déploiement des IA par HQ (ADR-003), étape 1 : aperçu à blanc. Lit un commit du dépôt d'IA de l'appelant et, pour chacun
- * de ses comptes Leek Wars, compare `src/**\/*.ts` aux IA du site. Aucune écriture, ni sur Leek Wars ni dans le dépôt.
+ * de ses comptes Leek Wars, compare `src/**\/*.ts` aux IA du site, et liste ce que la corbeille ferait (IA et dossiers
+ * absents du dépôt, IA gardées parce qu'un poireau les joue). Aucune écriture, ni sur Leek Wars ni dans le dépôt.
  * Logique de comparaison reprise de `scripts/deploy/` du dépôt d'IA (`planDeployment`, `getLocalAis`), cas partagés dans
  * `functions/test/fixtures/deploy-plan.json`.
  */
@@ -12,6 +13,8 @@ import { ACCOUNTS_KEY } from "./crypto";
 import { LEEKWARS_GITHUB_TOKEN, Repo, enc, gh, quota, requireRepo, strategy } from "./github";
 import { lwAuth } from "./session";
 import { toHttps } from "./fights";
+import { lwGet } from "./leekwars";
+import { accountTrash, leekAis, type Trash } from "./deployTrash";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Fonctions pures (testées par test/hqDeploy.test.js)
@@ -35,16 +38,19 @@ const depth = (path: string) => path.split("/").length - 1;
 
 /** Longueur maximale d'un segment de chemin d'IA (dossier ou nom). */
 export const MAX_SEGMENT = 100;
+/** Longueur maximale d'un chemin d'IA entier. */
+export const MAX_PATH = 500;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
  * Chemin d'IA validé : ni vide, ni `.`, ni `..`, `\` ramené à `/` (`normalizeAiPath`). HQ refuse en plus les caractères
- * de contrôle et tout segment de plus de `MAX_SEGMENT` caractères. Chemin cité échappé (JSON) dans l'erreur.
+ * de contrôle, tout segment de plus de `MAX_SEGMENT` caractères et tout chemin de plus de `MAX_PATH` caractères. Chemin
+ * cité échappé (JSON) dans l'erreur.
  */
 export function normalizeAiPath(path: unknown): string {
   const normalized = String(path).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const parts = normalized.split("/");
-  if (!normalized || CONTROL.test(normalized) || parts.some((p) => p === "" || p === "." || p === ".." || p.length > MAX_SEGMENT)) {
+  if (!normalized || normalized.length > MAX_PATH || CONTROL.test(normalized) || parts.some((p) => p === "" || p === "." || p === ".." || p.length > MAX_SEGMENT)) {
     throw new Error(`Chemin d'IA invalide : ${JSON.stringify(String(path).slice(0, 200))}`);
   }
   return parts.join("/");
@@ -267,9 +273,15 @@ export async function readBlobs(r: Repo, files: LocalFile[], deadline: number): 
   return code;
 }
 
-/** Arborescence du site d'un compte, puis code de chaque IA déjà présente (`ai/read`, débit de `lwSend`). */
-export async function readAccount(farmerId: number, local: Local, deadline: number): Promise<{ remote: Remote; remoteCode: Record<string, string> }> {
-  const remote = remoteTree(await lwAuth(farmerId, "GET", "ai/get-farmer-tree"));
+/**
+ * Arborescence du site d'un compte, puis code de chaque IA déjà présente (`ai/read`, débit de `lwSend`). `treeLeekAis` :
+ * champ `leek_ais` de la réponse (poireau -> chemin de son IA), tel quel ; `undefined` s'il est absent.
+ */
+export async function readAccount(
+  farmerId: number, local: Local, deadline: number,
+): Promise<{ remote: Remote; remoteCode: Record<string, string>; treeLeekAis: unknown }> {
+  const raw = await lwAuth(farmerId, "GET", "ai/get-farmer-tree");
+  const remote = remoteTree(raw);
   const remoteCode: Record<string, string> = {};
   for (const path of toRead(local, remote)) {
     if (Date.now() > deadline) throw new Error("Temps écoulé : lecture des IA de ce compte incomplète, relance plus tard.");
@@ -277,13 +289,49 @@ export async function readAccount(farmerId: number, local: Local, deadline: numb
     if (typeof ai?.code !== "string") throw new Error(`IA ${path} illisible (${ai?.error ?? "réponse inattendue"}).`);
     remoteCode[path] = ai.code;
   }
-  return { remote, remoteCode };
+  return { remote, remoteCode, treeLeekAis: raw?.leek_ais };
 }
 
-/** Plan d'un compte : ce que `readAccount` lit, comparé au code du dépôt. */
-async function previewAccount(farmerId: number, local: Local, code: Record<string, string>, deadline: number): Promise<Plan> {
-  const { remote, remoteCode } = await readAccount(farmerId, local, deadline);
-  return planOf(local, code, remote, remoteCode);
+/**
+ * IA jouée par chaque poireau du compte, lue au moment de l'appel : `farmer/get/{id}` (API publique), champ
+ * `leeks[id].ai_path`, plus `leek_ais` de `ai/get-farmer-tree` s'il est présent. Réponse illisible : erreur.
+ */
+export async function readLeekAis(farmerId: number, treeLeekAis: unknown) {
+  const res = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`);
+  if (Number(res?.farmer?.id) !== farmerId) throw new Error("Fiche du compte illisible : aucune IA n'est mise à la corbeille.");
+  return leekAis(res.farmer, treeLeekAis);
+}
+
+/**
+ * Corbeille d'un compte d'après son plan (`accountTrash`) : IA du site absentes du dépôt, sauf celles des poireaux et
+ * ce qu'elles incluent ou importent de proche en proche (code du dépôt en mémoire, code du site lu par `ai/read`) ;
+ * dossiers vidés. Lecture impossible : erreur, aucune suppression.
+ */
+export async function trashOfAccount(
+  farmerId: number, plan: Plan, remote: Remote, local: Local, localCode: Record<string, string>, treeLeekAis: unknown,
+): Promise<Trash> {
+  return accountTrash({
+    plan, remote, local, localCode, used: await readLeekAis(farmerId, treeLeekAis),
+    readSite: async (path) => {
+      const ai = await lwAuth(farmerId, "POST", "ai/read", { path });
+      if (typeof ai?.code !== "string") throw new Error(ai?.error ?? "réponse inattendue");
+      return ai.code;
+    },
+  });
+}
+
+/** Plan d'un compte (ce que `readAccount` lit, comparé au code du dépôt) et ce que la corbeille ferait. */
+async function previewAccount(farmerId: number, local: Local, code: Record<string, string>, deadline: number) {
+  const { remote, remoteCode, treeLeekAis } = await readAccount(farmerId, local, deadline);
+  const plan = planOf(local, code, remote, remoteCode);
+  let corbeille: Trash | { erreur: string };
+  try {
+    corbeille = await trashOfAccount(farmerId, plan, remote, local, code, treeLeekAis);
+  } catch (e: any) {
+    console.error(`Aperçu du déploiement : corbeille du compte ${farmerId} illisible`, e?.message ?? e);
+    corbeille = { erreur: toHttps(e).message };
+  }
+  return { ...plan, corbeille };
 }
 
 /** Dernier commit touchant `src/` jusqu'à `sha` : celui que `DEPLOYED.ts` décrit (`readGitState` de publications.mjs). */

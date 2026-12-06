@@ -167,7 +167,22 @@ export function decodeSource(bytes: Uint8Array, path: string): string {
   return text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
 }
 
-export type Checks = { etat: "vert" | "rouge" | "en_cours" | "aucun" | "illisible"; total: number; echecs: string[]; enCours: string[]; message?: string };
+export type Checks = {
+  etat: "vert" | "rouge" | "en_cours" | "aucun" | "illisible"; total: number; echecs: string[]; enCours: string[]; message?: string;
+  /** Commit dont les checks sont repris (commit sans checks qui ne change que des données, voir `dataOnly`). */
+  de?: string;
+};
+
+/**
+ * Vrai si les fichiers changés n'ont aucun effet sur le code ni sur les tests : `data/`, `docs/`, ou un `.md`.
+ * Cas typique : le commit `publications.json` poussé par un workflow, que GitHub ne fait pas tester.
+ */
+export function dataOnly(files: string[]): boolean {
+  return files.length > 0 && files.every((f) => /^(data|docs)\//.test(f) || (/\.md$/i.test(f) && !f.startsWith("src/")));
+}
+
+/** Nombre de commits remontés au plus pour trouver un ancêtre testé. */
+const CHECKS_LOOKBACK = 10;
 
 const FAILED = new Set(["failure", "timed_out", "cancelled", "action_required", "startup_failure", "stale"]);
 
@@ -211,6 +226,27 @@ async function readChecks(r: Repo, sha: string): Promise<Checks> {
       message: "Le jeton GitHub ne lit pas les checks : ajoute les permissions Checks et Commit statuses en lecture (voir l'aide).",
     };
   }
+}
+
+/**
+ * Checks du commit ; s'il n'en a aucun, ceux de son plus proche ancêtre testé, à condition que les commits entre les
+ * deux ne changent que des données (`dataOnly`). Sinon « aucun ».
+ */
+async function checksOrTestedAncestor(r: Repo, sha: string): Promise<Checks> {
+  const own = await readChecks(r, sha);
+  if (own.etat !== "aucun") return own;
+  const history = await gh<any[]>(r, `/commits?sha=${sha}&per_page=${CHECKS_LOOKBACK + 1}`);
+  for (const c of history.slice(1)) {
+    const ancestor = String(c?.sha ?? "");
+    if (!/^[0-9a-f]{40}$/.test(ancestor)) break;
+    const checks = await readChecks(r, ancestor);
+    if (checks.etat === "aucun") continue;
+    const cmp = await gh(r, `/compare/${ancestor}...${sha}`);
+    const files = ((cmp.files ?? []) as any[]).map((f) => String(f?.filename ?? ""));
+    if (cmp.files?.length >= 300 || !dataOnly(files)) return own;
+    return { ...checks, de: ancestor.slice(0, 7) };
+  }
+  return own;
 }
 
 /** Code de chaque IA du dépôt, par chemin d'IA : un blob lu une fois, `BLOB_PARALLEL` requêtes à la fois. */
@@ -278,7 +314,7 @@ export async function readCommit(r: Repo, asked: string | null): Promise<CommitI
     : null;
   const titre = src ? strategy(src.message) : null;
   const sujet = String(commit.commit?.message ?? "").split("\n")[0];
-  const checks = await readChecks(r, sha);
+  const checks = await checksOrTestedAncestor(r, sha);
   let refus: string | null = null;
   // Le commit doit être la tête de la branche par défaut ou un de ses ancêtres.
   if (asked !== null) {

@@ -447,6 +447,8 @@ class _Apercu extends StatelessWidget {
                 child: Text(
                   [
                     '${checks['total']} check(s)',
+                    if (checks['de'] case final String de)
+                      'repris de $de (les commits suivants ne changent que des données)',
                     ...noms,
                     if (checks['message'] case final String m) m,
                   ].join(' · '),

@@ -432,3 +432,4 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
     dépôt d'IA du 2026-12-06), rejoués par `test/deployRelease.test.js`.
   - Console Google : API Cloud Tasks activée par le workflow Firebase ; le compte de service des Functions doit pouvoir
     mettre en file (rôle Cloud Tasks Enqueuer) et agir en tant que lui-même (Service Account User).
+- 2026-12-06 : un commit sans checks qui ne change que `data/`, `docs/` ou des `.md` (ex. `publications.json` poussé par un workflow, que GitHub ne fait pas tester) reprend les checks de son plus proche ancêtre testé (10 commits au plus, `dataOnly` dans `hqDeploy.ts`).

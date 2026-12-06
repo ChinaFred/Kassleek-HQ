@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
-const { localSources, remoteTree, toRead, planOf, decodeSource, checksState, checkSizes, LIMITS } = require("../lib/hqDeploy.js");
+const { localSources, remoteTree, toRead, planOf, decodeSource, checksState, checkSizes, LIMITS, dataOnly } = require("../lib/hqDeploy.js");
 
 // Cas de comparaison dépôt / site, alignés sur scripts/deploy/ du dépôt d'IA (ADR-003).
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/deploy-plan.json"), "utf8"));
@@ -91,4 +91,14 @@ test("localSources : archive _oldLeekScript exclue quelle que soit la casse", ()
   assert.deepStrictEqual(local.folders, []);
   // Seule l'archive à la racine de src/ est exclue, comme scripts/deploy/sources.mjs.
   assert.deepStrictEqual(local.files.map((f) => f.path), ["x/_oldLeekScript/c.ts"]);
+});
+
+test("dataOnly : un commit de données reprend les checks de son ancêtre testé, pas un commit de code", () => {
+  assert.strictEqual(dataOnly(["data/publications.json"]), true);
+  assert.strictEqual(dataOnly(["docs/strategies.md", "ChangeLog.md"]), true);
+  assert.strictEqual(dataOnly(["data/publications.json", "src/Main.ts"]), false);
+  assert.strictEqual(dataOnly(["package.json"]), false);
+  assert.strictEqual(dataOnly(["tests/x.test.mjs"]), false);
+  assert.strictEqual(dataOnly(["src/README.md"]), false);
+  assert.strictEqual(dataOnly([]), false);
 });

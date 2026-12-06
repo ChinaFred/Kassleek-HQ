@@ -8,6 +8,7 @@ import { requireMember, ownedDoc } from "./access";
 import { loadCostOf, safeIndicators } from "./analysis";
 import type { CostOf } from "./indicators";
 import { saveFightRaw } from "./rawStore";
+import { fightVersion, publicationsOf, Publication } from "./archive";
 
 
 /** Erreur lisible pour l'app : refus de Leek Wars traduit, compte sans identifiants, panne. Partagé avec les combats de test. */
@@ -185,6 +186,10 @@ export const refreshFights = onCall(async (req) => {
   const ourFarmers = new Set(mine.docs.map((d) => d.get("farmerId") as number));
   let done = 0;
   let costOf: CostOf | null = null;
+  // Version du combat dès sa fin : la dernière publication du compte avant le combat ; l'archivage la confirme ensuite
+  // par la ligne « Version : » du journal (repairVersions revoit les versions tirées d'une publication pendant 2 jours).
+  const names = new Map(mine.docs.map((d) => [Number(d.get("farmerId")), String(d.get("name") ?? "")]));
+  let pubs: Publication[] | null = null;
   for (const doc of pending.docs) {
     try {
       const f = await lwGet<any>(`fight/get/${doc.id}`);
@@ -198,7 +203,18 @@ export const refreshFights = onCall(async (req) => {
       } catch (e: any) {
         console.error(`Combat ${doc.id} : catalogue des coûts illisible`, e?.message ?? e);
       }
-      await doc.ref.set({ ...summary, indicators, status: "done", doneAt: FieldValue.serverTimestamp() }, { merge: true });
+      let aiVersion = null;
+      if (!doc.get("aiVersion")) {
+        try {
+          pubs ??= await publicationsOf(uid);
+          aiVersion = fightVersion(null, pubs, names.get(Number(doc.get("farmerId"))) ?? "", Number(f.date ?? 0));
+        } catch (e: any) {
+          console.error(`Combat ${doc.id} : publications illisibles`, e?.message ?? e);
+        }
+      }
+      await doc.ref.set({
+        ...summary, indicators, status: "done", doneAt: FieldValue.serverTimestamp(), ...(aiVersion ? { aiVersion } : {}),
+      }, { merge: true });
       // Détail complet rangé pour l'export et les analyses ; le journal de l'IA l'est à la première analyse du combat.
       await saveFightRaw(f, "app").catch((e) => console.error(`Combat ${doc.id} : détail non rangé`, e?.message ?? e));
       done++;

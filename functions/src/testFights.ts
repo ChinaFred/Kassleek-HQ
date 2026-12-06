@@ -52,7 +52,13 @@ export const TEST_AI_RE = /^Tests\/[A-Za-z0-9_-]{1,60}\.ts$/;
 
 /** `ai` : IA de test jouée par nos poireaux à la place de la leur (null : leur IA). */
 /** `botAi` : niveau d'IA du site, ou IA de test du dépôt (`Tests/<nom>.ts`) que jouent les robots. */
-export type TestOptions = { bot: number | null; botAi: BotAi | string; seed: number | null; ai: string | null };
+/** `opponent` : en solo, un de nos poireaux (même compte) comme adversaire, à la place des robots ; il joue `botAi` si c'est
+ * une IA de test, sinon sa propre IA. */
+export type TestOptions = {
+  bot: number | null; botAi: BotAi | string; seed: number | null; ai: string | null; opponent: number | null;
+  /** Nom de l'adversaire, pour l'affichage (posé à la création de la série). */
+  opponentName?: string;
+};
 
 /** IA des robots, validée : une IA de test du dépôt telle quelle, sinon un niveau du site (Lambda par défaut). */
 export const robotAiOf = (v: unknown): BotAi | string => (typeof v === "string" && TEST_AI_RE.test(v) ? v : botAiOf(v));
@@ -76,7 +82,13 @@ export function testOptions(kind: Kind, data: any): TestOptions {
   }
   const ai = data?.ai == null ? null : String(data.ai);
   if (ai != null && !TEST_AI_RE.test(ai)) throw new HttpsError("invalid-argument", "IA de test inconnue.");
-  return { bot, botAi: robotAiOf(data?.botAi), seed, ai };
+  const opponent = data?.opponent == null ? null : Number(data.opponent);
+  if (opponent != null && (kind !== "solo" || bot != null || !Number.isInteger(opponent) || opponent <= 0)) {
+    throw new HttpsError("invalid-argument", "Adversaire inconnu.");
+  }
+  // Adversaire de nos poireaux : sa propre IA, ou une IA de test (les niveaux du site ne valent que pour les robots).
+  const botAi = opponent != null && !TEST_AI_RE.test(String(data?.botAi ?? "")) ? "lambda" : robotAiOf(data?.botAi);
+  return { bot, botAi, seed, ai, opponent };
 }
 
 /**
@@ -173,6 +185,14 @@ export const startTestSeries = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =
   const busy = await deployingMessage(t.farmerId);
   if (busy) throw new HttpsError("failed-precondition", busy);
   const options = testOptions(t.kind, req.data);
+  if (options.opponent != null) {
+    // Adversaire : un autre poireau de l'appelant, du même compte que le poireau testé.
+    const o = (await getFirestore().doc(`leeks/${options.opponent}`).get()).data();
+    if (!o || o.ownerUid !== uid || Number(o.farmerId) !== t.farmerId || Number(o.id) === Number(t.leek?.id)) {
+      throw new HttpsError("invalid-argument", "L'adversaire doit être un autre poireau du même compte.");
+    }
+    options.opponentName = String(o.name ?? options.opponent);
+  }
   const count = Math.min(MAX_COUNT, Math.max(1, Math.floor(Number(req.data?.count)) || 1));
   const db = getFirestore();
   const ref = db.collection("testSeries").doc();
@@ -302,6 +322,18 @@ async function playSeries(ref: DocumentReference, s: any) {
     const ai = s.options?.ai;
     const ours = (await oursOf(s)).map((l) => (typeof ai === "string" && TEST_AI_RE.test(ai) ? { ...l, ai } : l));
     const scenario = await prepareScenario(s, ours);
+    // Adversaire choisi parmi nos poireaux : ajouté une fois au camp d'en face, avec sa propre IA ou une IA de test.
+    let opponent: Ours | null = null;
+    if (Number.isInteger(s.options?.opponent)) {
+      const own = (await getFirestore().doc(`leeks/${s.options.opponent}`).get()).data();
+      if (!own || own.ownerUid !== s.ownerUid || Number(own.farmerId) !== f) throw new HttpsError("not-found", "Adversaire inconnu.");
+      const r = await lwGet<any>(`leek/get/${own.id}`);
+      const testAi = typeof s.options?.botAi === "string" && TEST_AI_RE.test(s.options.botAi) ? s.options.botAi : null;
+      const ai = testAi ?? aiPath(r?.ai ?? r?.leek?.ai);
+      if (!ai) throw new HttpsError("failed-precondition", `Aucune IA sur ${own.name} : déploie une IA ou choisis une IA de test.`);
+      opponent = { id: Number(own.id), name: String(own.name), ai };
+      await lwAuth(f, "POST", "test-scenario/add-leek", { scenario_id: scenario, leek: opponent.id, team: 1, ai: opponent.ai });
+    }
     const botAi = robotAiPath(s.options?.botAi);
     let costOf: CostOf | null = null;
     let texts: [Record<string, string>, Record<string, string>] | null = null;
@@ -317,7 +349,7 @@ async function playSeries(ref: DocumentReference, s: any) {
         await ref.update({ ...tally, aiVersion, status: "stopped", stoppedBy: busy, endedAt: FieldValue.serverTimestamp() });
         return;
       }
-      const next = botsFor(kind, ours.length, s.options?.bot ?? null, i);
+      const next = opponent ? [] : botsFor(kind, ours.length, s.options?.bot ?? null, i);
       if (next.join() !== bots.join()) {
         for (const b of bots) await lwAuth(f, "DELETE", "test-scenario/delete-leek", { scenario_id: scenario, leek: b });
         for (const b of next) await lwAuth(f, "POST", "test-scenario/add-leek", { scenario_id: scenario, leek: b, team: 1, ai: botAi });
@@ -334,11 +366,15 @@ async function playSeries(ref: DocumentReference, s: any) {
         console.error(`Combat de test ${fightId} : journal de l'IA illisible`, e?.message ?? e);
       }
       const summary = summarizeFight(fight, ourFarmers);
-      const names = summary.usNames.length ? summary.usNames : ours.map((l) => l.name);
+      // Contre un de nos poireaux, les deux camps sont à nous : « nous » = le camp testé seulement.
+      const names = opponent ? ours.map((l) => l.name) : summary.usNames.length ? summary.usNames : ours.map((l) => l.name);
       costOf ??= await loadCostOf();
       const indicators = safeIndicators(fight, names, costOf);
       if (logs) texts ??= await reportTexts();
       const report = logs ? fightReport(fight, logs, names, ...texts!) : null;
+      // Journal et indicateurs de l'adversaire quand c'est un de nos poireaux (Leek Wars rend les journaux des deux camps).
+      const opponentReport = opponent && logs ? fightReport(fight, logs, [opponent.name], ...texts!) : null;
+      const opponentIndicators = opponent ? safeIndicators(fight, [opponent.name], costOf) : null;
       const version = fightVersion(logs, [], "", 0);
       const outcome = outcomeOf(fight.winner, report, opsPerTurnOf(fight, names, indicators));
       const raw = await saveTestRaw(fight, logs, { ownerUid: s.ownerUid, farmerId: f, seriesId: ref.id, aiVersion: version }, "test-hq");
@@ -346,6 +382,8 @@ async function playSeries(ref: DocumentReference, s: any) {
         ...(raw ? { raw } : {}),
         ...summary, usNames: names, result: outcome.result, indicators, opsPerTurn: outcome.opsPerTurn,
         ...(report ? { fightReport: report } : { fightReportError: "Journal de l'IA illisible au moment du combat." }),
+        ...(opponent ? { opponent: { id: opponent.id, name: opponent.name, ai: opponent.ai }, opponentIndicators } : {}),
+        ...(opponentReport ? { opponentReport } : {}),
         ownerUid: s.ownerUid, farmerId: f, seriesId: ref.id, index: i + 1, bots, test: true, status: "done", aiVersion: version,
         doneAt: FieldValue.serverTimestamp(),
       });

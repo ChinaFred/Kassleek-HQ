@@ -183,6 +183,13 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   const d = await ref.get();
   if (!d.exists || d.get("ownerUid") !== uid) throw new HttpsError("not-found", "Combat inconnu.");
   if (d.get("status") !== "done") throw new HttpsError("failed-precondition", "Combat pas encore terminé.");
+  // Combat de test contre un de nos poireaux : le camp adverse a son propre journal, rangé au combat.
+  if (test && req.data?.side === "opponent") {
+    if (!d.get("opponent")) throw new HttpsError("not-found", "Ce combat n'a pas d'adversaire parmi tes poireaux.");
+    return d.get("opponentReport")
+      ? { indicators: d.get("opponentIndicators") ?? null, report: d.get("opponentReport") }
+      : { indicators: d.get("opponentIndicators") ?? null, report: null, logsError: "Journal de l'adversaire illisible au moment du combat." };
+  }
   const stored = storedIndicators(d);
   const storedReport = d.get("fightReport");
   if (stored && storedReport?.version === REPORT_VERSION) return { indicators: stored, report: storedReport };

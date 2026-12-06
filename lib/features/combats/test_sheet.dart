@@ -1,4 +1,7 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../core/access.dart';
 
 import '../../core/server.dart';
 import 'test_series_page.dart';
@@ -82,12 +85,38 @@ class _TestSheetState extends State<TestSheet> {
   /// IA de test du dépôt d'IA (`testAis`) ; null pendant la lecture, vide si aucune ou illisible.
   List<Map>? _ais;
 
+  /// En solo : un autre de nos poireaux du même compte comme adversaire (id), à la place des robots.
+  int? _opponent;
+
+  /// Poireaux du même compte que le poireau testé (adversaires possibles), lus dans Firestore.
+  List<Map<String, dynamic>> _candidats = const [];
+
   bool get _solo => widget.target['kind'] == 'solo';
 
   @override
   void initState() {
     super.initState();
     _chargerIas();
+    if (_solo) _chargerCandidats();
+  }
+
+  Future<void> _chargerCandidats() async {
+    try {
+      final id = widget.target['leekId'];
+      final moi = (await FirebaseFirestore.instance.doc('leeks/$id').get())
+          .data();
+      if (moi == null) return;
+      final docs = (await mine(
+        'leeks',
+      ).where('farmerId', isEqualTo: moi['farmerId']).get()).docs;
+      final autres = [
+        for (final d in docs)
+          if (d.data()['id'] != moi['id']) d.data(),
+      ]..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
+      if (mounted) setState(() => _candidats = autres);
+    } catch (e) {
+      debugPrint('Poireaux du compte illisibles : $e');
+    }
   }
 
   Future<void> _chargerIas() async {
@@ -122,7 +151,8 @@ class _TestSheetState extends State<TestSheet> {
       final id = await lancerSerie({
         ...widget.target,
         'count': _count,
-        'bot': _solo ? _bot : null,
+        'bot': _solo && _opponent == null ? _bot : null,
+        'opponent': _opponent,
         'botAi': _botAi,
         'seed': _fixedSeed ? _seedValue : null,
         'ai': _ai,
@@ -185,19 +215,53 @@ class _TestSheetState extends State<TestSheet> {
                 children: [
                   ChoiceChip(
                     label: const Text('Tous, à tour de rôle'),
-                    selected: _bot == null,
-                    onSelected: (_) => setState(() => _bot = null),
+                    selected: _opponent == null && _bot == null,
+                    onSelected: (_) => setState(() {
+                      _bot = null;
+                      _opponent = null;
+                    }),
                   ),
                   for (final r in robots.entries)
                     ChoiceChip(
                       label: Text(r.value),
-                      selected: _bot == r.key,
-                      onSelected: (_) => setState(() => _bot = r.key),
+                      selected: _opponent == null && _bot == r.key,
+                      onSelected: (_) => setState(() {
+                        _bot = r.key;
+                        _opponent = null;
+                      }),
+                    ),
+                  if (_candidats.isNotEmpty)
+                    ChoiceChip(
+                      label: const Text('Un de mes poireaux'),
+                      selected: _opponent != null,
+                      onSelected: (_) => setState(() {
+                        _opponent = _candidats.first['id'] as int;
+                        _bot = null;
+                        // Contre un de nos poireaux : sa propre IA, ou une IA de test (pas un niveau du site).
+                        if (!_botAi.startsWith('Tests/')) _botAi = 'lambda';
+                      }),
                     ),
                 ],
               )
             else
               const Text('Robots tirés au hasard, autant que tes poireaux.'),
+            if (_opponent != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: DropdownButtonFormField<int>(
+                  initialValue: _opponent,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Adversaire'),
+                  onChanged: (v) => setState(() => _opponent = v),
+                  items: [
+                    for (final l in _candidats)
+                      DropdownMenuItem(
+                        value: l['id'] as int,
+                        child: Text('${l['name']} · niv. ${l['level']}'),
+                      ),
+                  ],
+                ),
+              ),
             titre('Combien'),
             Wrap(
               spacing: 8,
@@ -240,17 +304,26 @@ class _TestSheetState extends State<TestSheet> {
                           : 'Le poireau joue l\'IA qui lui est assignée sur Leek Wars.')
                     : '${docIa(_ai)} Le temps du test seulement : son IA en classé ne change pas.',
               ),
-              titre('IA des robots'),
+              titre(
+                _opponent != null ? 'IA de l\'adversaire' : 'IA des robots',
+              ),
               DropdownButtonFormField<String>(
+                key: ValueKey(_opponent != null),
                 initialValue: _botAi,
                 isExpanded: true,
                 onChanged: (v) => setState(() => _botAi = v ?? 'lambda'),
                 items: [
-                  for (final e in botAiLabels.entries)
-                    DropdownMenuItem(
-                      value: e.key,
-                      child: Text('Leek Wars · ${e.value}'),
-                    ),
+                  if (_opponent != null)
+                    const DropdownMenuItem(
+                      value: 'lambda',
+                      child: Text('Son IA (celle des combats classés)'),
+                    )
+                  else
+                    for (final e in botAiLabels.entries)
+                      DropdownMenuItem(
+                        value: e.key,
+                        child: Text('Leek Wars · ${e.value}'),
+                      ),
                   for (final a in _ais!)
                     DropdownMenuItem(
                       value: a['path'] as String,
@@ -262,7 +335,11 @@ class _TestSheetState extends State<TestSheet> {
                 ],
               ),
               aide(
-                _botAi.startsWith('Tests/')
+                _opponent != null
+                    ? (_botAi.startsWith('Tests/')
+                          ? '${docIa(_botAi)} L\'adversaire joue cette IA de test ; tu auras les journaux des deux camps.'
+                          : 'L\'adversaire joue son IA ; tu auras les journaux des deux camps.')
+                    : _botAi.startsWith('Tests/')
                     ? '${docIa(_botAi)} Les robots jouent ton IA de test.'
                     : 'IA du site, du plus simple (Lambda) au plus fort (Expert).',
               ),

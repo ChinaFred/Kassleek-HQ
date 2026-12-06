@@ -125,6 +125,7 @@ Map<String, dynamic> memeSerie(Map s, int count) {
     'botAi': o['botAi'],
     'seed': o['seed'],
     'ai': o['ai'],
+    'opponent': o['opponent'],
   };
 }
 
@@ -228,7 +229,9 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
     final o = (s['options'] as Map?) ?? {};
     final count = (s['count'] as num?)?.toInt() ?? 0;
     final played = (s['played'] as num?)?.toInt() ?? 0;
-    final adversaire = s['kind'] == 'solo'
+    final adversaire = o['opponent'] != null
+        ? 'Contre ton poireau ${o['opponentName'] ?? o['opponent']}'
+        : s['kind'] == 'solo'
         ? (o['bot'] == null
               ? 'Robots à tour de rôle'
               : 'Robot ${robots[o['bot']] ?? o['bot']}')
@@ -258,7 +261,9 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
                 adversaire,
                 if (o['ai'] is String)
                   'IA de test ${nomIaTest(o['ai'] as String)}',
-                'IA des robots ${nomIaRobots(o['botAi'])}',
+                o['opponent'] != null
+                    ? 'IA de l\'adversaire : ${o['botAi'] is String && (o['botAi'] as String).startsWith('Tests/') ? 'test ${nomIaTest(o['botAi'] as String)}' : 'la sienne'}'
+                    : 'IA des robots ${nomIaRobots(o['botAi'])}',
                 o['seed'] == null ? 'graine au hasard' : 'graine ${o['seed']}',
                 if (created != null)
                   '${two(created.day)}/${two(created.month)} ${two(created.hour)}h${two(created.minute)}',
@@ -367,19 +372,54 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final f in fights)
-            FightTile(
-              f,
-              onTap: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => ValueListenableBuilder(
-                    valueListenable: catalog,
-                    builder: (_, cat, _) => AnalyseCombatPage(f, catalog: cat),
-                  ),
-                ),
-              ),
-            ),
+            FightTile(f, onTap: () => _ouvrirAnalyse(context, f)),
         ],
       );
     },
+  );
+}
+
+/// Ouvre l'analyse d'un combat de test ; contre un de nos poireaux, demande d'abord quel camp analyser (les deux
+/// journaux sont rangés).
+Future<void> _ouvrirAnalyse(BuildContext context, Map f) async {
+  final adversaire = f['opponent'] as Map?;
+  var cote = false;
+  if (adversaire != null) {
+    final nous = ((f['usNames'] as List?) ?? const []).join(', ');
+    final choix = await showModalBottomSheet<bool>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: Text('Journal de $nous'),
+              subtitle: const Text('Le poireau testé'),
+              onTap: () => Navigator.pop(ctx, false),
+            ),
+            ListTile(
+              leading: const Icon(Icons.person),
+              title: Text('Journal de ${adversaire['name']}'),
+              subtitle: const Text('L\'adversaire'),
+              onTap: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (choix == null) return;
+    cote = choix;
+  }
+  if (!context.mounted) return;
+  Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => ValueListenableBuilder(
+        valueListenable: catalog,
+        builder: (_, cat, _) =>
+            AnalyseCombatPage(f, catalog: cat, adversaire: cote),
+      ),
+    ),
   );
 }

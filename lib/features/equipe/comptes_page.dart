@@ -272,6 +272,15 @@ class _AccountTile extends StatelessWidget {
                       ),
                     if (account['talent'] != null)
                       TalentPastille(account['talent']),
+                    // Habs du compte (lus avec sa session par la synchro) ; absents sans mot de passe.
+                    if (account['habs'] is num)
+                      Tooltip(
+                        message: 'Habs du compte',
+                        child: Pastille(
+                          '${_milliers((account['habs'] as num).toInt())} habs',
+                          color: LwColors.of(context).gold,
+                        ),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 2),
@@ -438,4 +447,15 @@ class _Inventaire extends StatelessWidget {
       ],
     );
   }
+}
+
+/// « 67 850 » : entier avec une espace fine entre les milliers.
+String _milliers(int n) {
+  final s = n.abs().toString();
+  final b = StringBuffer(n < 0 ? '-' : '');
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) b.write('\u202f');
+    b.write(s[i]);
+  }
+  return b.toString();
 }

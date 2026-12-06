@@ -1,8 +1,9 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { requireMember, ownedDoc } from "./access";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet, lwLogin } from "./leekwars";
-import { lwAuth, LwError, NoCredentials } from "./session";
+import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY, encrypt } from "./crypto";
 import { syncMarket } from "./market";
 
@@ -106,6 +107,8 @@ export async function syncOne(farmerId: number) {
   let habs: number | null = null; // habs du fermier (session), pour l'achat dans l'app (J10)
   // Poireaux vus par leur propriétaire : seuls à porter le capital libre (absent de leek/get public).
   let privateLeeks: Record<string, any> | null = null;
+  // Mot de passe refusé par Leek Wars : la relecture planifiée ne retente pas ce compte (éviter de le faire bloquer).
+  let credentialsRefused = false;
   try {
     const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
     privateLeeks = self.farmer.leeks ?? {};
@@ -114,6 +117,7 @@ export async function syncOne(farmerId: number) {
   } catch (e: any) {
     if (!(e instanceof NoCredentials)) console.error(`Inventaire du fermier ${farmerId} illisible`, e?.message);
     inventoryError = String(e?.message ?? e);
+    credentialsRefused = e instanceof CredentialsRefused;
   }
   for (const id of Object.keys(farmer.leeks ?? {})) {
     const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
@@ -137,7 +141,7 @@ export async function syncOne(farmerId: number) {
   batch.set(ref, {
     name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,
     ...(inventory ? { inventory, habs, inventoryAt: FieldValue.serverTimestamp() } : {}),
-    inventoryError, syncedAt: FieldValue.serverTimestamp(), lastError: null,
+    inventoryError, credentialsRefused, syncedAt: FieldValue.serverTimestamp(), lastError: null,
   }, { merge: true });
   await batch.commit();
   if (inventory) {
@@ -258,3 +262,73 @@ export const spendCapital = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   await syncOne(farmerId);
   return { ok: true };
 });
+
+/** Délai après lequel un compte est relu à l'ouverture de l'app ou d'une fiche (Leek Wars ne prévient pas des changements). */
+export const STALE_MS = 5 * 60 * 1000;
+
+/** Vrai si le compte n'a pas été lu depuis `STALE_MS` (jamais lu : vrai). */
+export function isStale(syncedAt: { toMillis(): number } | null | undefined, now = Date.now()): boolean {
+  return !syncedAt || now - syncedAt.toMillis() >= STALE_MS;
+}
+
+/** Une relecture du compte en cours depuis moins de ce délai bloque une autre relecture (appels simultanés). */
+const SYNC_LOCK_MS = 2 * 60 * 1000;
+
+/** Prend le verrou de relecture du compte ; faux si une relecture est déjà en cours. */
+async function claimSync(ref: FirebaseFirestore.DocumentReference): Promise<boolean> {
+  return getFirestore().runTransaction(async (t) => {
+    const at = Number((await t.get(ref)).get("syncingAt") ?? 0);
+    if (Date.now() - at < SYNC_LOCK_MS) return false;
+    t.set(ref, { syncingAt: Date.now() }, { merge: true });
+    return true;
+  });
+}
+
+/** Relit un compte (un à la fois) ; un échec est rangé sur le compte, jamais levé. */
+async function syncQuietly(ref: FirebaseFirestore.DocumentReference, farmerId: number): Promise<boolean> {
+  if (!(await claimSync(ref))) return false;
+  try {
+    await syncOne(farmerId);
+    return true;
+  } catch (e: any) {
+    console.error(`Synchro du fermier ${farmerId} échouée`, e?.message ?? e);
+    await ref.set({ lastError: String(e?.message ?? e), lastErrorAt: FieldValue.serverTimestamp() }, { merge: true });
+    return false;
+  }
+}
+
+/**
+ * Relit les comptes de l'appelant pas lus depuis 5 minutes (tous, ou celui du poireau `leekId`) : appelé à l'ouverture de
+ * l'app et de la fiche d'un poireau, pour voir un changement fait sur le site de Leek Wars.
+ */
+export const syncIfStale = onCall({ timeoutSeconds: 120, secrets: [ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  const db = getFirestore();
+  // Fiche d'un poireau : son compte seulement (poireau de l'appelant).
+  const leekId = req.data?.leekId == null ? null : Number(req.data.leekId);
+  const leek = leekId != null && Number.isInteger(leekId) ? (await db.doc(`leeks/${leekId}`).get()).data() : null;
+  const only = leek?.ownerUid === uid ? Number(leek.farmerId) : null;
+  if (leekId != null && only == null) return { synced: 0 };
+  const docs = only != null
+    ? [await db.doc(`accounts/${only}`).get()].filter((d) => d.exists && d.get("ownerUid") === uid)
+    : (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs;
+  let synced = 0;
+  for (const d of docs) {
+    if (!isStale(d.get("syncedAt"))) continue;
+    if (await syncQuietly(d.ref, Number(d.get("farmerId") ?? d.id))) synced++;
+  }
+  return { synced };
+});
+
+/** Toutes les 10 minutes : relit tous les comptes suivis, pour que HQ voie les changements faits sur le site. */
+export const syncAllAccounts = onSchedule(
+  { schedule: "every 10 minutes", secrets: [ACCOUNTS_KEY], timeoutSeconds: 300, retryCount: 0 },
+  async () => {
+    const accounts = await getFirestore().collection("accounts").get();
+    for (const d of accounts.docs) {
+      // Sans propriétaire, ou mot de passe refusé : pas de connexion répétée (la synchro manuelle le retente).
+      if (!d.get("ownerUid") || d.get("credentialsRefused") === true) continue;
+      await syncQuietly(d.ref, Number(d.get("farmerId") ?? d.id));
+    }
+  },
+);

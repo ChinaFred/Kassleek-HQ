@@ -34,6 +34,17 @@ class _PoireauPageState extends State<PoireauPage> {
   /// Incrémenté par « Réessayer » : recrée les flux Firestore après une erreur.
   int _essai = 0;
 
+  @override
+  void initState() {
+    super.initState();
+    // Relit le compte du poireau s'il n'a pas été lu depuis 5 min (changement fait sur le site de Leek Wars) ;
+    // la fiche se met à jour d'elle-même par Firestore.
+    callServer('syncIfStale', {'leekId': widget.leekId}).catchError((Object e) {
+      debugPrint('Relecture du compte impossible : $e');
+      return null;
+    });
+  }
+
   void _snack(SnackBar bar) {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(bar);
   }

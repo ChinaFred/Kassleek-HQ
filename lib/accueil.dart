@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'core/server.dart';
 import 'core/theme.dart';
 import 'core/update/release.dart';
 import 'features/combats/combats_page.dart';
@@ -39,6 +40,11 @@ class _AccueilState extends State<Accueil> {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) startUpdateChecks(context);
+    });
+    // Leek Wars ne prévient pas des changements faits sur le site : relecture des comptes pas lus depuis 5 min.
+    callServer('syncIfStale').catchError((Object e) {
+      debugPrint('Relecture des comptes impossible : $e');
+      return null;
     });
   }
 

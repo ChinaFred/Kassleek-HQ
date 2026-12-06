@@ -60,3 +60,35 @@ test("plafonds de taille : nombre d'IA, taille d'une IA, taille totale, taille i
   assert.throws(() => checkSizes(local.files), /IA trop grande/);
   assert.throws(() => checkSizes(Array.from({ length: 2001 }, (_, i) => f(i, 1))), /2001, 2000 au plus/);
 });
+
+test("compte écrit seulement s'il appartient à l'appelant et que son identifiant concorde", () => {
+  const { ownedFarmerId } = require("../lib/hqDeploy.js");
+  assert.strictEqual(ownedFarmerId("42", { ownerUid: "u", farmerId: 42 }, "u"), 42);
+  assert.strictEqual(ownedFarmerId("42", { ownerUid: "v", farmerId: 42 }, "u"), null);
+  assert.strictEqual(ownedFarmerId("42", { ownerUid: "u", farmerId: 43 }, "u"), null);
+  assert.strictEqual(ownedFarmerId("42", { ownerUid: "u", farmerId: "42" }, "u"), null);
+  assert.strictEqual(ownedFarmerId("abc", { ownerUid: "u", farmerId: NaN }, "u"), null);
+  assert.strictEqual(ownedFarmerId("42", undefined, "u"), null);
+});
+
+test("localSources : caractères de contrôle et segment de plus de 100 caractères refusés", () => {
+  const blob = (path) => [{ path, type: "blob", sha: "a", size: 1 }];
+  assert.throws(() => localSources(blob("src/a\u0000b.ts")), /Chemin d'IA invalide/);
+  assert.throws(() => localSources(blob("src/a\nb.ts")), /Chemin d'IA invalide/);
+  assert.throws(() => localSources(blob("src/a\u007fb.ts")), /Chemin d'IA invalide/);
+  assert.throws(() => localSources([{ path: "src/d\u001f", type: "tree" }]), /Chemin d'IA invalide/);
+  assert.throws(() => localSources(blob(`src/${"x".repeat(98)}.ts`)), /Chemin d'IA invalide/);
+  assert.throws(() => localSources([{ path: `src/${"d".repeat(101)}`, type: "tree" }]), /Chemin d'IA invalide/);
+  // 100 caractères tout juste : accepté.
+  assert.deepStrictEqual(localSources(blob(`src/${"x".repeat(97)}.ts`)).files.map((f) => f.path), [`${"x".repeat(97)}.ts`]);
+});
+
+test("localSources : archive _oldLeekScript exclue quelle que soit la casse", () => {
+  const local = localSources([
+    { path: "src/_OldLeekScript", type: "tree" }, { path: "src/_oldleekscript/a.ts", type: "blob", sha: "a", size: 1 },
+    { path: "src/_OLDLEEKSCRIPT/b.ts", type: "blob", sha: "b", size: 1 }, { path: "src/x/_oldLeekScript/c.ts", type: "blob", sha: "c", size: 1 },
+  ]);
+  assert.deepStrictEqual(local.folders, []);
+  // Seule l'archive à la racine de src/ est exclue, comme scripts/deploy/sources.mjs.
+  assert.deepStrictEqual(local.files.map((f) => f.path), ["x/_oldLeekScript/c.ts"]);
+});

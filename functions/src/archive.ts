@@ -207,9 +207,8 @@ export async function archiveAll() {
   const accounts = docs.filter((d) => !d.get("credentialsRefusedAt")).map((d) => d.data() as Account)
     .filter((a) => Number.isInteger(a.farmerId));
   const ours = new Set(docs.map((d) => Number(d.get("farmerId"))));
-  await refreshPublications();
-  const pubs = (await db.collection("publications").get()).docs.map((d) => d.data() as Publication)
-    .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
+  await refreshPublications(adminUid);
+  const pubs = await publicationsOf(adminUid);
   const costOf = await loadCostOf();
   for (const acc of accounts) {
     try {
@@ -266,8 +265,7 @@ export async function catchUpAccount(uid: string, farmerId: number): Promise<Cat
     if (!go) return { archived: 0, pending: false, error: null };
     const owned = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs;
     const ours = new Set(owned.map((d) => Number(d.get("farmerId"))));
-    const pubs = (await db.collection("publications").get()).docs.map((d) => d.data() as Publication)
-      .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
+    const pubs = await publicationsOf(uid);
     const acc = doc.data() as Account;
     const s = await archiveAccount(acc, ours, pubs, await loadCostOf(), CATCH_UP_NEW, Date.now() + CATCH_UP_MS);
     console.log(`Rattrapage ${acc.name} : ${JSON.stringify(s)}`);
@@ -285,7 +283,7 @@ export async function catchUpAccount(uid: string, farmerId: number): Promise<Cat
  * Publications du déploiement (`data/publications.json`, avant `LWGarden/Data/publications.json`, du dépôt d'IA de l'administrateur) copiées dans `publications` avant
  * chaque passage : sans elles, une version publiée depuis le dernier import serait inconnue. Échec journalisé, passage poursuivi.
  */
-async function refreshPublications() {
+async function refreshPublications(adminUid: string) {
   const token = LEEKWARS_GITHUB_TOKEN.value();
   if (!token || token === "absent") return;
   try {
@@ -295,12 +293,28 @@ async function refreshPublications() {
     const ok = raw.filter((p: any) => typeof p?.account === "string" && typeof p?.id === "string" && /^[\w-]{1,60}$/.test(`${p.account}-${p.id}`));
     for (let i = 0; i < ok.length; i += 400) {
       const batch = db.batch();
-      for (const p of ok.slice(i, i + 400)) batch.set(db.doc(`publications/${p.account}-${p.id}`), p, { merge: true });
+      for (const p of ok.slice(i, i + 400)) batch.set(db.doc(`publications/${p.account}-${p.id}`), { ...p, ownerUid: adminUid }, { merge: true });
       await batch.commit();
     }
   } catch (e: any) {
     console.error("Archivage : publications non relues", e?.message ?? e);
   }
+}
+
+/**
+ * Publications de `uid` : les siennes (`ownerUid`, déploiements par HQ et historique importé), plus, pour l'administrateur,
+ * celles copiées de `publications.json` avant que l'archivage ne les rattache. Un fork partage les commits de son modèle :
+ * sans ce filtre, un combat prendrait le numéro de version d'un autre éleveur.
+ */
+export async function publicationsOf(uid: string): Promise<Publication[]> {
+  const db = getFirestore();
+  const adminUid = (await db.doc("config/admin").get()).get("uid");
+  const own = (await db.collection("publications").where("ownerUid", "==", uid).get()).docs;
+  // Anciens documents sans propriétaire, administrateur seul. Firestore ne sait pas chercher un champ absent : la requête
+  // ne trouve que `ownerUid: null` ; `refreshPublications` et `scripts/migrate-owner.js` posent `ownerUid` sur les autres.
+  const legacy = uid === adminUid ? (await db.collection("publications").where("ownerUid", "==", null).get()).docs : [];
+  return [...own, ...legacy].map((d) => d.data() as Publication)
+    .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
 }
 
 /** Combats revus par passage pour corriger leur version (voir `repairVersions`). */

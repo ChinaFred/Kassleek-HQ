@@ -380,7 +380,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Mode par éleveur (`workflow` ou `hq`) ; l'administrateur passe aussi en `hq` après essai. Commit de la branche par
   défaut aux checks verts. Numérotation reprise de `publications.json` pour l'administrateur, à 1 pour un nouvel
   éleveur. Suppression sur confirmation, tous comptes. Affectation manuelle de l'IA d'un poireau.
-- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Étape 1 livrée le 2026-12-05.
+- Étapes : 1 aperçu à blanc · 2 déploiement · 3 retour arrière et suppression · 4 affectation. Étape 1 livrée le 2026-12-05. Étape 2 écrite le 2026-12-06, pas encore essayée sur Leek Wars.
 - Étape 1, aperçu à blanc : onglet Déploiement › « Aperçu du déploiement (sans écriture) ». `previewDeploy`
   (`functions/src/hqDeploy.ts`, 300 s, 10 aperçus par jour, compteur `usage/previewdeploy-{uid}-AAAA-MM-JJ`) lit le commit
   (tête de la branche par défaut, ou `commit` donné : refusé s'il n'est pas sur cette branche, API compare), l'état de ses
@@ -395,3 +395,40 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   20 s sur chaque requête GitHub (`gh`) et Leek Wars (`lwSend`) ; `farmerId` pris dans l'id du document de compte.
 - Charge : dans le format lu par `scripts/deploy/`, `ai/get-farmer-tree` ne donne que des chemins (taille et date non vérifiées), donc un aperçu lit chaque IA présente (`ai/read`),
   soit environ 115 requêtes par compte à 4 par seconde ; d'où le plafond de 10 aperçus par jour.
+- Étape 2, déploiement en mode `hq` (`functions/src/hqDeployRun.ts`, fonctions pures dans `deployRelease.ts`) :
+  - Mode : `users/{uid}.deployMode` (`workflow` par défaut, ou `hq`), changé par `setDeployMode` (refusé pendant un
+    déploiement). En mode `hq`, `deployAIs` refuse, `setGithubRepo` n'exige plus le workflow, `deployStatus` ne lit ni
+    runs ni tags `leek-*` : le dernier déploiement `ok` de HQ tient lieu de tag.
+  - Écran : choix du mode, « Déployer avec HQ » (aperçu du commit de tête, puis confirmation), suivi en direct du
+    déploiement en cours (`deployments/{id}`) compte par compte, journal des 10 derniers (numéro, commit, date, état).
+  - `startDeploy({commit})` (300 s) : mode `hq`, commit sur la branche par défaut et checks au vert, plafonds de taille,
+    un commit de `src/` au moins, 10 comptes au plus. 10 par jour (`usage/hqdeploy-{uid}-AAAA-MM-JJ`, lu avant toute requête
+    GitHub puis recompté en transaction) ; un seul en cours par éleveur
+    (`usage/deployLock-{uid}`, transaction, expiré 20 min après le dernier compte commencé ; un déploiement resté en cours
+    passe en échec au lancement suivant). Crée `deployments/{id}` : `ownerUid`, `commit`, `sha7`, `srcCommit`, `titre`
+    (ligne `Version:` du dernier commit de `src/`, sinon son sujet), `numero`, `hash`, état global et état par compte
+    (`en attente`, `en cours`, `ok`, `partiel`, `échec`, compteurs, erreur).
+  - File Cloud Tasks `deployAccount` (`onTaskDispatched`, `maxConcurrentDispatches: 1`, 900 s, 2 essais) : une tâche par
+    compte, une à la fois pour tout HQ, au débit de `slot()`. Au dernier essai en erreur, le compte passe en `échec`. Choisie plutôt qu'un déclencheur Firestore enchaîné : l'ADR
+    la prévoit, elle sérialise les comptes de tous les éleveurs, et un arrêt brutal est rejoué une fois. Chaque tâche relit
+    le commit sur GitHub par son sha (le code des IA n'entre pas dans Firestore) et vérifie l'empreinte du lancement.
+  - Par compte (`ownerUid` et `farmerId` vérifiés avant toute session) : dossiers absents (`ai-folder/create {path}`), IA
+    absentes (`ai/create {folder, name, version: 4}` puis `ai/write {path, code}`), IA dont le code diffère (`ai/write`),
+    puis `DEPLOYED.ts`, réécrit seulement si sa constante `DEPLOYED_VERSION` change. Aucune suppression. Chemin rendu par
+    `ai/create` différent du chemin demandé : erreur. Refus
+    `rate_limit` : 3 nouveaux essais (2, 4, 8 s). Relancer le même commit n'écrit que ce qui diffère. Pendant l'écriture
+    (`usage/deployAccount-{farmerId}`, gardé entre deux essais, expiré au bout de 33 min), `startFights`, `startTestSeries` et une série en cours refusent de lancer un combat.
+  - Chemins d'IA (aperçu et déploiement) : caractères de contrôle et segment de plus de 100 caractères refusés ;
+    `src/_oldLeekScript/` exclu quelle que soit la casse.
+  - Numéro : `deployCounters/{uid}` (transaction). Un commit de `src/` déjà numéroté garde son numéro, des sources
+    d'empreinte identique (`hashSources` de `publications.mjs`) gardent le dernier, sinon plus grand + 1 ; un nouvel
+    éleveur commence à 1. Administrateur : `data/publications.json` importé au premier déploiement (numéro commun à tous
+    les comptes, comme `nextVersionNumber`), publications rattachées à lui.
+  - Publication par compte qui a changé : `publications/hq-{deploymentId}-{farmerId}`, champs de `publications.json` plus
+    `ownerUid`. L'archivage et l'export ne lisent que les publications de l'éleveur (un fork partage les commits de son
+    modèle) ; celles copiées de `publications.json` portent désormais `ownerUid` de l'administrateur (`refreshPublications`,
+    `migrate-owner.js`), et `publicationsOf` les lit par requête sur `ownerUid`.
+  - Cas de référence : `functions/test/fixtures/deploy-release.json` (sorties de `release.mjs` et `publications.mjs` du
+    dépôt d'IA du 2026-12-06), rejoués par `test/deployRelease.test.js`.
+  - Console Google : API Cloud Tasks activée par le workflow Firebase ; le compte de service des Functions doit pouvoir
+    mettre en file (rôle Cloud Tasks Enqueuer) et agir en tant que lui-même (Service Account User).

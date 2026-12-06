@@ -1,0 +1,159 @@
+{
+ "source": "Sorties de scripts/deploy/release.mjs (buildContent) et publications.mjs (hashSources, nextVersionNumber) du dépôt d'IA, origin/Master du 2026-12-06.",
+ "releases": [
+  {
+   "cas": "ligne Version: et Stratégie:",
+   "state": {
+    "commit": "5b353d5aa1b2c3d4e5f60718293a4b5c6d7e8f90",
+    "subject": "feat(ia): bandage",
+    "message": "feat(ia): bandage\n\nVersion: Introduit la puce Bandage : soigne sous 40 % de PV\nStratégie: soigne plus tôt, 30 % → 40 %\nTests: npm test"
+   },
+   "branch": "Master",
+   "now": 1796000000,
+   "number": 31,
+   "attendu": "// @version:5.8\n// Généré par LWGarden à chaque PUSH : ne pas modifier. Seule la constante DEPLOYED_VERSION est lue par l'IA.\n//\n// Version : 31 (5b353d5) — Introduit la puce Bandage : soigne sous 40 % de PV\n// Déployée le : 2026-11-30 00:53 UTC depuis Master\n// Stratégie : soigne plus tôt, 30 % → 40 %\nexport const DEPLOYED_VERSION = \"31 (5b353d5) — Introduit la puce Bandage : soigne sous 40 % de PV\"\n"
+  },
+  {
+   "cas": "sans ligne Version:, sujet avec espaces multiples",
+   "state": {
+    "commit": "abcdef0123456789abcdef0123456789abcdef01",
+    "subject": "fix:   espaces   \"guillemets\"",
+    "message": "fix:   espaces   \"guillemets\""
+   },
+   "branch": "main",
+   "now": 1796003661,
+   "number": 1,
+   "attendu": "// @version:5.8\n// Généré par LWGarden à chaque PUSH : ne pas modifier. Seule la constante DEPLOYED_VERSION est lue par l'IA.\n//\n// Version : 1 (abcdef0) — fix: espaces \"guillemets\"\n// Déployée le : 2026-11-30 01:54 UTC depuis main\n// Stratégie : non renseignée\nexport const DEPLOYED_VERSION = \"1 (abcdef0) — fix: espaces \\\"guillemets\\\"\"\n"
+  },
+  {
+   "cas": "sans numéro",
+   "state": {
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "subject": "chore: x",
+    "message": "chore: x\n\nversion : minuscule — tiret\nstrategie: sans accent"
+   },
+   "branch": "Master",
+   "now": 0,
+   "number": null,
+   "attendu": "// @version:5.8\n// Généré par LWGarden à chaque PUSH : ne pas modifier. Seule la constante DEPLOYED_VERSION est lue par l'IA.\n//\n// Version : 0123456 — minuscule — tiret\n// Déployée le : 1970-01-01 00:00 UTC depuis Master\n// Stratégie : sans accent\nexport const DEPLOYED_VERSION = \"0123456 — minuscule — tiret\"\n"
+  }
+ ],
+ "hash": {
+  "fichiers": [
+   [
+    "b/c.ts",
+    "x\n"
+   ],
+   [
+    "a.ts",
+    "é\n"
+   ],
+   [
+    "Main.ts",
+    "// m\n"
+   ]
+  ],
+  "attendu": "c3b63a86a4e2fce283b3e179a0018abfd8125de17d2aea929875f2ae76c84003"
+ },
+ "numeros": {
+  "publications": [
+   {
+    "commit": "c1",
+    "number": 4
+   },
+   {
+    "commit": "c2",
+    "number": 7
+   },
+   {
+    "commit": "c1",
+    "number": 4
+   }
+  ],
+  "attendus": [
+   [
+    "c1",
+    4
+   ],
+   [
+    "c3",
+    8
+   ],
+   [
+    "c9",
+    1
+   ]
+  ]
+ },
+ "import": {
+  "publications": [
+   {
+    "id": "aaaaaaa",
+    "account": "Kassbi",
+    "published_at": 100,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "number": 1,
+    "subject": "s1",
+    "message": "s1",
+    "changes": {
+     "created": 1,
+     "updated": 0,
+     "deleted_files": 0,
+     "deleted_folders": 0
+    }
+   },
+   {
+    "id": "aaaaaaa",
+    "account": "Kassbinette",
+    "published_at": 110,
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "number": 1,
+    "subject": "s1",
+    "message": "s1"
+   },
+   {
+    "id": "bbbbbbb",
+    "account": "Kassbi",
+    "published_at": 300,
+    "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "number": 3,
+    "subject": "s3",
+    "message": "s3"
+   },
+   {
+    "id": "ccccccc",
+    "account": "Kassbi",
+    "published_at": 200,
+    "commit": "cccccccccccccccccccccccccccccccccccccccc",
+    "number": 2,
+    "subject": "s2",
+    "message": "s2"
+   },
+   {
+    "id": "nogit-123456",
+    "account": "Kassbi",
+    "published_at": 250,
+    "commit": null,
+    "number": null
+   },
+   {
+    "id": "bad",
+    "account": "Kassbi",
+    "published_at": 260,
+    "commit": "dddddddddddddddddddddddddddddddddddddddd",
+    "number": "4"
+   },
+   "pas un objet"
+  ],
+  "attendu": {
+   "last": 3,
+   "lastHash": null,
+   "lastCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "numbers": {
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": 1,
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": 3,
+    "cccccccccccccccccccccccccccccccccccccccc": 2
+   }
+  }
+ }
+}

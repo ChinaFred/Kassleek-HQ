@@ -56,8 +56,8 @@ jobs:
       - uses: google-github-actions/setup-gcloud@v2
 
       - name: Activer Secret Manager
-        # Cloud Scheduler : archivage planifié des combats (archiveFights).
-        run: gcloud services enable secretmanager.googleapis.com cloudscheduler.googleapis.com --project "$PROJECT_ID"
+        # Cloud Scheduler : archivage planifié des combats (archiveFights). Cloud Tasks : déploiement des IA par HQ (deployAccount).
+        run: gcloud services enable secretmanager.googleapis.com cloudscheduler.googleapis.com cloudtasks.googleapis.com --project "$PROJECT_ID"
 
       - name: Créer la clé de chiffrement des comptes si absente
         # Ne crée la clé que si Secret Manager répond NOT_FOUND. Tout autre échec arrête le job :

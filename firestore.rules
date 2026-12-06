@@ -25,6 +25,9 @@ service cloud.firestore {
     // Combats de test contre les robots : séries et combats, à part des combats classés (fights).
     match /testSeries/{id} { allow read: if mine(); }
     match /testFights/{id} { allow read: if mine(); }
+    // Déploiements des IA par HQ (ADR-003) et versions publiées : écrits par les Functions seules.
+    match /deployments/{id} { allow read: if mine(); }
+    match /publications/{id} { allow read: if mine(); }
     // Fils de recommandations (J9) : le propriétaire lit le fil et ses bulles ; seules les Functions écrivent.
     match /advice/{id} {
       allow read: if mine();

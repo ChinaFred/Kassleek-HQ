@@ -27,17 +27,26 @@ export type Plan = {
 };
 
 const ARCHIVE = "_oldLeekScript";
-const RELEASE_FILE = "DEPLOYED.ts";
+export const RELEASE_FILE = "DEPLOYED.ts";
 
 /** Ordre de `compareCodePoints` (scripts/deploy/sources.mjs) : octets UTF-8. */
 export const compareCodePoints = (a: string, b: string) => Buffer.compare(Buffer.from(a, "utf8"), Buffer.from(b, "utf8"));
 const depth = (path: string) => path.split("/").length - 1;
 
-/** Chemin d'IA validé : ni vide, ni `.`, ni `..`, `\` ramené à `/` (`normalizeAiPath`). */
+/** Longueur maximale d'un segment de chemin d'IA (dossier ou nom). */
+export const MAX_SEGMENT = 100;
+const CONTROL = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Chemin d'IA validé : ni vide, ni `.`, ni `..`, `\` ramené à `/` (`normalizeAiPath`). HQ refuse en plus les caractères
+ * de contrôle et tout segment de plus de `MAX_SEGMENT` caractères. Chemin cité échappé (JSON) dans l'erreur.
+ */
 export function normalizeAiPath(path: unknown): string {
   const normalized = String(path).replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   const parts = normalized.split("/");
-  if (!normalized || parts.some((p) => p === "" || p === "." || p === "..")) throw new Error(`Chemin d'IA invalide : ${String(path).slice(0, 200)}`);
+  if (!normalized || CONTROL.test(normalized) || parts.some((p) => p === "" || p === "." || p === ".." || p.length > MAX_SEGMENT)) {
+    throw new Error(`Chemin d'IA invalide : ${JSON.stringify(String(path).slice(0, 200))}`);
+  }
   return parts.join("/");
 }
 
@@ -58,7 +67,9 @@ export function localSources(entries: TreeEntry[]): Local {
   for (const e of entries) {
     if (typeof e?.path !== "string" || !e.path.startsWith("src/")) continue;
     const rel = e.path.slice(4);
-    if (rel === ARCHIVE || rel.startsWith(`${ARCHIVE}/`)) continue;
+    // Archive exclue quelle que soit la casse (`_oldleekscript/`…).
+    const top = rel.split("/")[0].toLowerCase();
+    if (top === ARCHIVE.toLowerCase()) continue;
     if (e.type === "tree") {
       folders.push(normalizeAiPath(rel));
     } else if (e.type === "blob" && /\.ts$/i.test(rel)) {
@@ -130,6 +141,16 @@ export function planOf(local: Local, code: Record<string, string>, remote: Remot
   return plan;
 }
 
+/**
+ * Identifiant Leek Wars d'un document `accounts/{id}`, pris dans l'id du document (celui des identifiants chiffrés), si le
+ * compte appartient à `uid` et que son champ `farmerId` concorde ; sinon null : le compte n'est ni lu ni écrit.
+ */
+export function ownedFarmerId(id: string, data: any, uid: string): number | null {
+  const farmerId = Number(id);
+  if (data?.ownerUid !== uid || !Number.isInteger(farmerId) || farmerId <= 0 || data?.farmerId !== farmerId) return null;
+  return farmerId;
+}
+
 // Octets que Python refuse en Windows-1252 : l'aperçu échoue plutôt que de comparer un caractère de contrôle.
 const CP1252_UNDEFINED = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
 
@@ -172,7 +193,7 @@ export function checksState(runs: any[], statuses: any[]): Checks {
 // ---------------------------------------------------------------------------------------------------------------------
 // Lecture GitHub et Leek Wars
 
-const SHA_RE = /^[0-9a-f]{7,40}$/i;
+export const SHA_RE = /^[0-9a-f]{7,40}$/i;
 /** Arrêt avant le délai de la Function (300 s) : les comptes restants sont signalés, pas abandonnés sans le dire. */
 const BUDGET_MS = 270_000;
 const BLOB_PARALLEL = 8;
@@ -193,7 +214,7 @@ async function readChecks(r: Repo, sha: string): Promise<Checks> {
 }
 
 /** Code de chaque IA du dépôt, par chemin d'IA : un blob lu une fois, `BLOB_PARALLEL` requêtes à la fois. */
-async function readBlobs(r: Repo, files: LocalFile[], deadline: number): Promise<Record<string, string>> {
+export async function readBlobs(r: Repo, files: LocalFile[], deadline: number): Promise<Record<string, string>> {
   const shas = [...new Set(files.map((f) => f.blob))];
   const bySha = new Map<string, string>();
   for (let i = 0; i < shas.length; i += BLOB_PARALLEL) {
@@ -210,17 +231,77 @@ async function readBlobs(r: Repo, files: LocalFile[], deadline: number): Promise
   return code;
 }
 
-/** Plan d'un compte : arborescence du site, puis code de chaque IA déjà présente (`ai/read`, débit de `lwSend`). */
-async function previewAccount(farmerId: number, local: Local, code: Record<string, string>, deadline: number): Promise<Plan> {
+/** Arborescence du site d'un compte, puis code de chaque IA déjà présente (`ai/read`, débit de `lwSend`). */
+export async function readAccount(farmerId: number, local: Local, deadline: number): Promise<{ remote: Remote; remoteCode: Record<string, string> }> {
   const remote = remoteTree(await lwAuth(farmerId, "GET", "ai/get-farmer-tree"));
   const remoteCode: Record<string, string> = {};
   for (const path of toRead(local, remote)) {
-    if (Date.now() > deadline) throw new Error("Temps écoulé : aperçu de ce compte incomplet, relance-le plus tard.");
+    if (Date.now() > deadline) throw new Error("Temps écoulé : lecture des IA de ce compte incomplète, relance plus tard.");
     const ai = await lwAuth(farmerId, "POST", "ai/read", { path });
     if (typeof ai?.code !== "string") throw new Error(`IA ${path} illisible (${ai?.error ?? "réponse inattendue"}).`);
     remoteCode[path] = ai.code;
   }
+  return { remote, remoteCode };
+}
+
+/** Plan d'un compte : ce que `readAccount` lit, comparé au code du dépôt. */
+async function previewAccount(farmerId: number, local: Local, code: Record<string, string>, deadline: number): Promise<Plan> {
+  const { remote, remoteCode } = await readAccount(farmerId, local, deadline);
   return planOf(local, code, remote, remoteCode);
+}
+
+/** Dernier commit touchant `src/` jusqu'à `sha` : celui que `DEPLOYED.ts` décrit (`readGitState` de publications.mjs). */
+export type SrcCommit = { sha: string; subject: string; message: string; committedAt: number | null };
+
+/** Commit lu sur GitHub : branche par défaut, tête ou commit demandé, dernier commit de `src/`, checks, refus éventuel. */
+export type CommitInfo = {
+  branche: string; commit: string; sha7: string; titre: string | null; sujet: string; src: SrcCommit | null; checks: Checks;
+  refus: string | null; tree: string;
+};
+
+/**
+ * Lit le commit `asked` (sinon la tête de la branche par défaut), le dernier commit de `src/` et l'état des checks.
+ * `refus` : le commit n'est pas la tête de la branche par défaut ni un de ses ancêtres.
+ */
+export async function readCommit(r: Repo, asked: string | null): Promise<CommitInfo> {
+  const branch = String((await gh(r, "")).default_branch);
+  const commit = await gh(r, `/commits/${enc(asked ?? branch)}`);
+  const sha = String(commit.sha);
+  const sha7 = sha.slice(0, 7);
+  const lastSrc = await gh<any[]>(r, `/commits?sha=${sha}&path=src&per_page=1`);
+  const s = lastSrc[0];
+  const src: SrcCommit | null = typeof s?.sha === "string" && typeof s?.commit?.message === "string"
+    ? {
+      sha: s.sha, subject: String(s.commit.message).split("\n")[0].trim(), message: String(s.commit.message).trim(),
+      committedAt: Number.isFinite(Date.parse(s.commit.committer?.date)) ? Math.trunc(Date.parse(s.commit.committer.date) / 1000) : null,
+    }
+    : null;
+  const titre = src ? strategy(src.message) : null;
+  const sujet = String(commit.commit?.message ?? "").split("\n")[0];
+  const checks = await readChecks(r, sha);
+  let refus: string | null = null;
+  // Le commit doit être la tête de la branche par défaut ou un de ses ancêtres.
+  if (asked !== null) {
+    const cmp = await gh(r, `/compare/${enc(branch)}...${sha}?per_page=1`);
+    if (cmp.status !== "identical" && cmp.status !== "behind") refus = `Le commit ${sha7} n'est pas sur la branche ${branch} : HQ ne le déploierait pas.`;
+  }
+  return { branche: branch, commit: sha, sha7, titre, sujet, src, checks, refus, tree: String(commit.commit?.tree?.sha) };
+}
+
+/** IA du commit (arbre Git), plafonds de taille vérifiés ; refus lisible (`failed-precondition`) sinon. */
+export async function readSources(r: Repo, info: Pick<CommitInfo, "tree" | "sha7">): Promise<Local> {
+  const tree = await gh(r, `/git/trees/${enc(info.tree)}?recursive=1`);
+  if (tree.truncated) throw new HttpsError("failed-precondition", "Arbre du dépôt trop grand pour une seule lecture GitHub.");
+  let local: Local;
+  try {
+    local = localSources(tree.tree ?? []);
+    checkSizes(local.files);
+  } catch (e: any) {
+    console.error(`Déploiement : sources de ${info.sha7} refusées`, e?.message ?? e);
+    throw new HttpsError("failed-precondition", String(e?.message ?? e));
+  }
+  if (!local.files.length) throw new HttpsError("failed-precondition", `Aucune IA (src/**/*.ts) dans le commit ${info.sha7}.`);
+  return local;
 }
 
 /**
@@ -235,35 +316,11 @@ export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_
   await quota(uid, "previewdeploy", 10, "Plafond de 10 aperçus du déploiement par jour atteint.");
   const r = await requireRepo(uid, req.auth?.token.admin === true);
 
-  const branch = String((await gh(r, "")).default_branch);
-  const commit = await gh(r, `/commits/${enc(asked ?? branch)}`);
-  const sha = String(commit.sha);
-  const sha7 = sha.slice(0, 7);
-  const lastSrc = await gh<any[]>(r, `/commits?sha=${sha}&path=src&per_page=1`);
-  const titre = lastSrc[0]?.commit?.message ? strategy(String(lastSrc[0].commit.message)) : null;
-  const sujet = String(commit.commit?.message ?? "").split("\n")[0];
-  const checks = await readChecks(r, sha);
+  const info = await readCommit(r, asked);
+  const { branche: branch, commit: sha, sha7, titre, sujet, checks } = info;
   const base = { repo: r.name, branche: branch, commit: sha, sha7, titre, sujet, checks };
-
-  // Le commit doit être la tête de la branche par défaut ou un de ses ancêtres.
-  if (asked !== null) {
-    const cmp = await gh(r, `/compare/${enc(branch)}...${sha}?per_page=1`);
-    if (cmp.status !== "identical" && cmp.status !== "behind") {
-      return { ...base, refus: `Le commit ${sha7} n'est pas sur la branche ${branch} : HQ ne le déploierait pas.`, deployable: false, comptes: [] };
-    }
-  }
-
-  const tree = await gh(r, `/git/trees/${String(commit.commit?.tree?.sha)}?recursive=1`);
-  if (tree.truncated) throw new HttpsError("failed-precondition", "Arbre du dépôt trop grand pour une seule lecture GitHub.");
-  let local: Local;
-  try {
-    local = localSources(tree.tree ?? []);
-    checkSizes(local.files);
-  } catch (e: any) {
-    console.error(`Aperçu du déploiement : sources de ${sha7} refusées`, e?.message ?? e);
-    throw new HttpsError("failed-precondition", String(e?.message ?? e));
-  }
-  if (!local.files.length) throw new HttpsError("failed-precondition", `Aucune IA (src/**/*.ts) dans le commit ${sha7}.`);
+  if (info.refus) return { ...base, refus: info.refus, deployable: false, comptes: [] };
+  const local = await readSources(r, info);
 
   const db = getFirestore();
   const accounts = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs
@@ -281,9 +338,9 @@ export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_
   for (const doc of accounts) {
     // Identifiant pris dans l'id du document (celui des identifiants chiffrés) ; vérification explicite avant toute
     // session Leek Wars : seuls les comptes de l'appelant, cohérents, sont lus.
-    const farmerId = Number(doc.id);
-    const nom = String(doc.get("name") ?? farmerId);
-    if (doc.get("ownerUid") !== uid || !Number.isInteger(farmerId) || doc.get("farmerId") !== farmerId) {
+    const farmerId = ownedFarmerId(doc.id, doc.data(), uid);
+    const nom = String(doc.get("name") ?? doc.id);
+    if (farmerId === null) {
       console.error(`Aperçu du déploiement : compte ${doc.id} écarté (propriétaire ou identifiant incohérent)`);
       continue;
     }

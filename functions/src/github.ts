@@ -104,7 +104,9 @@ export const setGithubRepo = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => 
   await quota(uid, "setgithub", 10, "Trop d'essais de jeton aujourd'hui.");
   const r: Repo = { name: repo, token };
   const info = await gh(r, "");
-  try {
+  // Mode hq : HQ écrit lui-même les IA, le workflow n'est pas exigé (jeton en lecture seule).
+  const hq = (await db.doc(`users/${uid}`).get()).get("deployMode") === "hq";
+  if (!hq) try {
     await gh(r, `/actions/workflows/${WORKFLOW}`);
   } catch (e) {
     if (e instanceof HttpsError && e.code === "permission-denied") {
@@ -188,34 +190,49 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
   const repo = await gh(r, "");
   const branch = repo.default_branch as string;
   const head = await gh(r, `/commits/${enc(branch)}`);
-  const refs = await gh<any[]>(r, "/git/matching-refs/tags/leek-");
-  const lastTag = refs.map((r) => r.ref.replace("refs/tags/", "")).sort().pop() ?? null;
+  // Mode hq : le dernier déploiement réussi par HQ tient lieu de tag leek-* (le workflow n'est pas lancé, ni lu).
+  const hq = (await getFirestore().doc(`users/${uid}`).get()).get("deployMode") === "hq";
+  let base: { ref: string; tag: string | null; number?: number | null; release?: string | null } | null = null;
+  if (hq) {
+    const last = (await getFirestore().collection("deployments").where("ownerUid", "==", uid).orderBy("createdAt", "desc").limit(20).get())
+      .docs.find((d) => d.get("etat") === "ok");
+    if (last) base = { ref: String(last.get("commit")), tag: null, number: last.get("numero") ?? null, release: last.get("titre") ?? null };
+  } else {
+    const refs = await gh<any[]>(r, "/git/matching-refs/tags/leek-");
+    const lastTag = refs.map((r) => r.ref.replace("refs/tags/", "")).sort().pop() ?? null;
+    if (lastTag) base = { ref: lastTag, tag: lastTag };
+  }
   let deployed: any = null;
   let pending: any[] = [];
   let srcChanged = false;
-  if (lastTag) {
-    const cmp = await gh(r, `/compare/${enc(lastTag)}...${enc(branch)}`);
-    deployed = { tag: lastTag, sha: cmp.merge_base_commit?.sha ?? null };
+  if (base) {
+    const cmp = await gh(r, `/compare/${enc(base.ref)}...${enc(branch)}`);
+    deployed = { tag: base.tag, sha: cmp.merge_base_commit?.sha ?? null };
     // Le code des IA a-t-il changé depuis le dernier déploiement ? (les commits de données du bot ne comptent pas)
     srcChanged = (cmp.files ?? []).some((f: any) => f.filename.startsWith("src/"));
     pending = (cmp.commits ?? []).filter((c: any) => c.parents?.length < 2 && !c.commit.message.startsWith("chore(data)")).reverse().slice(0, 30).map((c: any) => ({
       sha: c.sha.slice(0, 7), subject: subject(c.commit.message), version: strategy(c.commit.message), date: c.commit.committer?.date,
     }));
   }
-  const runs = await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);
-  const pubs = await publications(r, branch);
+  const runs = hq ? { workflow_runs: [] } : await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);
+  const pubs = hq ? [] : await publications(r, branch);
   const now = Date.now() / 1000;
   const secs = (iso: string | null | undefined) => (iso ? Date.parse(iso) / 1000 : undefined);
-  if (deployed) {
+  if (deployed && hq) {
+    deployed.number = base?.number ?? null;
+    deployed.release = base?.release ?? null;
+  } else if (deployed) {
     const p = pubOf(pubs, deployed.sha, now);
     deployed.number = p?.number ?? null;
     deployed.release = p?.text ?? null;
   }
+  const headNumber = hq ? (srcChanged ? null : deployed?.number ?? null) : versionOf(pubs, head.sha, srcChanged ? undefined : now);
   return {
     repo: r.name,
     branch,
+    mode: hq ? "hq" : "workflow",
     head: {
-      sha: head.sha.slice(0, 7), number: versionOf(pubs, head.sha, srcChanged ? undefined : now), subject: subject(head.commit.message), version: strategy(head.commit.message),
+      sha: head.sha.slice(0, 7), commit: head.sha, number: headNumber, subject: subject(head.commit.message), version: strategy(head.commit.message),
       date: head.commit.committer?.date,
     },
     deployed,
@@ -236,6 +253,10 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
 /** Lance le déploiement des IA (workflow du dépôt d'IA de l'appelant). Jamais de suppression d'IA. */
 export const deployAIs = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
+  // Un seul chemin actif (ADR-003) : en mode hq, le déploiement passe par startDeploy.
+  if ((await getFirestore().doc(`users/${uid}`).get()).get("deployMode") === "hq") {
+    throw new HttpsError("failed-precondition", "Ton mode de déploiement est « HQ » : utilise « Déployer avec HQ ».");
+  }
   await quota(uid, "deploy", 10, "Plafond de 10 déploiements par jour atteint.");
   const r = await requireRepo(uid, req.auth?.token.admin === true);
   const runs = await gh(r, `/actions/workflows/${WORKFLOW}/runs?per_page=5`);

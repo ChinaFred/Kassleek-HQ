@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
@@ -10,7 +11,8 @@ import '../../core/theme.dart';
 import '../equipe/ticket_page.dart';
 import '../reglages/menu_compte.dart';
 
-/// Redéploiement des IA du dépôt d'IA de l'utilisateur : état (déployé / en attente), lancement, suivi des runs.
+/// Redéploiement des IA du dépôt d'IA de l'utilisateur : état (déployé / en attente), lancement, suivi. Deux modes
+/// (ADR-003) : `workflow` lance `deploy-leek.yml` et suit ses runs ; `hq` écrit les IA par HQ (`startDeploy`).
 class DeploiementPage extends StatefulWidget {
   const DeploiementPage({super.key});
 
@@ -161,6 +163,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
             final running = runs.any((r) => r['status'] != 'completed');
             final deployed = s['deployed'] as Map?;
             final upToDate = s['srcChanged'] != true;
+            final hq = s['mode'] == 'hq';
             return ListView(
               padding: const EdgeInsets.all(16),
               children: [
@@ -171,8 +174,10 @@ class _DeploiementPageState extends State<DeploiementPage> {
                       color: Theme.of(context).colorScheme.error,
                     ),
                   ),
+                _ModeDeploiement(hq: hq, onChanged: _load),
+                const SizedBox(height: 12),
                 SelectableText(
-                  'Déployé : ${deployed == null ? 'aucun tag' : '${_version(deployed['number'], deployed['sha']?.toString().substring(0, 7) ?? '?')} · ${deployed['tag']}'}',
+                  'Déployé : ${deployed == null ? (hq ? 'aucun déploiement réussi par HQ' : 'aucun tag') : [_version(deployed['number'], deployed['sha']?.toString().substring(0, 7) ?? '?'), if (deployed['tag'] != null) deployed['tag']].join(' · ')}',
                 ),
                 if (deployed?['release'] case final String r when r.isNotEmpty)
                   Padding(
@@ -188,24 +193,33 @@ class _DeploiementPageState extends State<DeploiementPage> {
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  upToDate ? 'Le code des IA sur leek est à jour.' : 'Le code des IA a changé depuis le dernier déploiement.',
+                  hq && deployed == null
+                      ? 'Aucun déploiement connu : déploie pour mettre les IA à jour.'
+                      : upToDate
+                      ? 'Le code des IA sur leek est à jour.'
+                      : 'Le code des IA a changé depuis le dernier déploiement.',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
                 const SizedBox(height: 16),
-                ValueListenableBuilder(
-                  valueListenable: _busy,
-                  builder: (_, busy, _) => FilledButton.icon(
-                    onPressed: busy || running ? null : () => _deploy(s),
-                    icon: const Icon(Icons.rocket_launch),
-                    label: Text(
-                      running
-                          ? 'Déploiement en cours…'
-                          : 'Déployer sur tous les comptes',
+                if (hq) ...[
+                  _BoutonHq(s),
+                  const _JournalHq(),
+                ] else ...[
+                  ValueListenableBuilder(
+                    valueListenable: _busy,
+                    builder: (_, busy, _) => FilledButton.icon(
+                      onPressed: busy || running ? null : () => _deploy(s),
+                      icon: const Icon(Icons.rocket_launch),
+                      label: Text(
+                        running
+                            ? 'Déploiement en cours…'
+                            : 'Déployer sur tous les comptes',
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                const _ApercuDeploiement(),
+                  const SizedBox(height: 8),
+                  const _ApercuDeploiement(),
+                ],
                 const _DemandesEnCours(),
                 if (pending.isNotEmpty) ...[
                   const SizedBox(height: 24),
@@ -222,11 +236,13 @@ class _DeploiementPageState extends State<DeploiementPage> {
                       ),
                     ),
                 ],
-                const SizedBox(height: 24),
-                Text(
-                  'Derniers déploiements',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+                if (!hq) ...[
+                  const SizedBox(height: 24),
+                  Text(
+                    'Derniers déploiements',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ],
                 for (final r in runs)
                   Builder(
                     builder: (_) {
@@ -559,6 +575,371 @@ class _Liste extends StatelessWidget {
         style: Theme.of(context).textTheme.bodyMedium,
       ),
       children: [SelectableText(chemins.join('\n'))],
+    );
+  }
+}
+
+/// Choix du chemin de déploiement (ADR-003) : un seul actif. Changement par `setDeployMode`, jamais écrit par l'app.
+class _ModeDeploiement extends StatefulWidget {
+  const _ModeDeploiement({required this.hq, required this.onChanged});
+  final bool hq;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<_ModeDeploiement> createState() => _ModeDeploiementState();
+}
+
+class _ModeDeploiementState extends State<_ModeDeploiement> {
+  final _busy = ValueNotifier<bool>(false);
+
+  Future<void> _set(bool hq) async {
+    _busy.value = true;
+    try {
+      await callServer('setDeployMode', {'mode': hq ? 'hq' : 'workflow'});
+      await widget.onChanged();
+    } on ServerException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Mode de déploiement : $e')));
+      }
+    } finally {
+      _busy.value = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: _busy,
+    builder: (context, busy, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Workflow GitHub')),
+            ButtonSegment(value: true, label: Text('HQ')),
+          ],
+          selected: {widget.hq},
+          onSelectionChanged: busy ? null : (v) => _set(v.first),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          widget.hq
+              ? 'HQ écrit lui-même les IA sur tes comptes, avec leurs mots de passe enregistrés ici. '
+                    'Le jeton GitHub n\'a besoin que de la lecture. Le workflow deploy-leek.yml n\'est plus lancé.'
+              : 'HQ lance le workflow deploy-leek.yml de ton dépôt, qui déploie avec les secrets Leek Wars de GitHub.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    ),
+  );
+}
+
+/// Derniers déploiements par HQ de l'utilisateur, du plus récent au plus ancien.
+Query<Map<String, dynamic>> _deploiements(int n) =>
+    mine('deployments').orderBy('createdAt', descending: true).limit(n);
+
+/// « Déployer avec HQ » : aperçu du commit de tête, confirmation, puis `startDeploy`. Grisé pendant un déploiement.
+class _BoutonHq extends StatelessWidget {
+  const _BoutonHq(this.s);
+  final Map s;
+
+  Future<void> _go(BuildContext context) async {
+    final id = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => _DeployerAvecHq(commit: '${s['head']['commit']}'),
+      ),
+    );
+    if (id != null && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Déploiement lancé : suivi ci-dessous.')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: _deploiements(1).snapshots(),
+    builder: (context, snap) {
+      if (snap.hasError) debugPrint('Déploiements illisibles : ${snap.error}');
+      final running = snap.data?.docs.firstOrNull?.data()['etat'] == 'en cours';
+      return FilledButton.icon(
+        onPressed: running || !snap.hasData ? null : () => _go(context),
+        icon: const Icon(Icons.rocket_launch),
+        label: Text(running ? 'Déploiement en cours…' : 'Déployer avec HQ'),
+      );
+    },
+  );
+}
+
+/// Aperçu à blanc du commit, puis confirmation et lancement. Rend l'id du déploiement lancé.
+class _DeployerAvecHq extends StatefulWidget {
+  const _DeployerAvecHq({required this.commit});
+  final String commit;
+
+  @override
+  State<_DeployerAvecHq> createState() => _DeployerAvecHqState();
+}
+
+class _DeployerAvecHqState extends State<_DeployerAvecHq> {
+  final _result = ValueNotifier<Map?>(null);
+  final _error = ValueNotifier<String?>(null);
+  final _busy = ValueNotifier<bool>(false);
+
+  @override
+  void initState() {
+    super.initState();
+    _preview();
+  }
+
+  Future<void> _preview() async {
+    _error.value = null;
+    _result.value = null;
+    try {
+      _result.value = await callServer('previewDeploy', {
+        'commit': widget.commit,
+      }, const Duration(seconds: 310)) as Map;
+    } on ServerException catch (e) {
+      _error.value = e.message;
+    }
+  }
+
+  Future<void> _deploy(Map r) async {
+    final comptes = (r['comptes'] as List).length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Déployer avec HQ ?'),
+        content: Text(
+          'Le commit ${r['sha7']} — ${r['titre'] ?? r['sujet']} sera écrit sur $comptes compte(s), un compte à la fois. '
+          'Aucune IA n\'est supprimée. Pendant l\'écriture d\'un compte, HQ n\'y lance aucun combat ; '
+          'un combat lancé ailleurs (site, autre outil) peut jouer un code mélangé.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Déployer'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    _busy.value = true;
+    try {
+      // Le serveur relit le commit et son code pour numéroter la version : jusqu'à 5 minutes.
+      final res = await callServer('startDeploy', {
+        'commit': r['commit'],
+      }, const Duration(seconds: 310)) as Map;
+      if (mounted) Navigator.of(context).pop('${res['id']}');
+    } on ServerException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('Déploiement refusé : $e')));
+      }
+    } finally {
+      _busy.value = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Déployer avec HQ')),
+    body: ValueListenableBuilder(
+      valueListenable: _error,
+      builder: (context, error, _) => error != null
+          ? EtatErreur(
+              'Aperçu du déploiement indisponible.',
+              detail: error,
+              onRetry: _preview,
+            )
+          : ValueListenableBuilder(
+              valueListenable: _result,
+              builder: (context, r, _) {
+                if (r == null) {
+                  return const EtatChargement(
+                    message: 'Aperçu : lecture du dépôt et des IA de chaque compte… (jusqu\'à 5 minutes)',
+                  );
+                }
+                final deployable =
+                    r['refus'] == null &&
+                    r['deployable'] == true &&
+                    (r['comptes'] as List).isNotEmpty;
+                return ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    _Apercu(r),
+                    const SizedBox(height: 16),
+                    ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => FilledButton.icon(
+                        onPressed: busy || !deployable
+                            ? null
+                            : () => _deploy(r),
+                        icon: const Icon(Icons.rocket_launch),
+                        label: Text(busy ? 'Lancement…' : 'Déployer ce commit'),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+    ),
+  );
+}
+
+String _quand(Object? t) {
+  final d = (t as Timestamp?)?.toDate().toLocal();
+  if (d == null) return '?';
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${two(d.day)}/${two(d.month)} ${two(d.hour)}:${two(d.minute)}';
+}
+
+Color _couleurEtat(BuildContext context, Object? etat) {
+  final lw = LwColors.of(context);
+  return switch (etat) {
+    'ok' => lw.winText,
+    'échec' => lw.lossText,
+    'partiel' || 'en cours' => lw.gold,
+    _ => Theme.of(context).colorScheme.onSurfaceVariant,
+  };
+}
+
+/// Journal des 10 derniers déploiements par HQ ; celui en cours est suivi en direct, compte par compte.
+class _JournalHq extends StatelessWidget {
+  const _JournalHq();
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: _deploiements(10).snapshots(),
+    builder: (context, snap) {
+      if (snap.hasError) {
+        debugPrint('Journal des déploiements illisible : ${snap.error}');
+        return const EtatErreur('Journal des déploiements illisible.');
+      }
+      final docs = snap.data?.docs ?? const [];
+      final enCours = docs.where((d) => d.data()['etat'] == 'en cours');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final d in enCours) _Suivi(d.id),
+          const SizedBox(height: 24),
+          Text(
+            'Derniers déploiements par HQ',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          if (snap.hasData && docs.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Aucun déploiement par HQ pour l\'instant.'),
+            ),
+          for (final d in docs)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text(
+                '${_version(d.data()['numero'], d.data()['srcSha7'])} — ${d.data()['titre'] ?? ''}',
+              ),
+              subtitle: Text(
+                'commit ${d.data()['sha7']} · ${_quand(d.data()['createdAt'])}',
+              ),
+              trailing: Pastille(
+                '${d.data()['etat']}',
+                color: _couleurEtat(context, d.data()['etat']),
+              ),
+              children: [_Comptes(d.data())],
+            ),
+        ],
+      );
+    },
+  );
+}
+
+/// Suivi en direct d'un déploiement (`deployments/{id}`).
+class _Suivi extends StatelessWidget {
+  const _Suivi(this.id);
+  final String id;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: FirebaseFirestore.instance.doc('deployments/$id').snapshots(),
+    builder: (context, snap) {
+      if (snap.hasError) {
+        debugPrint('Déploiement $id illisible : ${snap.error}');
+        return const EtatErreur('Suivi du déploiement illisible.');
+      }
+      final d = snap.data?.data();
+      if (d == null) return const SizedBox.shrink();
+      return Card(
+        margin: const EdgeInsets.only(top: 16),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'En cours : ${_version(d['numero'], d['srcSha7'])} — ${d['titre'] ?? ''}',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: 4),
+              const LinearProgressIndicator(),
+              _Comptes(d),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// État de chaque compte d'un déploiement, dans l'ordre d'écriture.
+class _Comptes extends StatelessWidget {
+  const _Comptes(this.d);
+  final Map<String, dynamic> d;
+
+  @override
+  Widget build(BuildContext context) {
+    final comptes = (d['comptes'] as Map?) ?? const {};
+    final ordre = [
+      for (final f in (d['ordre'] as List?) ?? const []) '$f',
+      for (final k in comptes.keys)
+        if (!((d['ordre'] as List?) ?? const []).map((f) => '$f').contains(k))
+          '$k',
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final k in ordre)
+          if (comptes[k] case final Map c)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              title: Row(
+                children: [
+                  Expanded(child: Text('${c['nom'] ?? k}')),
+                  Pastille(
+                    '${c['etat']}',
+                    color: _couleurEtat(context, c['etat']),
+                  ),
+                ],
+              ),
+              subtitle: Text(
+                [
+                  if (c['aEcrire'] != null)
+                    '${c['faits'] ?? 0}/${c['aEcrire']} écriture(s)',
+                  '${c['dossiers'] ?? 0} dossier(s) créé(s), ${c['creees'] ?? 0} IA créée(s), ${c['maj'] ?? 0} mise(s) à jour, ${c['inchangees'] ?? 0} inchangée(s)',
+                  if (c['fichierVersion'] != null)
+                    'DEPLOYED.ts ${c['fichierVersion']}',
+                  if (c['erreur'] case final String e) e,
+                ].join('\n'),
+                style: c['erreur'] != null
+                    ? TextStyle(color: Theme.of(context).colorScheme.error)
+                    : null,
+              ),
+            ),
+      ],
     );
   }
 }

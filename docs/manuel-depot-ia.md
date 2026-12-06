@@ -3,7 +3,9 @@
 Chaque utilisateur choisit le dépôt GitHub qui porte les IA de ses poireaux (menu ⋮ › « Mon dépôt d'IA »).
 L'app s'en sert pour trois choses :
 
-- **Déploiement des IA** : elle lance le workflow `deploy-leek.yml` du dépôt et suit ses runs et ses tags `leek-*`.
+- **Déploiement des IA**, au choix dans l'écran Déploiement : en mode « Workflow GitHub », elle lance le workflow
+  `deploy-leek.yml` du dépôt et suit ses runs et ses tags `leek-*` ; en mode « HQ », elle lit le dépôt et écrit elle-même
+  les IA sur tes comptes, avec les mots de passe enregistrés dans l'app.
 - **Recommandations de configuration et de speechs** : elle lit `src/Main/<Poireau>_Book.ts`,
   `src/Classes/Plannification/WeightLevels.ts` et `src/Toolbox/Speeches.ts`. Depuis J9, ce circuit n'a plus de
   bouton dans l'app (il revient en J11/J12) ; les conseils de capital, d'arme et de puce de la fiche du poireau
@@ -36,6 +38,10 @@ Dans le dépôt : **Settings › Secrets and variables › Actions › New repos
 
 Ces secrets restent sur GitHub. Kass'leek HQ ne les lit jamais : il ne fait que lancer le workflow.
 
+En mode « HQ », le workflow `deploy-leek.yml`, l'activation des Actions pour le déploiement et les secrets de la
+section 2 ne servent pas : HQ n'utilise ni l'un ni les autres. Le dépôt doit avoir des checks GitHub (tests) : HQ ne déploie qu'un commit de la branche par défaut aux checks
+verts.
+
 ## 3. Jeton GitHub pour l'app
 
 <https://github.com/settings/personal-access-tokens/new> (jeton à grain fin) :
@@ -44,6 +50,9 @@ Ces secrets restent sur GitHub. Kass'leek HQ ne les lit jamais : il ne fait que 
 - **Repository permissions** : Actions *Read and write*, Contents *Read-only*, Issues *Read and write*,
   Checks *Read-only* et Commit statuses *Read-only* (Metadata *Read-only* est ajouté d'office). Checks et Commit
   statuses servent à l'aperçu du déploiement par HQ : sans elles, l'état des checks s'affiche « illisible ».
+- **Mode « HQ »** : la lecture suffit. Contents, Metadata, Checks et Commit statuses en *Read-only* ; Actions n'est
+  pas utile, Issues seulement pour les tickets. Choisis le mode « HQ » dans l'écran Déploiement avant d'enregistrer un
+  jeton sans la permission Actions : en mode « Workflow GitHub », le serveur vérifie l'accès au workflow.
 - **Expiration** : au choix. Un jeton expiré se remplace dans l'app.
 
 Copie le jeton (`github_pat_…`) : GitHub ne l'affiche qu'une fois.
@@ -51,7 +60,7 @@ Copie le jeton (`github_pat_…`) : GitHub ne l'affiche qu'une fois.
 ## 4. Saisie dans l'app
 
 Menu ⋮ › « Mon dépôt d'IA » : le dépôt (`propriétaire/nom`, ou son adresse GitHub) et le jeton, puis
-« Enregistrer ». Le serveur vérifie que le jeton ouvre le dépôt et son workflow `deploy-leek.yml`, chiffre le jeton
+« Enregistrer ». Le serveur vérifie que le jeton ouvre le dépôt et, en mode « Workflow GitHub », son workflow `deploy-leek.yml`, chiffre le jeton
 (`userGithub/{uid}`, fermé à tout client) et ne garde en clair que le nom du dépôt et les 4 derniers caractères.
 10 essais par jour. « Retirer ce dépôt » efface le jeton.
 
@@ -64,3 +73,6 @@ Menu ⋮ › « Mon dépôt d'IA » : le dépôt (`propriétaire/nom`, ou son ad
 | … mais pas son workflow deploy-leek.yml | workflow absent, ou permission Actions manquante |
 | Aperçu : « checks illisibles » | permissions Checks ou Commit statuses manquantes sur le jeton |
 | Le déploiement échoue sur GitHub | secrets Leek Wars absents ou faux : voir le run sur l'onglet Actions |
+| Mode HQ : « Checks GitHub en échec / en cours / aucun » | HQ ne déploie qu'un commit aux checks verts |
+| Mode HQ : compte « partiel » | une écriture a échoué en cours de route : relance, seul ce qui diffère est réécrit |
+| Mode HQ : « Leek Wars refuse les identifiants » | mot de passe du compte à mettre à jour dans Équipe |

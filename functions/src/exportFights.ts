@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { onRequest } from "firebase-functions/v2/https";
 import { defineSecret } from "firebase-functions/params";
 import { getFirestore } from "firebase-admin/firestore";
+import { publicationsOf } from "./archive";
 import { loadRaw } from "./rawStore";
 
 /**
@@ -63,8 +64,8 @@ export const exportFights = onRequest(
       const names = new Map((await db.collection("accounts").where("ownerUid", "==", adminUid).get()).docs
         .map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
       if (req.query.publications) {
-        const snap = await db.collection("publications").get();
-        body = { publications: snap.docs.map((d) => d.data()).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
+        // Publications de l'administrateur seulement : celles des autres membres (déploiements par HQ) ne sortent pas.
+        body = { publications: (await publicationsOf(adminUid)).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
       } else if (req.query.list) {
         const since = Number(req.query.since ?? 0) || 0;
         const wanted = req.query.version != null ? Number(req.query.version) : null;

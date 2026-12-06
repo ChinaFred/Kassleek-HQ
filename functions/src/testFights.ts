@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { deployingMessage } from "./deployLock";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { getFirestore, FieldValue, DocumentReference } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
@@ -169,6 +170,8 @@ export const startTestSeries = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =
   } catch (e) {
     throw toHttps(e);
   }
+  const busy = await deployingMessage(t.farmerId);
+  if (busy) throw new HttpsError("failed-precondition", busy);
   const options = testOptions(t.kind, req.data);
   const count = Math.min(MAX_COUNT, Math.max(1, Math.floor(Number(req.data?.count)) || 1));
   const db = getFirestore();
@@ -306,6 +309,12 @@ async function playSeries(ref: DocumentReference, s: any) {
     for (let i = 0; i < Number(s.count); i++) {
       if (Date.now() - started > DEADLINE_MS) {
         await ref.update({ status: "stopped", stoppedBy: "Temps écoulé", endedAt: FieldValue.serverTimestamp() });
+        return;
+      }
+      // Déploiement par HQ commencé sur ce compte pendant la série : arrêt avant le combat suivant.
+      const busy = await deployingMessage(f);
+      if (busy) {
+        await ref.update({ ...tally, aiVersion, status: "stopped", stoppedBy: busy, endedAt: FieldValue.serverTimestamp() });
         return;
       }
       const next = botsFor(kind, ours.length, s.options?.bot ?? null, i);

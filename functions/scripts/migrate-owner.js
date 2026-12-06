@@ -1,5 +1,5 @@
 // Mise à niveau des documents après déploiement. Pose `ownerUid` (uid de ADMIN_EMAIL) sur les comptes, poireaux,
-// combats et analyses qui n'en ont pas encore, et `usNames` sur les combats résumés qui ne l'ont pas. Idempotente (ne touche que les documents sans propriétaire). Lancée après le
+// combats, analyses et publications (copiées de publications.json, lues par archive.ts publicationsOf) qui n'en ont pas encore, et `usNames` sur les combats résumés qui ne l'ont pas. Idempotente (ne touche que les documents sans propriétaire). Lancée après le
 // déploiement, pour rattraper aussi ce que les anciennes Functions auraient écrit pendant celui-ci.
 const { initializeApp } = require("firebase-admin/app");
 const { getAuth } = require("firebase-admin/auth");
@@ -17,7 +17,7 @@ async function main() {
   }
   if (user.customClaims?.admin !== true) throw new Error("ADMIN_EMAIL ne porte pas le claim admin : migration arrêtée.");
   const uid = user.uid;
-  for (const name of ["accounts", "leeks", "fights", "analyses"]) {
+  for (const name of ["accounts", "leeks", "fights", "analyses", "publications"]) {
     const docs = (await db.collection(name).get()).docs.filter((d) => !d.get("ownerUid"));
     for (let i = 0; i < docs.length; i += 400) {
       const batch = db.batch();

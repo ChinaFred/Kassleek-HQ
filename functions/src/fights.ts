@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { deployingMessage } from "./deployLock";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
 import { lwAuth, LwError, NoCredentials } from "./session";
@@ -111,6 +112,8 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   } catch (e) {
     throw toHttps(e);
   }
+  const busy = await deployingMessage(t.farmerId);
+  if (busy) throw new HttpsError("failed-precondition", busy);
   const targetId = req.data?.targetId == null ? null : Number(req.data.targetId);
   const count = targetId != null ? 1 : Math.min(20, Math.max(1, Number(req.data?.count) || 1));
   const db = getFirestore();

@@ -5,6 +5,7 @@ const path = require("node:path");
 const {
   maxUsesPerTurn, pctOfMax, damagePerTP, leekItemUsage, reportAggregate, checkQuestionInput, cleanAnswer, fitContext,
 } = require("../lib/statsQuestions.js");
+const { cutCounts } = require("../lib/cuts.js");
 
 // Cas partagés avec l'app (test/questions_test.dart) : logique dupliquée.
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/stats-questions.json"), "utf8"));
@@ -33,20 +34,25 @@ test("% du maximum : arrondi, null sans donnée", () => {
   assert.strictEqual(pctOfMax(0.5, null), null);
 });
 
-test("rapports : coupures du poireau et de ses bulbes, PT perdus par tour", () => {
+test("comptes de coupures d'un rapport (cas partagés avec l'app)", () => {
+  for (const c of fixture.comptesCoupures) assert.deepStrictEqual(cutCounts(c.rapport, c.poireau), c.attendu, c.cas);
+});
+
+test("rapports : recherches écourtées, coupures du jeu, ancien total, PT perdus par tour", () => {
   const fights = [
     {
       fightReport: {
-        cuts: [{ who: "A", count: 2 }, { who: "Bulbe (bulbe de A)", count: 1 }, { who: "B", count: 5 }],
-        interruptions: [{ who: "A", count: 1 }],
+        searchCuts: [{ who: "A", count: 2 }, { who: "Bulbe (bulbe de A)", count: 1 }, { who: "B", count: 5 }],
+        gameCuts: [{ who: "A", turn: 2 }],
         entities: [{ name: "A", summonOf: null, turns: [{ tpUsed: 8, tpMax: 10 }, { tpUsed: 10, tpMax: 10 }] }],
       },
     },
+    { fightReport: { cuts: [{ who: "A", count: 2 }], interruptions: [{ who: "A", count: 1 }] } },
     { fightReport: null },
   ];
   const r = reportAggregate(fights, "A");
-  assert.strictEqual(r.combatsRapportes, 1);
-  assert.strictEqual(r.coupures, 4);
+  assert.strictEqual(r.combatsRapportes, 2);
+  assert.deepStrictEqual([r.recherchesEcourtees, r.coupuresDuJeu, r.coupuresNonDistinguees], [3, 1, 3]);
   assert.strictEqual(r.toursAvecPT, 2);
   assert.strictEqual(r.ptPerdusParTour, 1);
   assert.match(r.toursHorsDePortee, /non fourni/);

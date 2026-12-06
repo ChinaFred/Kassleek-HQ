@@ -9,14 +9,16 @@ test("verdict Elo : talents égaux, 3 victoires sur 4", () => {
   assert.strictEqual(v.chance, 0.32); // variance 4 × 0,25 = 1, écart 1 : z = 1, p bilatéral ≈ 0,32
 });
 
-test("journal réduit : lignes de décision, coupures, version, budget", () => {
+test("journal réduit : lignes de décision, recherches écourtées et coupures du jeu, version, budget", () => {
   const raw = { 98: {
     10: [[1, 1, "Version : 3 (1a77a01) — x"], [1, 1, "[Book] beam 8.3: […]"], [1, 1, "COUPURE [livre] : …"], [1, 1, "[Book] chosen: [81>81 s 7.5]"]],
+    12: [[1, 4, "COUPURE [jeu] : … module rechargé au tour 2. …"], [1, 1, "[Guard] context reloaded at turn 2: …"]],
     14: [[1, 1, "[History] T1 TP 4/10 MP 6/6 dealt 0 taken 0"], [1, 1, "[Speech] Greeting"]],
   } };
   const r = reduceLogs(raw);
   assert.strictEqual(r.version, "Version : 3 (1a77a01) — x");
-  assert.strictEqual(r.cuts, 1);
+  assert.strictEqual(r.searchCuts, 1);
+  assert.strictEqual(r.gameCuts, 1);
   assert.deepStrictEqual(r.lines, ["e1 [Book] chosen: [81>81 s 7.5]", "e1 [History] T1 TP 4/10 MP 6/6 dealt 0 taken 0"]);
   const small = reduceLogs(raw, 50);
   assert.deepStrictEqual(small.lines, ["e1 [History] T1 TP 4/10 MP 6/6 dealt 0 taken 0"]);

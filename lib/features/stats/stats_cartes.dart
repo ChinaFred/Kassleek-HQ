@@ -1074,7 +1074,10 @@ class CarteGaspillage extends StatelessWidget {
     return CarteStat(
       titre: 'Mon IA gaspille-t-elle ses tours ?',
       n: n,
-      lecture: 'Une coupure, c\'est un tour perdu faute d\'opérations.',
+      lecture:
+          'Recherche écourtée : l\'IA arrête sa recherche pour tenir son budget '
+          'et joue le meilleur plan trouvé (normal). Coupure du jeu : le jeu a '
+          'coupé l\'IA, le tour est perdu.',
       vide: list.isEmpty
           ? 'Aucun combat d\'une version connue avec ses indicateurs.'
           : null,
@@ -1094,14 +1097,37 @@ class CarteGaspillage extends StatelessWidget {
                   const SizedBox(height: 4),
                   _Jauge(g.partSous ?? 0, lw.stat('tp', theme.colorScheme)),
                   const SizedBox(height: 2),
-                  Text(
-                    g.analyses == 0
-                        ? 'Coupures : aucun journal analysé (sur ${g.combats} combats).'
-                        : '${g.coupures} coupure${g.coupures > 1 ? 's' : ''} sur ${g.analyses} combat${g.analyses > 1 ? 's' : ''} analysé${g.analyses > 1 ? 's' : ''} (sur ${g.combats}).',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: g.coupures > 0 ? lw.lossText : null,
+                  if (g.analyses == 0)
+                    Text(
+                      'Coupures : aucun journal analysé (sur ${g.combats} combats).',
+                      style: theme.textTheme.bodySmall,
+                    )
+                  else ...[
+                    Text(
+                      'Sur ${g.analyses} combat${g.analyses > 1 ? 's' : ''} analysé${g.analyses > 1 ? 's' : ''} (sur ${g.combats}) :',
+                      style: theme.textTheme.bodySmall,
                     ),
-                  ),
+                    Text(
+                      '${g.jeu} coupure${g.jeu > 1 ? 's' : ''} du jeu',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: g.jeu > 0 ? lw.lossText : null,
+                        fontWeight: g.jeu > 0 ? FontWeight.bold : null,
+                      ),
+                    ),
+                    Text(
+                      '${g.ecourtees} recherche${g.ecourtees > 1 ? 's' : ''} écourtée${g.ecourtees > 1 ? 's' : ''}',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (g.nonDistinguees > 0)
+                      Text(
+                        '${g.nonDistinguees} coupure${g.nonDistinguees > 1 ? 's' : ''} non distinguée${g.nonDistinguees > 1 ? 's' : ''} (journaux analysés avant la distinction)',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -1117,7 +1143,9 @@ class CarteGaspillage extends StatelessWidget {
           'Combats',
           'Tours sous PT max',
           'Journaux analysés',
-          'Coupures',
+          'Coupures du jeu',
+          'Recherches écourtées',
+          'Non distinguées',
         ],
         for (final g in list)
           [
@@ -1125,7 +1153,9 @@ class CarteGaspillage extends StatelessWidget {
             '${g.combats}',
             g.partSous == null ? '?' : _pct(g.partSous!),
             '${g.analyses}',
-            '${g.coupures}',
+            '${g.jeu}',
+            '${g.ecourtees}',
+            '${g.nonDistinguees}',
           ],
       ],
     );

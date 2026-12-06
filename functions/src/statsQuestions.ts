@@ -8,6 +8,7 @@ import { effectValue, itemValues, RULES } from "./gameRules";
 import { checkStatsInput } from "./statsInsights";
 import { effectText, MAX_THREAD_CHARS, parse } from "./advice";
 import { frenchTexts } from "./sync";
+import { cutCounts } from "./cuts";
 
 /**
  * Questions stratégiques de l'écran Statistiques : un fil `statsThreads/{id}` par périmètre et filtres, 10 questions
@@ -105,25 +106,26 @@ export function leekItemUsage(fights: FightRow[], name: string) {
 }
 
 /**
- * Agrégats des rapports de combat (journal de l'IA analysé) d'un poireau : combats rapportés, coupures (lignes
- * `COUPURE` et interruptions du jeu, siennes et de ses bulbes), PT non dépensés par tour (lignes `[History]`).
+ * Agrégats des rapports de combat (journal de l'IA analysé) d'un poireau : combats rapportés, recherches écourtées et
+ * coupures du jeu (siennes et de ses bulbes, `cutCounts`), ancien total non distingué, PT non dépensés par tour (lignes
+ * `[History]`).
  * Le rapport ne relève pas les tours hors de portée.
  */
 export function reportAggregate(fights: FightRow[], name: string) {
   let n = 0;
-  let coupures = 0;
+  let recherchesEcourtees = 0;
+  let coupuresDuJeu = 0;
+  let coupuresNonDistinguees = 0;
   let turns = 0;
   let lost = 0;
   for (const f of fights) {
     const r = f.fightReport;
     if (!r || typeof r !== "object") continue;
     n++;
-    for (const k of ["cuts", "interruptions"]) {
-      for (const e of r[k] ?? []) {
-        const who = String(e?.who ?? "");
-        if (who === name || who.endsWith(`(bulbe de ${name})`)) coupures += num(e?.count) ?? 1;
-      }
-    }
+    const c = cutCounts(r, name)!;
+    recherchesEcourtees += c.ecourtees;
+    coupuresDuJeu += c.jeu;
+    coupuresNonDistinguees += c.nonDistinguees;
     const ent = (r.entities ?? []).find((e: any) => e?.name === name && e?.summonOf == null);
     for (const t of ent?.turns ?? []) {
       const used = num(t?.tpUsed);
@@ -135,7 +137,9 @@ export function reportAggregate(fights: FightRow[], name: string) {
   }
   return {
     combatsRapportes: n,
-    coupures,
+    recherchesEcourtees,
+    coupuresDuJeu,
+    coupuresNonDistinguees,
     toursAvecPT: turns,
     ptPerdusParTour: turns ? round1(lost / turns) : null,
     toursHorsDePortee: "non fourni : le rapport ne relève pas la portée",
@@ -229,7 +233,9 @@ const SYSTEM_BASE = `Tu réponds aux questions stratégiques d'un éleveur de po
 Les données JSON qui suivent ce texte sont figées pour tout le fil : périmètre et filtres (type de combat, période),
 fiche de chaque poireau (niveau, talent, caractéristiques, objets équipés avec leur fiche du catalogue et leurs valeurs
 réelles), usage réel de chaque objet (usages par tour joué, maximum possible par tour, % du maximum), agrégats des
-rapports de combat (coupures, PT perdus par tour) avec leur n, et « cartes » : le résumé des cartes de l'écran
+rapports de combat (recherchesEcourtees : l'IA a arrêté sa recherche pour tenir son budget, normal ; coupuresDuJeu :
+tour perdu, le jeu a coupé l'IA ; coupuresNonDistinguees : anciens rapports qui ne séparent pas les deux ; PT perdus
+par tour) avec leur n, et « cartes » : le résumé des cartes de l'écran
 Statistiques (progression, versions, défaites, gaspillage…), chaque groupe avec son n.
 Méthode obligatoire :
 1. Distingue la fréquence d'usage d'un objet de son efficacité : dégâts réels par PT (« degatsParPT », « valeurs »).

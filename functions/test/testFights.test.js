@@ -40,25 +40,27 @@ test("options : robot fixe en solo seulement, graine bornée", () => {
   assert.throws(() => testOptions("solo", { seed: 2147483648 }));
 });
 
-const report = (over = {}) => ({ version: 1, aiVersion: null, entities: [], cuts: [], interruptions: [], errors: [], warnings: [], ...over });
-const ev = { turns: [3], who: "Kassbi", text: "x", count: 1 };
+const report = (over = {}) => ({ version: 2, aiVersion: null, entities: [], searchCuts: [], gameCuts: [], errors: [], warnings: [], ...over });
+const ev = { turns: [3], who: "Kassbi", text: "x", count: 4 };
+const pick = (o) => [o.searchCuts, o.gameCuts];
+const cut = { turn: 3, who: "Kassbi", sources: ["AI_ERROR"], text: "" };
 
-test("bilan d'un combat : V/N/D, coupure, interruption, erreur", () => {
-  assert.deepStrictEqual(outcomeOf(1, report(), 5000), { result: "win", opsPerTurn: 5000, cut: false, error: false });
+test("bilan d'un combat : V/N/D, recherches écourtées, coupures du jeu, erreur", () => {
+  assert.deepStrictEqual(outcomeOf(1, report(), 5000), { result: "win", opsPerTurn: 5000, searchCuts: 0, gameCuts: 0, error: false });
   assert.strictEqual(outcomeOf(2, report(), null).result, "loss");
   assert.strictEqual(outcomeOf(0, report(), null).result, "draw");
-  assert.strictEqual(outcomeOf(1, report({ cuts: [ev] }), null).cut, true);
-  assert.strictEqual(outcomeOf(1, report({ interruptions: [ev] }), null).cut, true);
+  assert.deepStrictEqual(pick(outcomeOf(1, report({ searchCuts: [ev] }), null)), [4, 0]);
+  assert.deepStrictEqual(pick(outcomeOf(1, report({ gameCuts: [cut, { ...cut, turn: 5 }] }), null)), [0, 2]);
   assert.strictEqual(outcomeOf(1, report({ errors: [ev] }), null).error, true);
-  assert.deepStrictEqual(outcomeOf(2, null, null), { result: "loss", opsPerTurn: null, cut: false, error: false });
+  assert.deepStrictEqual(outcomeOf(2, null, null), { result: "loss", opsPerTurn: null, searchCuts: 0, gameCuts: 0, error: false });
 });
 
 test("bilan de la série : compteurs et maximum d'opérations par tour", () => {
-  let t = { played: 0, wins: 0, draws: 0, losses: 0, cuts: 0, errors: 0, opsMaxTurn: null };
-  t = addOutcome(t, { result: "win", cut: true, error: false, opsPerTurn: 800 });
-  t = addOutcome(t, { result: "draw", cut: false, error: true, opsPerTurn: null });
-  t = addOutcome(t, { result: "loss", cut: true, error: false, opsPerTurn: 1200 });
-  assert.deepStrictEqual(t, { played: 3, wins: 1, draws: 1, losses: 1, cuts: 2, errors: 1, opsMaxTurn: 1200 });
+  let t = { played: 0, wins: 0, draws: 0, losses: 0, searchCuts: 0, gameCuts: 0, errors: 0, opsMaxTurn: null };
+  t = addOutcome(t, { result: "win", searchCuts: 5, gameCuts: 1, error: false, opsPerTurn: 800 });
+  t = addOutcome(t, { result: "draw", searchCuts: 0, gameCuts: 0, error: true, opsPerTurn: null });
+  t = addOutcome(t, { result: "loss", searchCuts: 2, gameCuts: 0, error: false, opsPerTurn: 1200 });
+  assert.deepStrictEqual(t, { played: 3, wins: 1, draws: 1, losses: 1, searchCuts: 7, gameCuts: 1, errors: 1, opsMaxTurn: 1200 });
 });
 
 test("opérations par tour : total de data.ops divisé par les tours du poireau", () => {

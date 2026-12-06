@@ -31,5 +31,11 @@
         "chip_5": { "uses": 2, "tours": 8, "equipe": false }
       }
     }
-  }
+  },
+  "comptesCoupures": [
+    { "cas": "rapport récent, poireau et son bulbe", "poireau": "A", "rapport": { "searchCuts": [{ "who": "A", "count": 2 }, { "who": "Bulbe (bulbe de A)", "count": 1 }, { "who": "B", "count": 5 }], "gameCuts": [{ "who": "A", "turn": 3 }, { "who": "Bulbe (bulbe de A)", "turn": 4 }, { "who": "B", "turn": 2 }] }, "attendu": { "ecourtees": 3, "jeu": 2, "nonDistinguees": 0 } },
+    { "cas": "rapport récent, tous nos poireaux", "poireau": null, "rapport": { "searchCuts": [{ "who": "A", "count": 2 }, { "who": "B" }], "gameCuts": [] }, "attendu": { "ecourtees": 3, "jeu": 0, "nonDistinguees": 0 } },
+    { "cas": "ancien rapport : total non distingué", "poireau": "A", "rapport": { "cuts": [{ "who": "A", "count": 2 }, { "who": "B", "count": 5 }], "interruptions": [{ "who": "A", "count": 1 }] }, "attendu": { "ecourtees": 0, "jeu": 0, "nonDistinguees": 3 } },
+    { "cas": "sans rapport", "poireau": "A", "rapport": null, "attendu": null }
+  ]
 }

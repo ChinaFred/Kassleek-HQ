@@ -15,7 +15,9 @@ Tu reçois en JSON le résumé des cartes de son écran Statistiques, pour un po
 - versions : victoires/nuls/défaites (VND), écart au talent en points et intervalle à 95 % (ic95Pts) par version ;
 - tranchesTalent : score réel et attendu (en %) par écart de talent moyen (nous - eux) ;
 - defaites : défaites rangées par cause (mort tôt, mort tard, limite de tours loin ou près de gagner) ;
-- gaspillage : % des tours joués sous les PT max et coupures (calcul arrêté faute d'opérations) par version ;
+- gaspillage : par version, % des tours joués sous les PT max, recherchesEcourtees (l'IA arrête sa recherche pour tenir
+  son budget d'opérations : normal, pas un tour perdu), coupuresDuJeu (tour perdu : le jeu a coupé l'IA, à corriger) et
+  coupuresNonDistinguees (anciens journaux qui ne séparent pas les deux) ;
 - equipement : usages par tour de chaque item du poireau choisi ; equipe=false : item plus porté.
 Chaque groupe porte son nombre de combats n. Ne commente aucun groupe de moins de 20 combats.
 Rends au plus 3 constats, les plus utiles d'abord. Chaque constat : texte (une ou deux phrases simples en français),

@@ -357,6 +357,11 @@ class _CombatsPageState extends State<CombatsPage> {
                           : Icons.science_outlined,
                     ),
                     title: Text(resumeSerie(d.data())),
+                    subtitle: coupuresSerieTexte(
+                      context,
+                      d.data(),
+                      compact: true,
+                    ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => Navigator.of(context).push(
                       MaterialPageRoute<void>(

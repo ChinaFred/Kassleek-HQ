@@ -195,7 +195,7 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
   moyen avant combat, probabilité que le hasard l'explique), l'agrégat J8, une ligne par combat, et le journal de
   décision (`fight/get-logs`, session du compte du combat revérifié) de 4 combats : défaites les plus serrées, puis nuls
   et combats à la limite. Journal réduit à `[History]`, `[Book] chosen`, `[Book] unchosen…`, `[Book] danger…`,
-  `[Threat]`, 9 000 caractères par combat (derniers tours d'abord), coupures comptées ; entrée totale ≤ 90 000.
+  `[Threat]`, 9 000 caractères par combat (derniers tours d'abord), recherches écourtées et coupures du jeu comptées à part ; entrée totale ≤ 90 000.
   Il faut au moins 5 combats analysés : sinon « Analyser » d'abord.
 - Sortie (schéma JSON) : verdict, au plus 3 failles (couloir ia/profil, priorité, taille, modèle conseillé, points
   perdus, faits étiquetés mesuré/déduit/supposé avec source, alternative par le score, ticket Markdown au format de
@@ -228,7 +228,7 @@ de l'éleveur). D'ici là, l'import quotidien lit toujours l'archive Git et `pub
 Demande de l'éleveur : des pages entières plutôt que des fenêtres, en français simple, une analyse par combat, et la
 comparaison des versions sur l'historique depuis la reprise (27 novembre 2026).
 - Page « Analyse du combat » (bouton du détail d'un combat) : `analyzeFight` range les indicateurs et un rapport tiré du
-  journal de l'IA (`fightReport.ts` : lignes `[History]` par tour, lignes `COUPURE`, erreur 101 du jeu = IA interrompue
+  journal de l'IA (`fightReport.ts` : lignes `[History]` par tour, lignes `COUPURE`, erreur 101 du jeu = indice de coupure du jeu, voir `cuts.ts`
   pour trop d'opérations, autres erreurs et avertissements traduits par `leekscript.json`). Journal illisible : nouvel
   essai au plus une fois par heure. La page en tire des phrases (`lireCombat`) : résumé, ce qui a marché, ce qui a moins
   bien marché, coupures, bugs possibles, tour par tour.
@@ -317,9 +317,10 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   en attente ou en cours depuis moins de 15 min, et crée `testSeries/{id}`. `playTestSeries` (déclencheur, 540 s, sans
   nouvel essai) règle le scénario HQ du compte (un par type, id dans `accounts.testScenarios`), joue les combats l'un
   après l'autre, range chacun dans `testFights/{id}` (résumé, indicateurs, rapport du journal, version de l'IA) et met
-  le bilan à jour : V/N/D, coupures (`COUPURE` ou interruption du jeu), erreurs de l'IA, opérations par tour (max,
+  le bilan à jour : V/N/D, recherches écourtées et coupures du jeu (`cuts.ts`), erreurs de l'IA, opérations par tour (max,
   `data.ops` divisé par les tours joués). Arrêt à 390 s (« Temps écoulé ») ou au premier refus de Leek Wars : les combats
   joués restent.
+- 2026-12-06 : « coupure » séparée en deux (`functions/src/cuts.ts`, `classifyCut`, cas dans `functions/test/fixtures/cut-classification.json`) : recherche écourtée (`COUPURE [x]`, x ≠ `jeu`, l'IA tient son budget, gris) et coupure du jeu (`COUPURE [jeu]`, `[Guard] context reloaded`, erreur 101 ou AI_ERROR 1002 d'une de nos entités, un tour compté une fois, en rouge) ; rapport v2 (`searchCuts`, `gameCuts`), séries (`searchCuts`, `gameCuts`), carte gaspillage, page d'analyse, contextes Claude ; ancien total affiché « non distingué », sans migration.
 - Page de série (`TestSeriesPage`) : progression, bilan, combats (appui : analyse du combat, `analyzeFight` avec
   `test: true`), « Lancer les N restants », « Relancer la même série ». Fiche du poireau : ligne « Combats de test ».
 - `fights`, statistiques et versions ne reçoivent aucun combat de test. Depuis le 2026-12-05, le détail et le journal de
@@ -337,8 +338,8 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   20 combats et « Voir les chiffres » : progression (écart au talent en moyenne glissante sur 20 combats, débuts de
   version en pointillés), talent et niveau, versions (V/N/D et écart ± erreur standard × 1,96, 10 dernières),
   victoires par écart de talent (score réel, nul = ½, contre score attendu), causes des défaites (mort au tour 5 ou
-  avant, plus tard, limite de tours à 50 % de vie adverse ou plus, en dessous), tours sous les PT max et coupures par
-  version (coupures comptées sur les combats dont le journal a été analysé), usage par tour des items portés.
+  avant, plus tard, limite de tours à 50 % de vie adverse ou plus, en dessous), tours sous les PT max, recherches écourtées et coupures du jeu par
+  version (comptées sur les combats dont le journal a été analysé), usage par tour des items portés.
   Courbes des cartes 1 et 2 zoomables sur l'axe du temps (pincement, molette, glisser ; « Toute la période »). Calculs purs dans `stats.dart`, testés par `test/stats_test.dart`. Une couleur fixe par poireau (ordre alphabétique).
 - « Décrypter avec Claude » envoie le résumé des cartes (`resumePourClaude`, sans donnée personnelle hormis les noms de
   poireaux et d'items). `explainStats` vérifie l'entrée (`checkStatsInput` : périmètre, filtres, 20 000 caractères au
@@ -360,7 +361,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - `askStatsQuestion` (poste `question-stats`, même plafond du jour) : la première question construit côté serveur le
   contexte du fil, figé dans `statsThreads/{id}` (120 000 caractères au plus, troncature dite à Claude) : poireaux de
   l'appelant (8 au plus, vérifiés), fiche des objets équipés (PT, portée, ligne de vue, recharge, usages par tour,
-  valeurs réelles), usage par tour et part du maximum possible, rapports de combat (coupures, PT perdus par tour) avec
+  valeurs réelles), usage par tour et part du maximum possible, rapports de combat (recherches écourtées, coupures du jeu, PT perdus par tour) avec
   leur n, et le résumé des cartes. Le fil n'est rangé que si la réponse arrive. 10 questions par fil ; une question qui
   échoue ne compte pas. Sortie structurée : verdict, réponse, faits (chiffre, n), limites, suites (ticket pour l'IA,
   équipement, analyse des combats). HQ n'a pas d'écran de ticket libre : « Ouvrir un ticket pour l'IA » copie le texte.

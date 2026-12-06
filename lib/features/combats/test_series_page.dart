@@ -26,9 +26,8 @@ String? versionCourte(Map? v) {
   return n is num ? 'v$n' : v['commit'] as String?;
 }
 
-/// Ligne d'une série : « Kassbi · 10 contre robots · v20 · 7 V 2 N 1 D · 1 coupure ».
+/// Ligne d'une série : « Kassbi · 10 contre robots · v20 · 7 V 2 N 1 D ». Ses coupures : `coupuresSerieTexte`.
 String resumeSerie(Map s) {
-  final cuts = (s['cuts'] as num?) ?? 0;
   final played = (s['played'] as num?) ?? 0;
   return [
     '${s['label']}',
@@ -36,10 +35,81 @@ String resumeSerie(Map s) {
     ?versionCourte(s['aiVersion'] as Map?),
     if (played > 0)
       '${s['wins'] ?? 0} V ${s['draws'] ?? 0} N ${s['losses'] ?? 0} D',
-    if (cuts > 0) '$cuts coupure${cuts == 1 ? '' : 's'}',
     if (serieEnCours(s)) 'en cours $played/${s['count']}',
     if (s['status'] == 'error' || s['status'] == 'stopped') 'arrêtée',
   ].join(' · ');
+}
+
+/// Coupures d'une série : coupures du jeu (tours perdus) et recherches écourtées (l'IA tient son budget, normal),
+/// totaux sur ses combats. Une série d'avant la distinction n'a que `cuts` (combats avec une coupure, sans
+/// distinction) : rendu dans `nonDistinguees`, null sinon.
+typedef CoupuresSerie = ({int jeu, int ecourtees, int? nonDistinguees});
+
+CoupuresSerie coupuresSerie(Map s) {
+  final jeu = s['gameCuts'], ecourtees = s['searchCuts'];
+  if (jeu is num || ecourtees is num) {
+    return (
+      jeu: (jeu as num?)?.toInt() ?? 0,
+      ecourtees: (ecourtees as num?)?.toInt() ?? 0,
+      nonDistinguees: null,
+    );
+  }
+  return (
+    jeu: 0,
+    ecourtees: 0,
+    nonDistinguees: (s['cuts'] as num?)?.toInt() ?? 0,
+  );
+}
+
+/// Coupures d'une série en une ligne : coupures du jeu en couleur d'alerte, recherches écourtées et ancien total en gris.
+/// `compact` (liste des séries) : seulement les comptes non nuls, null s'il n'y en a aucun.
+Widget? coupuresSerieTexte(
+  BuildContext context,
+  Map s, {
+  bool compact = false,
+}) {
+  final theme = Theme.of(context);
+  final lw = LwColors.of(context);
+  final grey = TextStyle(color: theme.colorScheme.onSurfaceVariant);
+  final c = coupuresSerie(s);
+  String pl(int n, String mot) => n > 1 ? '${mot}s' : mot;
+  final n = c.nonDistinguees;
+  final spans = n != null
+      ? [
+          if (n > 0 || !compact)
+            TextSpan(
+              text:
+                  '$n ${pl(n, 'combat')} avec coupure (non distinguée : série d\'avant la distinction)',
+              style: grey,
+            ),
+        ]
+      : [
+          if (c.jeu > 0 || !compact)
+            TextSpan(
+              text:
+                  '${c.jeu} ${pl(c.jeu, 'coupure')} du jeu (${pl(c.jeu, 'tour')} ${pl(c.jeu, 'perdu')})',
+              style: c.jeu > 0
+                  ? TextStyle(color: lw.lossText, fontWeight: FontWeight.bold)
+                  : grey,
+            ),
+          if (c.ecourtees > 0 || !compact)
+            TextSpan(
+              text:
+                  '${c.ecourtees} ${pl(c.ecourtees, 'recherche')} ${pl(c.ecourtees, 'écourtée')}',
+              style: grey,
+            ),
+        ];
+  if (spans.isEmpty) return null;
+  return Text.rich(
+    TextSpan(
+      children: [
+        for (var i = 0; i < spans.length; i++) ...[
+          if (i > 0) TextSpan(text: ' · ', style: grey),
+          spans[i],
+        ],
+      ],
+    ),
+  );
 }
 
 /// Paramètres de `startTestSeries` qui rejouent une série (même cible, mêmes options), pour `count` combats.
@@ -248,7 +318,10 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
                 ),
               ],
             ),
-            ligne('Coupures : ${s['cuts'] ?? 0}'),
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: coupuresSerieTexte(context, s),
+            ),
             ligne('Erreurs de l\'IA : ${s['errors'] ?? 0}'),
             ligne(
               'Opérations par tour (max) : ${s['opsMaxTurn'] == null ? 'inconnues' : nombre(s['opsMaxTurn'])}',

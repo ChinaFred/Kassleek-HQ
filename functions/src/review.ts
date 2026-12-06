@@ -28,7 +28,9 @@ chosen = plan choisi avec son score s ; [Threat] = danger ; e<n> = entité qui �
 Méthode : 1) verdict sur la version, comparé à celui de la version précédente quand il est fourni (versionPrecedente) ;
 le talent suit les résultats avec retard, donc juge sur les victoires obtenues face aux victoires attendues, pas sur le
 talent seul (à moins de 40 combats ou si le hasard explique l'écart, dis « reste en ligne »).
-2) ressources : PT/PM inutilisés, tours sans action payante, coupures de recherche. 3) ce que l'IA a vu face à ce qui
+2) ressources : PT/PM inutilisés, tours sans action payante, coupures du jeu (coupuresDuJeu : tour perdu, le jeu a
+coupé l'IA et rechargé son module ; à corriger). recherchesEcourtees : l'IA a arrêté sa recherche pour tenir son budget
+d'opérations et joué le meilleur plan trouvé ; c'est normal, pas une perte de tour. 3) ce que l'IA a vu face à ce qui
 s'est passé dans les combats lus. 4) au plus 3 failles classées par points perdus. L'alternative passe toujours par le
 score du planificateur (poids du profil, terme du score), jamais par un seuil ajouté à côté. Chaque fait porte sa
 source (combat, tour, ligne) et sa nature : mesuré, déduit ou supposé. N'invente rien d'absent des données : ce qui
@@ -134,7 +136,9 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 54
       const raw = kept ?? await lwAuth<RawLogs>(fid, "GET", `fight/get-logs/${r.d.id}`, undefined, { relogin: false });
       if (!kept) await saveLogsRaw(Number(r.d.id), fid, raw, "revue").catch((e) => console.error(`Combat ${r.d.id} : journal non rangé`, e?.message ?? e));
       const red = reduceLogs(raw);
-      journals.push({ combat: r.d.id, resultat: r.d.get("result"), coupures: red.cuts, tronque: red.truncated, lignes: red.lines });
+      journals.push({
+        combat: r.d.id, resultat: r.d.get("result"), recherchesEcourtees: red.searchCuts, coupuresDuJeu: red.gameCuts, tronque: red.truncated, lignes: red.lines,
+      });
     } catch (e: any) {
       console.error(`Journal du combat ${r.d.id} illisible`, e?.message ?? e);
       journals.push({ combat: r.d.id, journal: "illisible (session refusée ou combat purgé)" });

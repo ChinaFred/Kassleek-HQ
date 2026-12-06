@@ -1,0 +1,48 @@
+{
+  "_doc": "Classification des coupures (functions/src/cuts.ts), rejouée par functions/test/cuts.test.js. Recherche écourtée : ligne `COUPURE [x]` avec x différent de `jeu` (l'IA tient son budget, normal). Coupure du jeu : `COUPURE [jeu]`, `[Guard] context reloaded at turn N`, erreur 101 du journal ou action AI_ERROR (1002) d'une de nos entités ; un tour d'une entité n'est compté qu'une fois. L'app ne reclasse pas les lignes : elle lit searchCuts et gameCuts du rapport.",
+  "lignes": [
+    { "cas": "livre", "ligne": "COUPURE [livre] : garde de temps atteinte — 1 200 000 opérations utilisées sur 20 000 000 permises", "attendu": "ecourtee" },
+    { "cas": "repli", "ligne": "COUPURE [repli] : budget du repli épuisé", "attendu": "ecourtee" },
+    { "cas": "carte de danger", "ligne": "COUPURE [carte de danger] : carte partielle", "attendu": "ecourtee" },
+    { "cas": "coupure du jeu", "ligne": "COUPURE [jeu] : un tour précédent de cette IA ou de ses bulbes a dépassé les 5 s du jeu (too_much_ops, tour perdu) ou son module a été reconstruit ; module rechargé au tour 3. Au 3e dépassement du combat, le jeu neutralise l'IA.", "attendu": "jeu", "tour": 3 },
+    { "cas": "module rechargé (Guard)", "ligne": "[Guard] context reloaded at turn 3: an earlier execution was cut (too_much_ops) or the module rebuilt; guard 4000000, then 4000000 until the end of the fight", "attendu": "jeu", "tour": 3 },
+    { "cas": "ligne ordinaire", "ligne": "[History] T2 TP 2/2 MP 0/3 dealt 5 taken 1 passive 0", "attendu": null },
+    { "cas": "ligne technique sans crochet", "ligne": "SEARCH CUT book 1200000/20000000", "attendu": null },
+    { "cas": "mot COUPURE sans origine", "ligne": "COUPURE du livre", "attendu": null }
+  ],
+  "combat": {
+    "cas": "AI_ERROR, erreur 101 et rechargement suivant comptés une fois ; bulbe à part, rattaché au rechargement suivant ; AI_ERROR et ligne adverses ignorés ; rechargement sans AI_ERROR compté seul",
+    "fight": { "data": {
+      "leeks": [{ "id": 0, "name": "Kassbi" }, { "id": 1, "name": "Adversaire" }, { "id": 2, "name": "bulbe", "summon": true, "owner": 0 }],
+      "actions": [[6, 1], [7, 0], [1002, 0], [7, 1], [1002, 1], [6, 2], [7, 2], [1002, 2], [6, 3], [7, 0], [6, 4], [7, 0], [6, 5], [7, 0]]
+    } },
+    "logs": { "98": {
+      "1": [[0, 4, "COUPURE [livre] : garde de temps atteinte"]],
+      "2": [[0, 8, "", 101, [null]]],
+      "3": [[1, 4, "COUPURE [livre] : ligne d'un adversaire"]],
+      "9": [
+        [0, 4, "COUPURE [jeu] : un tour précédent a dépassé les 5 s du jeu ; module rechargé au tour 3. Au 3e dépassement du combat, le jeu neutralise l'IA."],
+        [0, 1, "[Guard] context reloaded at turn 3: an earlier execution was cut (too_much_ops) or the module rebuilt; guard 4000000"],
+        [0, 4, "COUPURE [livre] : garde de temps atteinte (2)"],
+        [0, 4, "COUPURE [repli] : budget du repli épuisé"]
+      ],
+      "11": [[0, 1, "[Guard] context reloaded at turn 4: an earlier execution was cut (too_much_ops) or the module rebuilt; guard 4000000"]],
+      "13": [[0, 1, "[Guard] context reloaded at turn 5: an earlier execution was cut (too_much_ops) or the module rebuilt; guard 4000000"]]
+    } },
+    "names": ["Kassbi"],
+    "texts": { "error_101": "Trop d'opérations." },
+    "entityNames": { "bulbe": "Bulbe" },
+    "attendu": {
+      "searchCuts": [
+        { "turns": [1, 3], "who": "Kassbi", "text": "COUPURE [livre] : garde de temps atteinte", "count": 2 },
+        { "turns": [3], "who": "Kassbi", "text": "COUPURE [repli] : budget du repli épuisé", "count": 1 }
+      ],
+      "gameCuts": [
+        { "turn": 1, "who": "Kassbi", "sources": ["AI_ERROR", "erreur 101", "COUPURE [jeu]", "[Guard]"], "text": "Trop d'opérations." },
+        { "turn": 2, "who": "Bulbe (bulbe de Kassbi)", "sources": ["AI_ERROR", "[Guard]"], "text": "[Guard] context reloaded at turn 4: an earlier execution was cut (too_much_ops) or the module rebuilt; guard 4000000" },
+        { "turn": 5, "who": "Kassbi", "sources": ["[Guard]"], "text": "[Guard] context reloaded at turn 5: an earlier execution was cut (too_much_ops) or the module rebuilt; guard 4000000" }
+      ],
+      "comptes": { "ecourtees": 3, "jeu": 3, "nonDistinguees": 0 }
+    }
+  }
+}

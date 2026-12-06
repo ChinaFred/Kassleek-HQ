@@ -1,3 +1,5 @@
+import { classifyCut, reloadTurn } from "./cuts";
+
 /**
  * Données de la revue des combats (J12), en fonctions pures : verdict Elo d'une version et réduction des journaux de l'IA
  * (`fight/get-logs`) aux lignes de décision. Méthode : `docs/etude-revue-combats.md`.
@@ -52,18 +54,22 @@ const KEEP = [/^\[History\]/, /^\[Book\] chosen/, /^\[Book\] unchosen with more 
 /**
  * Réduit le journal d'un combat aux lignes de décision, tour par tour (une ligne `[History] T<n>` ferme un tour), chaque ligne
  * coupée à `width` caractères, le tout à `budget` caractères au plus (les derniers tours sont gardés en priorité : la défaite
- * s'y joue). Compte aussi les coupures de recherche (`COUPURE`) et le pic d'opérations annoncé.
+ * s'y joue). Compte aussi, selon `classifyCut`, les recherches écourtées (l'IA tient son budget : normal) et les coupures du
+ * jeu vues par le journal (rechargement du module ; une par entité et par tour, les actions AI_ERROR ne sont pas lues ici).
  */
 export function reduceLogs(raw: RawLogs | null | undefined, budget = 9000, width = 170) {
   const lines: string[] = [];
-  let cuts = 0;
+  let searchCuts = 0;
+  const reloads = new Set<string>();
   let version: string | null = null;
   for (const farmer of Object.values(raw ?? {})) {
     const actions = Object.keys(farmer).map(Number).sort((a, b) => a - b);
     for (const a of actions) {
       for (const entry of farmer[String(a)] ?? []) {
         const text = String(entry?.[2] ?? "").trim();
-        if (text.startsWith("COUPURE")) cuts++;
+        const kind = classifyCut(text);
+        if (kind === "ecourtee") searchCuts++;
+        else if (kind === "jeu") reloads.add(`${entry[0]}:${reloadTurn(text) ?? a}`);
         if (text.startsWith("Version :")) {
           version ??= text.slice(0, 120);
           continue;
@@ -79,5 +85,5 @@ export function reduceLogs(raw: RawLogs | null | undefined, budget = 9000, width
     if (size > budget) break;
     kept.unshift(lines[i]);
   }
-  return { version, cuts, truncated: kept.length < lines.length, lines: kept };
+  return { version, searchCuts, gameCuts: reloads.size, truncated: kept.length < lines.length, lines: kept };
 }

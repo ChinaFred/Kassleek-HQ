@@ -1,11 +1,13 @@
+import { ACTION_AI_ERROR, classifyCut, cutOrigin, GameCutSignal, mergeGameCuts, reloadTurn } from "./cuts";
+
 /**
- * Rapport détaillé d'un combat (page « Analyse du combat ») : tour par tour de nos poireaux et de leurs bulbes, coupures,
- * erreurs de l'IA. Lu dans le détail du combat (`fight/get`, public) et dans le journal de l'IA (`fight/get-logs`, session
+ * Rapport détaillé d'un combat (page « Analyse du combat ») : tour par tour de nos poireaux et de leurs bulbes, recherches
+ * écourtées et coupures du jeu (règle dans `cuts.ts`), erreurs de l'IA. Lu dans le détail du combat (`fight/get`, public) et dans le journal de l'IA (`fight/get-logs`, session
  * du compte du combat). Fonctions pures testées par `test/fightReport.test.js` ; la fonction serveur est dans `analysis.ts`.
  */
 
 /** Version du rapport : à incrémenter quand une règle change, pour que les combats déjà rapportés soient recalculés. */
-export const REPORT_VERSION = 1;
+export const REPORT_VERSION = 2;
 
 /** Journal brut de `fight/get-logs` : `{fermier: {action: [[entité, type, texte, code?, paramètres?], …]}}`. */
 export type RawLogEntry = [number, number, string?, number?, unknown[]?];
@@ -26,16 +28,21 @@ export type TurnLine = {
 export type ReportEntity = { entity: number; name: string; summonOf: string | null; turns: TurnLine[] };
 /** Événement regroupé par auteur et texte : tours où il s'est produit (sans doublon, 64 au plus) et nombre total. */
 export type ReportEvent = { turns: number[]; who: string; text: string; count: number };
+/** Coupure du jeu : un tour perdu d'une entité, avec les indices qui la signalent (`AI_ERROR`, `erreur 101`, `COUPURE [jeu]`,
+ * `[Guard]`) et le texte du premier indice du journal. Pour une coupure vue seulement au rechargement, `turn` est le tour du
+ * rechargement : le tour perdu est avant. */
+export type GameCutEvent = { turn: number; who: string; sources: string[]; text: string };
 
 export type FightReport = {
   version: number;
   /** Ligne « Version : N (commit) — … » écrite par l'IA au premier tour, ou null. */
   aiVersion: string | null;
   entities: ReportEntity[];
-  /** Calcul du plan arrêté avant la fin (ligne `COUPURE` de l'IA) : le tour est joué avec le meilleur plan trouvé. */
-  cuts: ReportEvent[];
-  /** IA interrompue par le jeu (trop d'opérations) : le reste du tour est perdu. */
-  interruptions: ReportEvent[];
+  /** Recherches écourtées : l'IA arrête sa recherche pour tenir son budget (`COUPURE [livre]`…), regroupées par auteur et
+   * origine (texte : le premier exemple). Normal : le tour est joué avec le meilleur plan trouvé. */
+  searchCuts: ReportEvent[];
+  /** Coupures du jeu : tour perdu, module rechargé ; une par tour et par entité, 64 au plus. */
+  gameCuts: GameCutEvent[];
   /** Autres erreurs et avertissements du jeu sur le code de l'IA, regroupés par texte. */
   errors: ReportEvent[];
   warnings: ReportEvent[];
@@ -43,6 +50,7 @@ export type FightReport = {
 
 const NEW_TURN = 6;
 const MAX_EVENTS = 30;
+const MAX_GAME_CUTS = 64;
 const HISTORY = /^\[History\] T(\d+) TP (\d+)\/(\d+) MP (\d+)\/(\d+) dealt (\d+) taken (\d+)(?: passive \d+)?(?: \| (.*))?$/;
 /** Erreur 101 du jeu : « Interruption de l'IA : trop d'opérations consommées ». */
 const TOO_MUCH_OPS = 101;
@@ -58,8 +66,8 @@ function errorText(entry: RawLogEntry, texts: Record<string, string>): string {
   return [filled, String(raw ?? "").trim()].filter(Boolean).join(" — ");
 }
 
-function push(list: ReportEvent[], turn: number, who: string, text: string) {
-  const same = list.find((e) => e.text === text && e.who === who);
+function push(list: ReportEvent[], turn: number, who: string, text: string, key: (e: ReportEvent) => boolean = (e) => e.text === text) {
+  const same = list.find((e) => key(e) && e.who === who);
   if (same) {
     same.count++;
     if (!same.turns.includes(turn) && same.turns.length < 64) same.turns.push(turn);
@@ -85,6 +93,9 @@ export function fightReport(
       entity: l.id, name: l.summon ? (entityNames[l.name] ?? String(l.name)) : String(l.name), summonOf: l.summon ? String(byId.get(l.owner)?.name ?? "?") : null, turns: [],
     }]),
   );
+  const ownerOf = (id: number) => (byId.get(id)?.summon === true ? Number(byId.get(id).owner) : id);
+  // Entité d'un adversaire : ses coupures ne comptent pas. Une entité absente du combat est gardée (journal de notre IA).
+  const theirs = (id: number) => byId.has(id) && !entities.has(id);
   const nameOf = (id: number) => {
     const e = entities.get(id) ?? (byId.get(id) ? { name: String(byId.get(id).name), summonOf: null } : null);
     if (!e) return `entité ${id}`;
@@ -104,8 +115,14 @@ export function fightReport(
     return t;
   };
   const report: FightReport = {
-    version: REPORT_VERSION, aiVersion: null, entities: [], cuts: [], interruptions: [], errors: [], warnings: [],
+    version: REPORT_VERSION, aiVersion: null, entities: [], searchCuts: [], gameCuts: [], errors: [], warnings: [],
   };
+  const signals: GameCutSignal[] = [];
+  const signal = (kind: GameCutSignal["kind"], source: string, entity: number, turn: number, text = "") =>
+    signals.push({ kind, source, entity, owner: ownerOf(entity), turn, text: text.slice(0, 400) });
+  (Array.isArray(data.actions) ? data.actions : []).forEach((a: any, i: number) => {
+    if (Array.isArray(a) && a[0] === ACTION_AI_ERROR && entities.has(a[1])) signal("direct", "AI_ERROR", a[1], turnAt(i));
+  });
   for (const farmer of Object.values(logs ?? {})) {
     const actions = Object.keys(farmer ?? {}).map(Number).sort((a, b) => a - b);
     for (const a of actions) {
@@ -128,18 +145,28 @@ export function fightReport(
               turn: n(1), tpUsed: n(2), tpMax: n(3), mpUsed: n(4), mpMax: n(5), dealt: n(6), taken: n(7),
               actions: (h[8] ?? "").slice(0, 200),
             });
-          } else if (text.startsWith("COUPURE")) {
-            push(report.cuts, turn, nameOf(entity), text.slice(0, 400));
+          } else if (!theirs(entity)) {
+            const kind = classifyCut(text);
+            if (kind === "jeu") {
+              signal("reload", text.startsWith("[Guard]") ? "[Guard]" : "COUPURE [jeu]", entity, reloadTurn(text) ?? turn, text);
+            } else if (kind === "ecourtee") {
+              const origin = cutOrigin(text);
+              push(report.searchCuts, turn, nameOf(entity), text.slice(0, 400), (e) => cutOrigin(e.text) === origin);
+            }
           }
           continue;
         }
         if (entry[3] === HELP_LINK) continue;
-        if (entry[3] === TOO_MUCH_OPS) push(report.interruptions, turn, nameOf(entity), errorText(entry, texts).slice(0, 400));
-        else if (type === 3 || type === 8 || type === 6) push(report.errors, turn, nameOf(entity), errorText(entry, texts).slice(0, 400));
+        if (entry[3] === TOO_MUCH_OPS) {
+          if (!theirs(entity)) signal("direct", "erreur 101", entity, turn, errorText(entry, texts));
+        } else if (type === 3 || type === 8 || type === 6) push(report.errors, turn, nameOf(entity), errorText(entry, texts).slice(0, 400));
         else if (type === 2 || type === 7) push(report.warnings, turn, nameOf(entity), errorText(entry, texts).slice(0, 400));
       }
     }
   }
+  report.gameCuts = mergeGameCuts(signals).slice(0, MAX_GAME_CUTS).map((c) => ({
+    turn: c.turn, who: nameOf(c.entity), sources: c.sources, text: c.text,
+  }));
   report.entities = [...entities.values()];
   return report;
 }

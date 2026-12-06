@@ -199,7 +199,7 @@ void main() {
     expect(d.classees, 4);
   });
 
-  test('gaspillage : tours sous les PT max et coupures du poireau et de ses bulbes', () {
+  test('gaspillage : tours sous les PT max, coupures du poireau et de ses bulbes, en deux sortes', () {
     Map ind(String leek, int turns, int under) => {
       'turns': 20,
       'leeks': [
@@ -207,13 +207,13 @@ void main() {
       ],
     };
     final report = {
-      'cuts': [
+      'searchCuts': [
         {'who': 'A', 'count': 2},
         {'who': 'Bulbe (bulbe de A)', 'count': 1},
         {'who': 'B', 'count': 5},
       ],
-      'interruptions': [
-        {'who': 'A', 'count': 1},
+      'gameCuts': [
+        {'who': 'A', 'turn': 3},
       ],
     };
     final f = [
@@ -226,8 +226,8 @@ void main() {
     expect(g.combats, 2);
     expect(g.partSous, 0.25);
     expect(g.analyses, 1);
-    expect(g.coupures, 4);
-    expect(coupuresDe(f[0]), 9);
+    expect([g.ecourtees, g.jeu, g.nonDistinguees], [3, 1, 0]);
+    expect(coupuresDe(f[0]), (ecourtees: 8, jeu: 1, nonDistinguees: 0));
     expect(coupuresDe(f[1]), isNull);
   });
 

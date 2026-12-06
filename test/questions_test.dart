@@ -195,4 +195,24 @@ void main() {
     expect(r.limites, ['L']);
     expect(r.suites.single.type, 'ticket-ia');
   });
+
+  test('comptes de coupures d\'un rapport (cas partagés avec le serveur)', () {
+    for (final c in (fixture['comptesCoupures'] as List).cast<Map>()) {
+      final got = coupuresDe({
+        'fightReport': c['rapport'],
+      }, c['poireau'] as String?);
+      final want = c['attendu'] as Map?;
+      expect(
+        got == null
+            ? null
+            : {
+                'ecourtees': got.ecourtees,
+                'jeu': got.jeu,
+                'nonDistinguees': got.nonDistinguees,
+              },
+        want,
+        reason: '${c['cas']}',
+      );
+    }
+  });
 }

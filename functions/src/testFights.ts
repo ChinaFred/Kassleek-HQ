@@ -7,6 +7,7 @@ import { ACCOUNTS_KEY } from "./crypto";
 import { requireMember } from "./access";
 import { Kind, summarizeFight, targetOf, toHttps } from "./fights";
 import { loadCostOf, reportTexts, safeIndicators } from "./analysis";
+import { cutCounts } from "./cuts";
 import { fightReport, FightReport, RawFightLogs } from "./fightReport";
 import { fightVersion } from "./archive";
 import { saveTestRaw } from "./rawStore";
@@ -107,23 +108,29 @@ export function opsPerTurnOf(f: any, names: string[], indicators: FightIndicator
   return max;
 }
 
-export type Outcome = { result: "win" | "draw" | "loss"; cut: boolean; error: boolean; opsPerTurn: number | null };
+export type Outcome = { result: "win" | "draw" | "loss"; searchCuts: number; gameCuts: number; error: boolean; opsPerTurn: number | null };
 
 /**
  * Bilan d'un combat de test. Nos poireaux sont dans le camp 1 (équipe 0 du scénario) : le vainqueur 1 est une victoire,
- * 2 une défaite, 0 un nul. Coupure : calcul arrêté par l'IA (`COUPURE`) ou IA interrompue par le jeu (trop d'opérations).
- * Erreur : erreur du jeu sur le code de l'IA.
+ * 2 une défaite, 0 un nul. Recherches écourtées (l'IA tient son budget, normal) et coupures du jeu (tour perdu, module
+ * rechargé) comptées à part (`cutCounts`, règle dans `cuts.ts`). Erreur : erreur du jeu sur le code de l'IA.
  */
 export function outcomeOf(winner: unknown, report: FightReport | null, opsPerTurn: number | null): Outcome {
   const result = winner === 1 ? "win" : winner === 2 ? "loss" : "draw";
+  const c = cutCounts(report);
   return {
     result, opsPerTurn,
-    cut: !!report && report.cuts.length + report.interruptions.length > 0,
+    searchCuts: c?.ecourtees ?? 0,
+    gameCuts: c?.jeu ?? 0,
     error: !!report && report.errors.length > 0,
   };
 }
 
-export type Tally = { played: number; wins: number; draws: number; losses: number; cuts: number; errors: number; opsMaxTurn: number | null };
+/** Bilan d'une série. `searchCuts` / `gameCuts` : totaux sur ses combats. Une série d'avant la distinction n'a que `cuts`
+ * (combats avec une coupure, sans distinction) : l'app l'affiche comme « non distingué ». */
+export type Tally = {
+  played: number; wins: number; draws: number; losses: number; searchCuts: number; gameCuts: number; errors: number; opsMaxTurn: number | null;
+};
 
 /** Bilan de la série après un combat de plus. */
 export function addOutcome(t: Tally, o: Outcome): Tally {
@@ -132,7 +139,8 @@ export function addOutcome(t: Tally, o: Outcome): Tally {
     wins: t.wins + (o.result === "win" ? 1 : 0),
     draws: t.draws + (o.result === "draw" ? 1 : 0),
     losses: t.losses + (o.result === "loss" ? 1 : 0),
-    cuts: t.cuts + (o.cut ? 1 : 0),
+    searchCuts: t.searchCuts + o.searchCuts,
+    gameCuts: t.gameCuts + o.gameCuts,
     errors: t.errors + (o.error ? 1 : 0),
     opsMaxTurn: o.opsPerTurn == null ? t.opsMaxTurn : Math.max(t.opsMaxTurn ?? 0, o.opsPerTurn),
   };
@@ -179,7 +187,7 @@ export const startTestSeries = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =
     tx.set(quota, { count: used + 1, uid });
     tx.set(ref, {
       ownerUid: uid, farmerId: t.farmerId, kind: t.kind, label: t.label, leekId: t.leek?.id ?? null, compositionId: t.compositionId,
-      options, count, played: 0, wins: 0, draws: 0, losses: 0, cuts: 0, errors: 0, opsMaxTurn: null, aiVersion: null,
+      options, count, played: 0, wins: 0, draws: 0, losses: 0, searchCuts: 0, gameCuts: 0, errors: 0, opsMaxTurn: null, aiVersion: null,
       status: "queued", createdAt: FieldValue.serverTimestamp(),
     });
   });
@@ -283,7 +291,7 @@ async function playSeries(ref: DocumentReference, s: any) {
   const kind = s.kind as Kind;
   const accounts = await db.collection("accounts").where("ownerUid", "==", s.ownerUid).get();
   const ourFarmers = new Set(accounts.docs.map((d) => Number(d.get("farmerId") ?? d.id)));
-  let tally: Tally = { played: 0, wins: 0, draws: 0, losses: 0, cuts: 0, errors: 0, opsMaxTurn: null };
+  let tally: Tally = { played: 0, wins: 0, draws: 0, losses: 0, searchCuts: 0, gameCuts: 0, errors: 0, opsMaxTurn: null };
   let aiVersion: any = null;
   try {
     await ref.update({ status: "running", startedAt: FieldValue.serverTimestamp() });

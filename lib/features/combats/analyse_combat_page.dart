@@ -16,13 +16,23 @@ class LectureCombat {
     required this.resume,
     required this.bien,
     required this.moinsBien,
-    required this.coupures,
+    required this.coupuresJeu,
+    required this.ecourtees,
+    required this.nonDistinguees,
     required this.bugs,
   });
   final List<String> resume;
   final List<String> bien;
   final List<String> moinsBien;
-  final List<String> coupures;
+
+  /// Tours perdus : le jeu a coupé l'IA (`gameCuts`).
+  final List<String> coupuresJeu;
+
+  /// Recherches arrêtées par l'IA pour tenir son budget (`searchCuts`) : normal.
+  final List<String> ecourtees;
+
+  /// Rapport d'avant la distinction (`cuts`, `interruptions`) : coupures sans sorte connue. Vide pour un rapport récent.
+  final List<String> nonDistinguees;
   final List<String> bugs;
 }
 
@@ -139,26 +149,46 @@ LectureCombat lireCombat(Map f, Map ind, Map? report) {
     );
   }
 
-  final coupures = <String>[];
+  final coupuresJeu = <String>[];
+  final ecourtees = <String>[];
+  final nonDistinguees = <String>[];
   final bugs = <String>[];
   List<Map> ev(String k) => ((report?[k] as List?) ?? const []).cast<Map>();
   List<int> tours(Map e) => ((e['turns'] as List?) ?? const [])
       .map((x) => (x as num).toInt())
       .toList();
-  for (final e in ev('interruptions')) {
-    final t = tours(e);
-    coupures.add(
-      'Le jeu a interrompu ${e['who']} ${t.length > 1 ? 'aux tours' : 'au tour'} ${listeTours(t)} : trop '
-      'd\'opérations. Le reste de ces tours a été perdu. À corriger dans le code de l\'IA.',
+  String auxTours(List<int> t) =>
+      '${t.length > 1 ? 'aux tours' : 'au tour'} ${listeTours(t)}';
+  // Coupures du jeu : une par tour perdu et par entité, regroupées par entité.
+  final perdus = <String, List<int>>{};
+  for (final e in ev('gameCuts')) {
+    final t = e['turn'];
+    if (t is num) perdus.putIfAbsent('${e['who']}', () => []).add(t.toInt());
+  }
+  for (final p in perdus.entries) {
+    coupuresJeu.add(
+      'Le jeu a coupé ${p.key} ${auxTours(p.value)} : trop d\'opérations, tour perdu, module rechargé. '
+      'À corriger dans le code de l\'IA.',
     );
   }
-  final cuts = ev('cuts');
-  if (cuts.isNotEmpty) {
-    final t = {for (final e in cuts) ...tours(e)}.toList();
-    coupures.add(
-      'Le calcul du plan a été arrêté avant la fin ${t.length > 1 ? 'aux tours' : 'au tour'} ${listeTours(t)}, '
-      'pour rester sous les 5 secondes par tour. L\'IA a joué le meilleur plan trouvé jusque-là.',
+  final searchCuts = ev('searchCuts');
+  if (searchCuts.isNotEmpty) {
+    final t = {for (final e in searchCuts) ...tours(e)}.toList();
+    ecourtees.add(
+      'L\'IA a écourté sa recherche ${auxTours(t)} pour tenir son budget d\'opérations, '
+      'et joué le meilleur plan trouvé. C\'est normal.',
     );
+  }
+  // Rapport d'avant la distinction : ses coupures ne disent pas leur sorte.
+  if (report != null && report['gameCuts'] is! List) {
+    final old = [...ev('cuts'), ...ev('interruptions')];
+    if (old.isNotEmpty) {
+      final t = {for (final e in old) ...tours(e)}.toList();
+      nonDistinguees.add(
+        'Coupures ${auxTours(t)}, non distinguées : ce journal a été analysé avant la séparation '
+        'entre recherches écourtées et coupures du jeu.',
+      );
+    }
   }
   for (final e in ev('errors')) {
     final t = tours(e);
@@ -181,12 +211,14 @@ LectureCombat lireCombat(Map f, Map ind, Map? report) {
     resume: resume,
     bien: cap(bien),
     moinsBien: cap(moins),
-    coupures: coupures,
+    coupuresJeu: coupuresJeu,
+    ecourtees: ecourtees,
+    nonDistinguees: nonDistinguees,
     bugs: bugs,
   );
 }
 
-/// Page « Analyse du combat » : résumé, ce qui a marché, ce qui a moins bien marché, coupures, bugs, puis le tour par
+/// Page « Analyse du combat » : résumé, ce qui a marché, ce qui a moins bien marché, coupures du jeu, recherches écourtées, bugs, puis le tour par
 /// tour de chaque poireau et de ses bulbes. Les données viennent d'`analyzeFight` (rangées dans le combat ensuite) ; un
 /// combat de test (`f['test']`) est lu dans `testFights`.
 class AnalyseCombatPage extends StatefulWidget {
@@ -321,18 +353,53 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
           vide: 'Rien de notable.',
         ),
         if (_logsError == null) ...[
-          _Bloc(
-            icon: Icons.content_cut,
-            color: theme.colorScheme.primary,
-            title: 'Coupures',
-            lines: lecture.coupures,
-            vide: 'Aucune coupure : l\'IA a fini tous ses calculs.',
-            detail: [
-              for (final e
-                  in ((_report?['cuts'] as List?) ?? const []).cast<Map>())
-                'Tour${(e['turns'] as List).length > 1 ? 's' : ''} ${listeTours((e['turns'] as List).cast<int>())} · ${e['who']} : ${e['text']}',
-            ],
-          ),
+          if (lecture.nonDistinguees.isNotEmpty)
+            _Bloc(
+              icon: Icons.content_cut,
+              color: theme.colorScheme.onSurfaceVariant,
+              title: 'Coupures (non distinguées)',
+              lines: lecture.nonDistinguees,
+              detail: [
+                for (final e in [
+                  ...((_report?['cuts'] as List?) ?? const []),
+                  ...((_report?['interruptions'] as List?) ?? const []),
+                ].cast<Map>())
+                  'Tour${(e['turns'] as List).length > 1 ? 's' : ''} ${listeTours((e['turns'] as List).cast<int>())} · ${e['who']} : ${e['text']}',
+              ],
+            )
+          else ...[
+            _Bloc(
+              icon: Icons.warning_amber_outlined,
+              color: lecture.coupuresJeu.isEmpty
+                  ? theme.colorScheme.onSurfaceVariant
+                  : lw.lossText,
+              title: 'Coupures du jeu',
+              lines: lecture.coupuresJeu,
+              vide: 'Aucune coupure du jeu : aucun tour perdu.',
+              detail: [
+                for (final e
+                    in ((_report?['gameCuts'] as List?) ?? const [])
+                        .cast<Map>())
+                  'Tour ${e['turn']} · ${e['who']} · ${((e['sources'] as List?) ?? const []).join(', ')}'
+                      '${'${e['text'] ?? ''}'.isEmpty ? '' : ' : ${e['text']}'}',
+              ],
+            ),
+            _Bloc(
+              icon: Icons.content_cut,
+              color: theme.colorScheme.onSurfaceVariant,
+              title: 'Recherches écourtées',
+              lines: lecture.ecourtees,
+              vide:
+                  'Aucune recherche écourtée : l\'IA a fini tous ses calculs.',
+              detail: [
+                for (final e
+                    in ((_report?['searchCuts'] as List?) ?? const [])
+                        .cast<Map>())
+                  'Tour${(e['turns'] as List).length > 1 ? 's' : ''} ${listeTours((e['turns'] as List).cast<int>())} · ${e['who']} '
+                      '(${e['count']} fois) : ${e['text']}',
+              ],
+            ),
+          ],
           _Bloc(
             icon: Icons.bug_report_outlined,
             color: lw.lossText,

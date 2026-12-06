@@ -407,35 +407,50 @@ Defaites partsDefaites(List<Map> fights) {
   return d;
 }
 
-/// Carte 6 : tours joués sous les PT max et coupures, pour une version.
+/// Carte 6 : tours joués sous les PT max, recherches écourtées et coupures du jeu, pour une version.
 class Gaspillage {
   Gaspillage(this.number);
   final int number;
   int tours = 0, toursSous = 0, combats = 0;
 
-  /// Combats dont le journal a été analysé (`fightReport`) et coupures relevées (calcul arrêté ou IA interrompue).
-  int analyses = 0, coupures = 0;
+  /// Combats dont le journal a été analysé (`fightReport`) et leurs coupures, en deux sortes (`Coupures`).
+  int analyses = 0, ecourtees = 0, jeu = 0, nonDistinguees = 0;
 
   double? get partSous => tours == 0 ? null : toursSous / tours;
-  double? get coupuresParCombat => analyses == 0 ? null : coupures / analyses;
 }
 
-/// Coupures d'un combat (`fightReport.cuts` et `interruptions`, chaque événement compté `count` fois), restreintes
-/// à un poireau et ses bulbes si `leek` est donné. Null si le journal n'a pas été analysé.
-int? coupuresDe(Map f, [String? leek]) {
+/// Coupures d'un combat : recherches écourtées (l'IA arrête sa recherche pour tenir son budget, normal), coupures du jeu
+/// (tour perdu, module rechargé) et, pour un rapport d'avant la distinction, son ancien total non distingué.
+typedef Coupures = ({int ecourtees, int jeu, int nonDistinguees});
+
+/// Coupures d'un combat (`fightReport.searchCuts`, compté `count` fois, et `gameCuts`, une par tour perdu), restreintes
+/// à un poireau et ses bulbes si `leek` est donné. Ancien rapport (`cuts` et `interruptions`) : total dans
+/// `nonDistinguees`. Null si le journal n'a pas été analysé. Même règle que `cutCounts` (serveur, `functions/src/cuts.ts`) :
+/// cas partagés dans `functions/test/fixtures/stats-questions.json`.
+Coupures? coupuresDe(Map f, [String? leek]) {
   final r = f['fightReport'] as Map?;
   if (r == null) return null;
-  var n = 0;
-  for (final k in ['cuts', 'interruptions']) {
-    for (final e in ((r[k] as List?) ?? const []).cast<Map>()) {
-      final who = '${e['who']}';
-      if (leek != null && who != leek && !who.endsWith('(bulbe de $leek)')) {
-        continue;
-      }
-      n += (e['count'] as num?)?.toInt() ?? 1;
-    }
+  List<Map> of(String k) => [
+    for (final e in ((r[k] as List?) ?? const []).cast<Map>())
+      if (leek == null ||
+          '${e['who']}' == leek ||
+          '${e['who']}'.endsWith('(bulbe de $leek)'))
+        e,
+  ];
+  int count(List<Map> l) =>
+      l.fold(0, (a, e) => a + ((e['count'] as num?)?.toInt() ?? 1));
+  if (r['gameCuts'] is List) {
+    return (
+      ecourtees: count(of('searchCuts')),
+      jeu: of('gameCuts').length,
+      nonDistinguees: 0,
+    );
   }
-  return n;
+  return (
+    ecourtees: 0,
+    jeu: 0,
+    nonDistinguees: count([...of('cuts'), ...of('interruptions')]),
+  );
 }
 
 /// Carte 6 par version (la plus récente d'abord, `max` au plus) : nos poireaux, ou seulement `leek`.
@@ -462,7 +477,9 @@ List<Gaspillage> gaspillageParVersion(
     final c = coupuresDe(f, leek);
     if (c != null) {
       g.analyses++;
-      g.coupures += c;
+      g.ecourtees += c.ecourtees;
+      g.jeu += c.jeu;
+      g.nonDistinguees += c.nonDistinguees;
     }
   }
   final list = by.values.toList()..sort((a, b) => b.number.compareTo(a.number));
@@ -627,7 +644,9 @@ Map<String, Object?> resumePourClaude({
           'n': g.combats,
           if (g.partSous != null) 'toursSousPtMaxPct': _r1(g.partSous! * 100),
           'combatsAnalyses': g.analyses,
-          'coupures': g.coupures,
+          'recherchesEcourtees': g.ecourtees,
+          'coupuresDuJeu': g.jeu,
+          if (g.nonDistinguees > 0) 'coupuresNonDistinguees': g.nonDistinguees,
         },
     ],
     if (eq != null)

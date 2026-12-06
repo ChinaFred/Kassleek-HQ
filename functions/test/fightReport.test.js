@@ -7,7 +7,7 @@ const fight = { data: {
   actions: [[6, 1], [7, 0], [6, 2], [7, 0], [6, 3]],
 } };
 
-test("rapport : tours, bulbe rattaché, coupure, interruption du jeu, erreur traduite", () => {
+test("rapport : tours, bulbe rattaché, recherche écourtée, coupure du jeu, erreur traduite", () => {
   const logs = { 98: {
     1: [[0, 1, "Version : 3 (1a77a01) — x"], [0, 1, "[History] T1 TP 4/10 MP 5/6 dealt 12 taken 0 passive 0 | move:5:-"]],
     2: [[0, 4, "COUPURE [livre] : garde de temps atteinte", 0xff0000], [2, 1, "[History] T2 TP 2/2 MP 0/3 dealt 5 taken 1 passive 0"]],
@@ -18,13 +18,13 @@ test("rapport : tours, bulbe rattaché, coupure, interruption du jeu, erreur tra
   assert.strictEqual(r.aiVersion, "Version : 3 (1a77a01) — x");
   assert.deepStrictEqual(r.entities.map((e) => [e.name, e.summonOf, e.turns.length]), [["Kassbi", null, 1], ["Bulbe", "Kassbi", 1]]);
   assert.deepStrictEqual(r.entities[0].turns[0], { turn: 1, tpUsed: 4, tpMax: 10, mpUsed: 5, mpMax: 6, dealt: 12, taken: 0, actions: "move:5:-" });
-  assert.deepStrictEqual(r.cuts, [{ turns: [2], who: "Kassbi", text: "COUPURE [livre] : garde de temps atteinte", count: 1 }]);
-  assert.deepStrictEqual(r.interruptions, [{ turns: [2], who: "Kassbi", text: "Trop d'opérations.", count: 1 }]);
+  assert.deepStrictEqual(r.searchCuts, [{ turns: [2], who: "Kassbi", text: "COUPURE [livre] : garde de temps atteinte", count: 1 }]);
+  assert.deepStrictEqual(r.gameCuts, [{ turn: 2, who: "Kassbi", sources: ["erreur 101"], text: "Trop d'opérations." }]);
   assert.deepStrictEqual(r.errors, [{ turns: [2], who: "Kassbi", text: "Valeur invalide : x", count: 2 }]);
 });
 
 test("rapport sans journal : entités sans tours", () => {
   const r = fightReport(fight, null, ["Kassbi"], {});
   assert.deepStrictEqual(r.entities.map((e) => e.turns.length), [0, 0]);
-  assert.strictEqual(r.cuts.length + r.errors.length + r.interruptions.length, 0);
+  assert.strictEqual(r.searchCuts.length + r.errors.length + r.gameCuts.length, 0);
 });

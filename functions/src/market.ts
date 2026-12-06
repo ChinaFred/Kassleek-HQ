@@ -31,7 +31,13 @@ export async function syncMarket(farmerId: number) {
   const at: number = cat?.marketAt?.toMillis?.() ?? 0;
   if (!cat?.items || Date.now() - at < MARKET_TTL_MS) return;
   const items = await marketOf(farmerId);
-  const update: Record<string, unknown> = { marketAt: FieldValue.serverTimestamp() };
+  // Un objet absent du marché (objet spécial, ou retiré de la vente) n'est plus achetable. Une liste d'armes et de puces
+  // vide ou presque (réponse inattendue) ne remet rien à faux et laisse le marché être relu au prochain passage.
+  const complete = Object.values(items).filter((it) => KINDS[it.type]).length >= 50;
+  const update: Record<string, unknown> = complete ? { marketAt: FieldValue.serverTimestamp() } : {};
+  for (const [key, info] of complete ? Object.entries(cat.items as Record<string, any>) : []) {
+    if (info?.kind === "weapon" || info?.kind === "chip") update[`items.${key}.buyable`] = false;
+  }
   for (const it of Object.values(items)) {
     const key = `${KINDS[it.type]}_${it.id}`;
     if (!KINDS[it.type] || !cat.items[key]) continue;

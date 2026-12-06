@@ -1,3 +1,4 @@
+import { obtainable } from "./targets";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { requireMember, ownedDoc } from "./access";
@@ -105,8 +106,11 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
       armes: (account.inventory?.weapons ?? []).map((w: any) => nameOf("weapon", w.template)),
       puces: (account.inventory?.chips ?? []).map((c: any) => nameOf("chip", c.template)),
     },
-    catalogueAccessible: Object.values(catalog)
-      .filter((i: any) => typeof i.level === "number" && i.level <= leek.level)
+    // Seulement les objets de l'inventaire ou en vente au marché (pas les objets spéciaux du jeu).
+    catalogueAccessible: Object.entries(catalog)
+      .filter(([key, i]: [string, any]) => typeof i.level === "number" && i.level <= leek.level &&
+        (i.kind === "weapon" || i.kind === "chip") && obtainable(i.kind, Number(key.split("_")[1]), i, account.inventory) !== null)
+      .map(([, i]) => i)
       .map((i: any) => `${i.kind === "weapon" ? "arme" : "puce"} ${i.name} (niv ${i.level})`),
     statistiques: tables,
   };

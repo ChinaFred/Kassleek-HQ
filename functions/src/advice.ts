@@ -7,7 +7,7 @@ import { callClaude, usageOf } from "./claude";
 import { storedAggregate } from "./analysis";
 import { baseStat, COSTS } from "./capital";
 import { frenchTexts } from "./sync";
-import { AdviceType, capitalProblem, checkTarget, LeekState, RawTarget, Target } from "./targets";
+import { AdviceType, capitalProblem, checkTarget, LeekState, obtainable, RawTarget, Target } from "./targets";
 import { itemValues, RULES } from "./gameRules";
 import { readSettings } from "./aiSettings";
 import { LEEKWARS_GITHUB_TOKEN } from "./github";
@@ -36,7 +36,8 @@ Trois types de conseils, et eux seuls :
   replaces = 0. Le coût suit les paliers fournis (« paliers » : [points déjà ajoutés, capital, gain]) à partir de
   « pointsAjoutes » ; le gain doit être atteignable exactement (ex. force sous 200 points ajoutés : gain pair) et le
   coût total ne dépasse pas le capital libre. Si « capital.utilisable » est faux, ne propose aucun conseil capital.
-- arme / puce : équiper un objet. Cible : item = id de l'objet dans le catalogue fourni, niveau requis au plus celui
+- arme / puce : équiper un objet. Cible : item = id d'un objet du « catalogueAccessible » fourni, et de lui seul : il ne
+  contient que les objets de l'inventaire ou en vente au marché ; tout autre objet (même connu du jeu) est refusé. Niveau requis au plus celui
   du poireau, pas déjà équipé ; replaces = id d'un objet équipé du même type à retirer (obligatoire si tous les
   emplacements sont pris), sinon 0 ; gains = []. Dis s'il est dans l'inventaire ou à acheter.
 Chaque conseil : title (une ligne, l'action), facts (chiffres des données avec leur échantillon), hypothesis (pourquoi
@@ -162,10 +163,14 @@ async function buildContext(uid: string, admin: boolean, leek: any, account: any
     profil = `inconnu (${e instanceof HttpsError ? e.message : "dépôt d'IA illisible"})`;
   }
   const catalogue = Object.entries(catalog)
-    .filter(([, i]) => typeof i?.level === "number" && i.level <= leek.level && (i.kind === "weapon" || i.kind === "chip"))
+    // Seulement ce que l'éleveur peut avoir : dans son inventaire, ou en vente au marché (pas les objets spéciaux).
+    .filter(([key, i]) => typeof i?.level === "number" && i.level <= leek.level && (i.kind === "weapon" || i.kind === "chip") &&
+      obtainable(i.kind, Number(key.split("_")[1]), i, account.inventory) !== null)
     .sort(([, a], [, b]) => b.level - a.level)
     .map(([key, i]) => ({
       id: Number(key.split("_")[1]), type: i.kind === "weapon" ? "arme" : "puce", nom: i.fr ?? i.name, niveau: i.level,
+      obtention: obtainable(i.kind, Number(key.split("_")[1]), i, account.inventory) === "inventaire"
+        ? "dans l'inventaire" : `au marché : ${i.price ?? "?"} habs`,
       pt: i.cost ?? null, portee: i.minRange == null ? null : `${i.minRange}-${i.maxRange}`,
       ...(i.kind === "chip" ? { recuperation: i.cooldown ?? null } : {}),
       effets: [...(i.effects ?? []).map((e: any) => effectText(e, labels)),

@@ -67,6 +67,16 @@ function checkCapital(raw: RawTarget, leek: LeekState): Checked {
 /** Garde du remplacement : usage réel des objets et caractéristiques du poireau (`gameRules.replacementProblem`). */
 export type Guard = { usage: ReturnType<typeof usageByItem> | null; stats: Record<string, number> };
 
+/**
+ * Comment l'éleveur peut obtenir un objet : déjà dans l'inventaire du compte, ou achetable au marché de Leek Wars
+ * (`buyable`, recopié du marché par la synchro). null : ni l'un ni l'autre (objet spécial, retiré du marché ou inconnu).
+ */
+export function obtainable(kind: "weapon" | "chip", item: number, info: any, inventory: any): "inventaire" | "a-acheter" | null {
+  const stock: any[] = inventory?.[kind === "weapon" ? "weapons" : "chips"] ?? [];
+  if (stock.some((x) => x?.template === item)) return "inventaire";
+  return info?.buyable === true ? "a-acheter" : null;
+}
+
 function checkItem(
   type: "arme" | "puce", raw: RawTarget, leek: LeekState, inventory: any, catalog: Record<string, any>, guard?: Guard,
 ): Checked {
@@ -99,8 +109,8 @@ function checkItem(
   if (typeof max === "number" && replaces === null && worn.length >= max) {
     return { error: `les ${max} emplacements sont pris et la cible ne dit pas quel objet remplacer` };
   }
-  const stock: any[] = inventory?.[kind === "weapon" ? "weapons" : "chips"] ?? [];
-  const status = stock.some((x) => x?.template === item) ? "inventaire" : "a-acheter";
+  const status = obtainable(kind, item!, info, inventory);
+  if (!status) return { error: `${name} n'est ni dans l'inventaire ni en vente au marché de Leek Wars` };
   return { target: { type, kind, item: item!, name, level: info.level, replaces, replacesName, status } };
 }
 

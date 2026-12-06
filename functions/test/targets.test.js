@@ -9,7 +9,8 @@ const catalog = {
   weapon_38: { kind: "weapon", name: "machine_gun", fr: "Mitraillette", level: 10 },
   weapon_45: { kind: "weapon", name: "laser", fr: "Laser", level: 80 },
   chip_1: { kind: "chip", name: "shock", fr: "Choc", level: 1 },
-  chip_2: { kind: "chip", name: "spark", fr: "Étincelle", level: 6 },
+  chip_2: { kind: "chip", name: "spark", fr: "Étincelle", level: 6, buyable: true },
+  chip_3: { kind: "chip", name: "trebuchet", fr: "Trébuchet", level: 6 },
 };
 // Niveau 20 : base de vie 157 ; 10 points de force déjà ajoutés.
 const leek = {
@@ -64,6 +65,10 @@ test("puce : emplacement libre, à acheter ; remplacement d'un objet non porté 
   assert.equal(r.target.status, "a-acheter");
   assert.equal(r.target.replaces, null);
   assert.match(check("puce", { item: 2, replaces: 99 }).error, /n'est pas équipée/);
+});
+
+test("objet hors du marché et absent de l'inventaire refusé (objet spécial du jeu)", () => {
+  assert.match(check("puce", { gains: [], item: 3, replaces: 0 }).error, /ni dans l'inventaire ni en vente au marché/);
 });
 
 test("effet : libellé officiel, bornes et durée", () => {

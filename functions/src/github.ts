@@ -194,8 +194,10 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
   const hq = (await getFirestore().doc(`users/${uid}`).get()).get("deployMode") === "hq";
   let base: { ref: string; tag: string | null; number?: number | null; release?: string | null } | null = null;
   if (hq) {
-    const last = (await getFirestore().collection("deployments").where("ownerUid", "==", uid).orderBy("createdAt", "desc").limit(20).get())
-      .docs.find((d) => d.get("etat") === "ok");
+    // Deux égalités, sans orderBy : aucune dépendance à un index composite ; le plus récent est choisi ici.
+    const oks = await getFirestore().collection("deployments").where("ownerUid", "==", uid).where("etat", "==", "ok").get();
+    const at = (d: FirebaseFirestore.QueryDocumentSnapshot) => d.get("createdAt")?.toMillis?.() ?? 0;
+    const last = oks.docs.sort((a, b) => at(b) - at(a))[0];
     if (last) base = { ref: String(last.get("commit")), tag: null, number: last.get("numero") ?? null, release: last.get("titre") ?? null };
   } else {
     const refs = await gh<any[]>(r, "/git/matching-refs/tags/leek-");

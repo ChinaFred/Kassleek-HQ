@@ -88,6 +88,12 @@ class _TestSheetState extends State<TestSheet> {
   /// En solo : un autre de nos poireaux du même compte comme adversaire (id), à la place des robots.
   int? _opponent;
 
+  /// Vrai si les réglages viennent de la dernière série de cette cible (une ligne le dit).
+  bool _rappele = false;
+
+  /// Vrai quand IA de test, adversaires et réglages rappelés sont lus : les listes déroulantes sont créées après.
+  bool _pret = false;
+
   /// Poireaux du même compte que le poireau testé (adversaires possibles), lus dans Firestore.
   List<Map<String, dynamic>> _candidats = const [];
 
@@ -96,8 +102,65 @@ class _TestSheetState extends State<TestSheet> {
   @override
   void initState() {
     super.initState();
-    _chargerIas();
-    if (_solo) _chargerCandidats();
+    _init();
+  }
+
+  /// IA de test et adversaires possibles d'abord, puis réglages de la dernière série de la même cible.
+  Future<void> _init() async {
+    await Future.wait([_chargerIas(), if (_solo) _chargerCandidats()]);
+    await _rappel();
+    if (mounted) setState(() => _pret = true);
+  }
+
+  /// Même cible : même poireau en solo, même compte en fermier, même composition en équipe.
+  bool _memeCible(Map<String, dynamic> s) {
+    final t = widget.target;
+    if (s['kind'] != t['kind']) return false;
+    return switch (t['kind']) {
+      'solo' => s['leekId'] == t['leekId'],
+      'farmer' => s['farmerId'] == t['farmerId'],
+      _ => s['compositionId'] == t['compositionId'],
+    };
+  }
+
+  /// Reprend les réglages de la dernière série de test de cette cible (adversaire, IA, nombre, graine), s'ils sont
+  /// encore valables (IA de test toujours dans le dépôt, adversaire toujours sur le compte).
+  Future<void> _rappel() async {
+    try {
+      final docs = (await mine(
+        'testSeries',
+      ).orderBy('createdAt', descending: true).limit(50).get()).docs;
+      final s = docs.map((d) => d.data()).where(_memeCible).firstOrNull;
+      if (s == null || !mounted) return;
+      final o = Map<String, dynamic>.from((s['options'] as Map?) ?? {});
+      final ias = {for (final a in _ais ?? const []) a['path']};
+      final adversaires = {for (final l in _candidats) l['id']};
+      setState(() {
+        final n = (s['count'] as num?)?.toInt();
+        if (const [1, 5, 10, 20].contains(n)) _count = n!;
+        _opponent = adversaires.contains(o['opponent'])
+            ? o['opponent'] as int
+            : null;
+        _bot = _opponent == null && robots.containsKey(o['bot'])
+            ? o['bot'] as int
+            : null;
+        final botAi = o['botAi'];
+        if (botAi is String &&
+            (botAiLabels.containsKey(botAi) || ias.contains(botAi))) {
+          _botAi = _opponent != null && !botAi.startsWith('Tests/')
+              ? 'lambda'
+              : botAi;
+        }
+        _ai = ias.contains(o['ai']) ? o['ai'] as String : null;
+        if (o['seed'] is int) {
+          _fixedSeed = true;
+          _seed.text = '${o['seed']}';
+        }
+        _rappele = true;
+      });
+    } catch (e) {
+      debugPrint('Réglages de la dernière série illisibles : $e');
+    }
   }
 
   Future<void> _chargerCandidats() async {
@@ -204,7 +267,9 @@ class _TestSheetState extends State<TestSheet> {
               style: theme.textTheme.titleLarge,
             ),
             Text(
-              'Gratuits, hors classement, contre les robots de Leek Wars.',
+              _rappele
+                  ? 'Gratuits, hors classement. Réglages repris de ta dernière série sur ${widget.label}.'
+                  : 'Gratuits, hors classement, contre les robots de Leek Wars.',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
             titre('Adversaire'),
@@ -275,7 +340,7 @@ class _TestSheetState extends State<TestSheet> {
               ],
             ),
             titre('IA de ${_solo ? 'ton poireau' : 'tes poireaux'}'),
-            if (_ais == null)
+            if (!_pret || _ais == null)
               const LinearProgressIndicator()
             else ...[
               DropdownButtonFormField<String?>(

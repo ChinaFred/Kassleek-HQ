@@ -23,12 +23,15 @@ class Pastille extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (leading != null) ...[leading!, const SizedBox(width: 4)],
-          Text(
-            text,
-            style: TextStyle(
-              color: c,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
+          // Flexible : dans une colonne étroite, le texte passe à la ligne au lieu de déborder.
+          Flexible(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: c,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ],

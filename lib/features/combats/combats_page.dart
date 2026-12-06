@@ -436,35 +436,9 @@ class _CombatsPageState extends State<CombatsPage> {
                   ),
                 ),
                 for (final l in leeks)
-                  ListTile(
-                    dense: true,
-                    // Un appui ouvre la fiche du poireau (profil, caractéristiques, équipement).
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => PoireauPage(leekId: l['id'] as int),
-                      ),
-                    ),
-                    leading: LeekAvatar(
-                      level: l['level'] as int?,
-                      skin: l['skin'],
-                      size: 32,
-                    ),
-                    title: Text(
-                      '${l['name']}',
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: Wrap(
-                      spacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        Text('Niv. ${l['level']}'),
-                        TalentPastille(l['talent']),
-                        if ((l['capital'] as num? ?? 0) > 0)
-                          CapitalPastille(l['capital']),
-                        _EquipementMini(leek: l),
-                      ],
-                    ),
-                    trailing: Row(
+                  _ligneEtroite(
+                    context,
+                    actions: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         AnalyseBouton(
@@ -481,6 +455,36 @@ class _CombatsPageState extends State<CombatsPage> {
                           remaining,
                         ),
                       ],
+                    ),
+                    tile: (actions) => ListTile(
+                      dense: true,
+                      // Un appui ouvre la fiche du poireau (profil, caractéristiques, équipement).
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => PoireauPage(leekId: l['id'] as int),
+                        ),
+                      ),
+                      leading: LeekAvatar(
+                        level: l['level'] as int?,
+                        skin: l['skin'],
+                        size: 32,
+                      ),
+                      title: Text(
+                        '${l['name']}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Wrap(
+                        spacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text('Niv. ${l['level']}'),
+                          TalentPastille(l['talent']),
+                          if ((l['capital'] as num? ?? 0) > 0)
+                            CapitalPastille(l['capital']),
+                          _EquipementMini(leek: l),
+                        ],
+                      ),
+                      trailing: actions,
                     ),
                   ),
                 // Combats fermier (tous les poireaux du compte) et d'équipe (par composition), séparés des
@@ -664,5 +668,25 @@ class _EquipementMini extends StatelessWidget {
             ),
       ],
     ),
+  );
+}
+
+/// Ligne de poireau : boutons à droite sur grand écran, sous la ligne sur téléphone, pour laisser au nom et aux
+/// pastilles toute la largeur.
+Widget _ligneEtroite(
+  BuildContext context, {
+  required Widget actions,
+  required Widget Function(Widget? actions) tile,
+}) {
+  if (MediaQuery.sizeOf(context).width >= 600) return tile(actions);
+  return Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      tile(null),
+      Padding(
+        padding: const EdgeInsets.only(right: 16, bottom: 4),
+        child: Align(alignment: Alignment.centerRight, child: actions),
+      ),
+    ],
   );
 }

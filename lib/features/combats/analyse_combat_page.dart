@@ -222,9 +222,17 @@ LectureCombat lireCombat(Map f, Map ind, Map? report) {
 /// tour de chaque poireau et de ses bulbes. Les données viennent d'`analyzeFight` (rangées dans le combat ensuite) ; un
 /// combat de test (`f['test']`) est lu dans `testFights`.
 class AnalyseCombatPage extends StatefulWidget {
-  const AnalyseCombatPage(this.f, {super.key, required this.catalog});
+  const AnalyseCombatPage(
+    this.f, {
+    super.key,
+    required this.catalog,
+    this.adversaire = false,
+  });
   final Map f;
   final Map<String, dynamic> catalog;
+
+  /// Combat de test contre un de nos poireaux : analyse du camp adverse (son journal) au lieu du nôtre.
+  final bool adversaire;
 
   @override
   State<AnalyseCombatPage> createState() => _AnalyseCombatPageState();
@@ -249,6 +257,7 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
         await callServer('analyzeFight', {
           'fightId': widget.f['id'],
           if (widget.f['test'] == true) 'test': true,
+          if (widget.adversaire) 'side': 'opponent',
         }, const Duration(minutes: 2)) as Map,
       );
       if (!mounted) return;
@@ -266,10 +275,23 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
   @override
   Widget build(BuildContext context) {
     final f = widget.f;
-    final (icon, label) = resultLabel(f['result']);
+    // Vu de l'adversaire, une victoire de notre camp est sa défaite.
+    final result = !widget.adversaire
+        ? f['result']
+        : switch (f['result']) {
+            'win' => 'loss',
+            'loss' => 'win',
+            final r => r,
+          };
+    final (icon, label) = resultLabel(result);
+    final nom = (f['opponent'] as Map?)?['name'];
     return Scaffold(
       appBar: AppBar(
-        title: Text('Analyse du combat · $label'),
+        title: Text(
+          widget.adversaire
+              ? 'Analyse de l\'adversaire $nom · $label'
+              : 'Analyse du combat · $label',
+        ),
         actions: const [MenuCompte()],
       ),
       body: _error != null

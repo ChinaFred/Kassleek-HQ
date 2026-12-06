@@ -9,7 +9,7 @@ const PATH = /^\/lwimg\/((?:[a-z0-9_]+\/){0,3}[a-z0-9_]+\.png)$/;
  * fenêtres. Le CDN de Hosting garde chaque image un mois : la fonction n'est appelée qu'au premier affichage.
  * Images publiques, aucune donnée d'utilisateur : pas de contrôle d'accès.
  */
-export const lwImage = onRequest({ invoker: "public", maxInstances: 5, memory: "128MiB" }, async (req, res) => {
+export const lwImage = onRequest({ invoker: "public", maxInstances: 5, memory: "256MiB" }, async (req, res) => {
   const m = PATH.exec(req.path);
   if (req.method !== "GET" || !m) {
     res.status(404).send("Not found");

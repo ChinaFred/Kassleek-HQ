@@ -614,7 +614,13 @@ class _OpponentSheetState extends State<_OpponentSheet> {
               child: Wrap(
                 spacing: 8,
                 children: [
-                  for (final n in [1, 5, 10])
+                  // Pas assez de combats pour 5 ou 10 : le bouton lance ceux qui restent (« 4 au hasard »), sans doublon.
+                  for (final n in {
+                    for (final n in [1, 5, 10])
+                      remaining is int && remaining > 0 && n > remaining
+                          ? remaining
+                          : n,
+                  })
                     ActionChip(
                       label: Text('$n au hasard'),
                       onPressed: remaining is int && n > remaining

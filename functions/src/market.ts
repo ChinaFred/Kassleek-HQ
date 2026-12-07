@@ -14,10 +14,18 @@ const DAILY_BUYS = 30;
 
 type MarketItem = { id: number; type: number; level: number; price: number | null; buyable: boolean };
 
-/** Objets du marché, vus par le compte `farmerId` (session). */
+/**
+ * Objets du marché, vus par le compte `farmerId` (session). La réponse est indexée par rang (`"0"`, `"1"`…), pas par
+ * identifiant d'objet : chercher un objet avec `findItem`, jamais par `items[id]`.
+ */
 async function marketOf(farmerId: number): Promise<Record<string, MarketItem>> {
   const res = await lwAuth<{ items: Record<string, MarketItem> }>(farmerId, "GET", "market/get-item-templates");
   return res.items ?? {};
+}
+
+/** Arme ou puce d'identifiant `itemId` dans la réponse du marché (indexée par rang). */
+export function findItem(items: Record<string, MarketItem>, itemId: number): MarketItem | undefined {
+  return Object.values(items).find((it) => it?.id === itemId && KINDS[it.type] !== undefined);
 }
 
 /**
@@ -87,7 +95,7 @@ export const buyItem = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     .filter((x: any) => Number(x?.template) === itemId)
     .reduce((n: number, x: any) => n + (Number(x?.quantity) || 1), 0);
   try {
-    const item = (await marketOf(farmerId))[String(itemId)];
+    const item = findItem(await marketOf(farmerId), itemId);
     if (!item || !KINDS[item.type]) throw new HttpsError("not-found", "Objet absent du marché.");
     if (!item.buyable || typeof item.price !== "number") throw new HttpsError("failed-precondition", BUY_ERRORS.item_not_buyable);
     if (item.price !== expected) {

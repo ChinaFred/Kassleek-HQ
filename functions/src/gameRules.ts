@@ -6,6 +6,10 @@
  */
 
 /** Caractéristique du lanceur qui multiplie chaque type d'effet (`1 + carac/100`, la vie : `vie/100`). */
+/** Seuils de la garde du remplacement : objet servi dans au moins PART % d'au moins MIN combats analysés. */
+export const GUARD_PART = 50;
+export const GUARD_MIN = 10;
+
 export const SCALING: Record<number, string> = {
   1: "strength", 2: "wisdom", 12: "wisdom", 5: "resistance", 6: "resistance", 20: "agility",
   3: "science", 4: "science", 7: "science", 8: "science", 21: "science", 22: "science", 25: "science", 30: "science", 45: "science",
@@ -36,8 +40,10 @@ Méthode obligatoire pour une arme ou une puce :
 1. Calcule la valeur réelle avec les caractéristiques du poireau (« valeurs » du catalogue : moyenne par usage, par PT,
    critique moyen compris), pas la valeur brute.
 2. Pour un remplacement, compare dans « facts » l'objet retiré et l'objet proposé : effet, valeur réelle, valeur par PT,
-   récupération, portée, usage réel de l'objet retiré. Un objet utilisé dans la plupart des combats ne se retire que
-   pour un objet qui fait le même travail en mieux ; le serveur refuse sinon.
+   récupération, portée, usage réel de l'objet retiré. Règle stricte, appliquée telle quelle par le serveur : un objet
+   équipé dont « partCombats » vaut au moins ${GUARD_PART} %, sur au moins ${GUARD_MIN} combats analysés, ne se retire QUE pour un
+   objet dont le premier effet est du même type et dont « principalParPT » est strictement plus grand. Sinon, ne propose
+   pas ce remplacement : prends un emplacement libre, ou retire plutôt un objet peu utilisé ; s'il n'y en a pas, dis-le.
 3. Vérifie que l'effet sert le profil (poids non nul) et le rôle du poireau (soigneur, frappeur, soutien).
 4. Ne propose pas un objet que tu ne sais pas chiffrer : dis ce qui manque.`;
 
@@ -90,9 +96,6 @@ export function usageByItem(rows: UsageRow[]) {
   return { combats: n, objets: out };
 }
 
-/** Seuils de la garde du remplacement : objet servi dans au moins PART % d'au moins MIN combats analysés. */
-export const GUARD_PART = 50;
-export const GUARD_MIN = 10;
 
 /**
  * Garde du remplacement : un objet très utilisé ne se retire que pour un objet de même effet principal, de meilleure

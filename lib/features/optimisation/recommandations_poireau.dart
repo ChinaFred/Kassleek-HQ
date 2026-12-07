@@ -547,7 +547,11 @@ class _Message extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (kind == 'recommandation') ...[
+          // Conseil dont la cible est refusée par le serveur : réduit à une ligne grise, le texte de Claude derrière
+          // « Voir », pour ne pas lire « fais ceci » suivi d'un démenti.
+          if (kind == 'recommandation' && m['targetError'] != null)
+            _Ecarte(m)
+          else if (kind == 'recommandation') ...[
             Text(
               '${type == null ? '' : '$type · '}${m['title'] ?? ''}',
               style: const TextStyle(fontWeight: FontWeight.bold),
@@ -560,9 +564,9 @@ class _Message extends StatelessWidget {
             ),
           ] else
             SelectableText(m['text'] as String? ?? ''),
-          if (m['target'] is Map)
+          if (m['target'] is Map && m['targetError'] == null)
             _Cible(Map<String, dynamic>.from(m['target']), farmerId: farmerId),
-          if (m['targetError'] != null)
+          if (m['targetError'] != null && kind != 'recommandation')
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
@@ -696,6 +700,50 @@ class _Cible extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           body,
+        ],
+      ),
+    );
+  }
+}
+
+/// Conseil écarté : sa cible a été refusée par le serveur (règle du jeu ou garde du remplacement).
+class _Ecarte extends StatelessWidget {
+  const _Ecarte(this.m);
+  final Map<String, dynamic> m;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Theme(
+      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+      child: ExpansionTile(
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: EdgeInsets.zero,
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        leading: Icon(Icons.block, color: scheme.onSurfaceVariant),
+        title: Text(
+          'Conseil écarté : ${m['title'] ?? ''}',
+          style: TextStyle(
+            color: scheme.onSurfaceVariant,
+            decoration: TextDecoration.lineThrough,
+          ),
+        ),
+        subtitle: Text(
+          'Le serveur l\'a refusé : ${m['targetError']}.',
+          style: small?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        children: [
+          Text(
+            'Ce que Claude proposait (à ne pas appliquer) :',
+            style: small?.copyWith(fontStyle: FontStyle.italic),
+          ),
+          const SizedBox(height: 4),
+          _Conseil(
+            facts: m['facts'],
+            hypothesis: m['hypothesis'],
+            action: m['action'],
+          ),
         ],
       ),
     );

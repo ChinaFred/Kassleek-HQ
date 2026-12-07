@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/items.dart';
+import '../../core/theme.dart';
 import '../../core/server.dart';
 
 /// Bouton « Acheter » d'une arme ou d'une puce (J10), en habs, pour le compte `farmerId`. Prix et statut viennent du
@@ -24,6 +25,10 @@ class AcheterBouton extends StatefulWidget {
 
 class _AcheterBoutonState extends State<AcheterBouton> {
   bool _busy = false;
+
+  /// Résultat du dernier achat, affiché sous le bouton : visible même quand le bouton est dans une fenêtre, qui
+  /// cache les messages du bas de l'écran. `(texte, erreur ?)`.
+  (String, bool)? _resultat;
   late final _account = FirebaseFirestore.instance
       .doc('accounts/${widget.farmerId}')
       .snapshots();
@@ -53,7 +58,10 @@ class _AcheterBoutonState extends State<AcheterBouton> {
       ),
     );
     if (ok != true || !mounted) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _resultat = null;
+    });
     final messenger = ScaffoldMessenger.of(context);
     try {
       final res = await callServer('buyItem', {
@@ -61,19 +69,24 @@ class _AcheterBoutonState extends State<AcheterBouton> {
         'itemId': widget.itemId,
         'expectedPrice': price,
       });
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            (res as Map?)?['synced'] == false
-                ? 'Acheté : $label. L\'inventaire se mettra à jour à la prochaine synchro.'
-                : 'Acheté : $label. Il est dans l\'inventaire.',
-          ),
-        ),
-      );
-    } on ServerException catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: Text('Achat impossible : ${e.message}')),
-      );
+      final texte = (res as Map?)?['synced'] == false
+          ? 'Acheté : $label. L\'inventaire se mettra à jour à la prochaine synchro.'
+          : 'Acheté : $label. Il est dans l\'inventaire.';
+      if (mounted) setState(() => _resultat = (texte, false));
+      messenger.showSnackBar(SnackBar(content: Text(texte)));
+    } catch (e) {
+      // Toute erreur, même inattendue (réseau, délai), est affichée : jamais d'achat muet.
+      // Réseau, délai ou erreur interne : l'achat a pu passer, on ne dit pas « impossible » (risque de double achat).
+      final incertain =
+          e is! ServerException ||
+          RegExp(r'\[(unavailable|deadline-exceeded|internal)\]$')
+              .hasMatch(e.message);
+      final texte = incertain
+          ? 'Résultat incertain : lance une synchro (⟳) et vérifie l\'inventaire avant de racheter.'
+          : 'Achat impossible : ${e.message}';
+      debugPrint(texte);
+      if (mounted) setState(() => _resultat = (texte, true));
+      messenger.showSnackBar(SnackBar(content: Text(texte)));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -102,10 +115,24 @@ class _AcheterBoutonState extends State<AcheterBouton> {
                 (n, x) => n + ((x as Map)['quantity'] as int? ?? 1),
               );
           final short = habs != null && habs < price;
+          final r = _resultat;
           return Wrap(
             spacing: 8,
+            runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              if (r != null)
+                SizedBox(
+                  width: double.infinity,
+                  child: Text(
+                    r.$1,
+                    style: TextStyle(
+                      color: r.$2
+                          ? Theme.of(context).colorScheme.error
+                          : LwColors.of(context).winText,
+                    ),
+                  ),
+                ),
               if (owned > 0) Text('$owned dans l\'inventaire'),
               Tooltip(
                 message: short

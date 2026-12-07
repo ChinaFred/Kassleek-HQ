@@ -80,6 +80,12 @@ export const buyItem = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     throw new HttpsError("unavailable", String(e?.message ?? e));
   };
   let price: number;
+  // Exemplaires de l'objet et habs du compte avant l'achat : comparés après, pour savoir s'il a vraiment eu lieu.
+  let before = 0;
+  let habsBefore = 0;
+  const owned = (farmer: any) => [...(farmer?.weapons ?? []), ...(farmer?.chips ?? [])]
+    .filter((x: any) => Number(x?.template) === itemId)
+    .reduce((n: number, x: any) => n + (Number(x?.quantity) || 1), 0);
   try {
     const item = (await marketOf(farmerId))[String(itemId)];
     if (!item || !KINDS[item.type]) throw new HttpsError("not-found", "Objet absent du marché.");
@@ -89,6 +95,8 @@ export const buyItem = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     }
     const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
     const habs = Number(self.farmer?.habs ?? 0);
+    before = owned(self.farmer);
+    habsBefore = habs;
     if (habs < item.price) throw new HttpsError("failed-precondition", `${BUY_ERRORS.not_enough_habs} (${habs} pour ${item.price}).`);
     price = item.price;
   } catch (e: any) {
@@ -101,6 +109,22 @@ export const buyItem = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     if (e instanceof LwError || e instanceof NoCredentials) return refuse(e);
     console.error(`Achat de ${itemId} pour ${farmerId} : réponse perdue`, e?.message ?? e);
     throw new HttpsError("unavailable", "Réponse de Leek Wars perdue : l'achat a pu passer. Lance une synchro et vérifie l'inventaire avant de racheter.");
+  }
+  // Leek Wars a répondu sans erreur : on vérifie que l'objet est bien arrivé (ou que les habs ont baissé).
+  let after: any = null;
+  try {
+    after = (await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token")).farmer;
+  } catch (e: any) {
+    console.error(`Achat de ${itemId} pour ${farmerId} : inventaire non relu`, e?.message ?? e);
+  }
+  if (after && owned(after) <= before && Number(after.habs ?? habsBefore) >= habsBefore) {
+    console.error(`Achat de ${itemId} pour ${farmerId} : Leek Wars a répondu sans ajouter l'objet`);
+    // Compté quand même dans le plafond (habs à 0) : une détection fausse reste bornée.
+    await db.runTransaction(async (t) => {
+      const n = ((await t.get(counter)).get("calls") as number | undefined) ?? 0;
+      t.set(counter, { calls: n + 1, uid }, { merge: true });
+    });
+    throw new HttpsError("failed-precondition", "Leek Wars n'a pas confirmé l'achat (objet absent de l'inventaire, habs inchangés). Lance une synchro et vérifie l'inventaire avant de racheter.");
   }
   await db.runTransaction(async (t) => {
     const n = ((await t.get(counter)).get("calls") as number | undefined) ?? 0;

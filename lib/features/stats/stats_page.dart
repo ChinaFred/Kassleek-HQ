@@ -375,6 +375,15 @@ class _Tableau extends StatelessWidget {
       filtres: filtresClaude,
       vide: fights.isEmpty,
       resume: resume,
+      aAnalyser: combatsAAnalyser(fights),
+      // Tous les filtres : périmètre (poireau, compte, version), type, période.
+      cle: [
+        scope,
+        type,
+        jours,
+        leek,
+        (parmi.toList()..sort()).join(','),
+      ].join('|'),
     );
     final courant = Perimetre(
       scope: scope,
@@ -534,14 +543,22 @@ class _Tableau extends StatelessWidget {
   }
 }
 
+/// Combats envoyés par appel à `analyzeReports` (200 au plus côté serveur) : petit lot, pour une barre de progression
+/// régulière et un arrêt rapide.
+const _lotJournaux = 25;
+
 /// « Constats Claude » : dernier décryptage du périmètre (poireau ou « Tous les poireaux ») et bouton « Décrypter
-/// avec Claude ». Un appel par clic, après confirmation du coût.
+/// avec Claude ». Un appel par clic, après confirmation du coût. Avant l'appel à Claude, HQ analyse le journal des
+/// combats du périmètre qui n'ont pas de rapport à jour (`analyzeReports`, Leek Wars seulement) : les cartes et le
+/// résumé envoyé à Claude portent alors sur tous les combats.
 class _ConstatsClaude extends StatefulWidget {
   const _ConstatsClaude({
     required this.scope,
     required this.filtres,
     required this.resume,
     required this.vide,
+    required this.aAnalyser,
+    required this.cle,
   });
 
   final String scope;
@@ -551,31 +568,132 @@ class _ConstatsClaude extends StatefulWidget {
   /// Aucun combat dans les filtres : rien à décrypter.
   final bool vide;
 
+  /// Ids des combats du périmètre dont le journal reste à analyser (`combatsAAnalyser`), recalculés par le flux.
+  final List<int> aAnalyser;
+
+  /// Clé de tous les filtres : si elle change pendant l'analyse, Claude n'est pas appelé.
+  final String cle;
+
   @override
   State<_ConstatsClaude> createState() => _ConstatsClaudeState();
 }
 
-class _ConstatsClaudeState extends State<_ConstatsClaude> {
+class _ConstatsClaudeState extends State<_ConstatsClaude>
+    with AutomaticKeepAliveClientMixin {
   final _busy = ValueNotifier(false);
+
+  /// Analyse des journaux en cours : (faits, total), sinon null.
+  final _progres = ValueNotifier<(int, int)?>(null);
+
+  /// « Arrêter » demandé : l'analyse s'arrête après l'appel en cours.
+  final _arret = ValueNotifier(false);
+
+  // Gardé en vie hors de l'écran pendant le travail : défiler vers les cartes n'arrête pas l'analyse.
+  @override
+  bool get wantKeepAlive => _busy.value;
+
+  @override
+  void initState() {
+    super.initState();
+    _busy.addListener(updateKeepAlive);
+  }
 
   @override
   void dispose() {
     _busy.dispose();
+    _progres.dispose();
+    _arret.dispose();
     super.dispose();
   }
 
+  void _message(String texte) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texte)));
+  }
+
+  /// Analyse les journaux de `ids` par lots, tant qu'il en reste, puis attend que les rapports arrivent par le flux des
+  /// combats (15 s au plus). Rend false si l'éleveur a arrêté : le décryptage est alors annulé.
+  Future<bool> _analyserJournaux(List<int> ids) async {
+    final total = ids.length;
+    var file = ids;
+    var faits = 0, aJour = 0, indisponibles = 0, erreurs = 0;
+    var plafond = false;
+    // Combats traités dont le rapport (ou la marque « plus disponible ») doit arriver par le flux.
+    final attendus = <int>{};
+    _arret.value = false;
+    _progres.value = (0, total);
+    while (file.isNotEmpty && !_arret.value && mounted) {
+      final lot = file.take(_lotJournaux).toList();
+      final r = Map<String, dynamic>.from(
+        await callServer('analyzeReports', {
+          'fightIds': lot,
+        }, const Duration(minutes: 6)) as Map,
+      );
+      int n(String k) => (r[k] as num?)?.toInt() ?? 0;
+      final traites = n('traites').clamp(0, lot.length);
+      final aRevoir = {
+        ...((r['aRevoir'] as List?) ?? const []).whereType<int>(),
+      };
+      attendus.addAll(lot.take(traites).where((id) => !aRevoir.contains(id)));
+      faits += n('faits');
+      aJour += n('aJour');
+      indisponibles += n('indisponibles');
+      erreurs += n('erreurs') + n('recents');
+      file = file.sublist(traites);
+      _progres.value = (total - file.length, total);
+      if (r['plafond'] == true) {
+        plafond = true;
+        break;
+      }
+      if (traites == 0) break;
+    }
+    if (!mounted) return false;
+    if (_arret.value) {
+      _message(
+        'Analyse arrêtée : ${total - file.length} / $total journaux. Décryptage annulé.',
+      );
+      return false;
+    }
+    final limite = DateTime.now().add(const Duration(seconds: 15));
+    while (mounted &&
+        DateTime.now().isBefore(limite) &&
+        widget.aAnalyser.any(attendus.contains)) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+    _message(
+      'Journaux : $faits analysés, $aJour déjà à jour, $indisponibles plus disponibles, $erreurs en erreur'
+      '${plafond ? ' ; plafond du jour atteint, ${file.length} non analysés' : ''}.',
+    );
+    return mounted;
+  }
+
   Future<void> _run() async {
+    final todo = [...widget.aAnalyser];
+    final cle = widget.cle;
+    final avant = todo.isEmpty
+        ? ''
+        : 'HQ analyse d\'abord le journal de ${todo.length} combat${todo.length > 1 ? 's' : ''} sur Leek Wars '
+              '(non facturé, quelques minutes). ';
     final ok = await confirmerAppelClaude(
       context,
       title: 'Décrypter avec Claude ?',
       body:
-          'Envoie le résumé des 7 cartes de « ${widget.scope} » (${widget.filtres['type']}, '
+          '${avant}Envoie le résumé des 7 cartes de « ${widget.scope} » (${widget.filtres['type']}, '
           '${widget.filtres['periode']}) à Claude (quelques centimes). Il en tire 3 constats au plus.',
       ok: 'Décrypter',
     );
     if (!ok || !mounted) return;
     _busy.value = true;
     try {
+      if (todo.isNotEmpty) {
+        if (!await _analyserJournaux(todo)) return;
+        if (widget.cle != cle) {
+          _message(
+            'Filtres changés pendant l\'analyse : relance le décryptage.',
+          );
+          return;
+        }
+      }
       await callServer('explainStats', {
         'scope': widget.scope,
         'filtres': widget.filtres,
@@ -588,22 +706,22 @@ class _ConstatsClaudeState extends State<_ConstatsClaude> {
             .showSnackBar(SnackBar(content: Text(e.message)));
       }
     } catch (e, s) {
-      // Résumé des cartes incalculable : journalisé et affiché.
-      debugPrint('Résumé pour Claude impossible : $e\n$s');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Résumé des statistiques incalculable.'),
-          ),
-        );
-      }
+      // Résumé des cartes incalculable, ou réponse de l'analyse des journaux illisible : journalisé et affiché.
+      debugPrint('Décryptage impossible : $e\n$s');
+      _message(
+        'Décryptage impossible : résumé ou analyse des journaux illisible.',
+      );
     } finally {
-      _busy.value = false;
+      if (mounted) {
+        _busy.value = false;
+        _progres.value = null;
+      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     final theme = Theme.of(context);
     return StreamBuilder(
       // Pas de tri côté serveur (pas d'index composite) : peu d'analyses par périmètre.
@@ -694,6 +812,12 @@ class _ConstatsClaudeState extends State<_ConstatsClaude> {
                 ),
               ],
             ),
+            ValueListenableBuilder(
+              valueListenable: _progres,
+              builder: (context, p, _) => p == null
+                  ? const SizedBox.shrink()
+                  : _ProgresJournaux(faits: p.$1, total: p.$2, arret: _arret),
+            ),
             if (constats != null && constats.isNotEmpty && f != null)
               Text(
                 'Sur les combats ${f['type'] ?? '?'}, ${f['periode'] ?? '?'}.',
@@ -706,6 +830,47 @@ class _ConstatsClaudeState extends State<_ConstatsClaude> {
       },
     );
   }
+}
+
+/// Barre « Analyse des journaux : X / N » et bouton Arrêter (effet après l'appel en cours).
+class _ProgresJournaux extends StatelessWidget {
+  const _ProgresJournaux({
+    required this.faits,
+    required this.total,
+    required this.arret,
+  });
+  final int faits, total;
+  final ValueNotifier<bool> arret;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Analyse des journaux : $faits / $total',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 4),
+              LinearProgressIndicator(value: total == 0 ? null : faits / total),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        ValueListenableBuilder(
+          valueListenable: arret,
+          builder: (_, arrete, _) => TextButton(
+            onPressed: arrete ? null : () => arret.value = true,
+            child: Text(arrete ? 'Arrêt…' : 'Arrêter'),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// Un constat : chiffre en gras, texte, pastille de confiance, action proposée.

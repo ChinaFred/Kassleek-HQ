@@ -1,0 +1,13 @@
+{
+  "_doc": "Logique dupliquée app / serveur (journaux à analyser avant « Décrypter avec Claude ») : needsReport (functions/src/reportBatch.ts) et journalAAnalyser (lib/features/stats/stats.dart). Rejouée par functions/test/reportBatch.test.js et test/stats_test.dart. versionRapport suit REPORT_VERSION (functions/src/fightReport.ts) : un changement se fait des deux côtés, cas ajouté ici d'abord.",
+  "versionRapport": 2,
+  "cas": [
+    { "cas": "jamais analysé", "combat": { "id": 1 }, "attendu": true },
+    { "cas": "rapport à la version courante", "combat": { "id": 2, "fightReport": { "version": 2 } }, "attendu": false },
+    { "cas": "rapport d'une version antérieure", "combat": { "id": 3, "fightReport": { "version": 1 } }, "attendu": true },
+    { "cas": "ancien rapport sans version", "combat": { "id": 4, "fightReport": { "cuts": [] } }, "attendu": true },
+    { "cas": "journal plus disponible, ancien rapport gardé", "combat": { "id": 5, "fightReport": { "version": 1 }, "fightReportUnavailable": { "_seconds": 1 } }, "attendu": false },
+    { "cas": "journal plus disponible, sans rapport", "combat": { "id": 6, "fightReportUnavailable": { "_seconds": 1 } }, "attendu": false },
+    { "cas": "échec récent (session refusée) : reste à analyser", "combat": { "id": 7, "fightReportError": "x", "fightReportFailedAt": { "_seconds": 1 } }, "attendu": true }
+  ]
+}

@@ -347,6 +347,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   cible), consigne : aucun groupe sous 20 combats commenté. Même poste de coût (`decryptage-stats`), même plafond,
   même confirmation ; rangés dans `analyses` (même `scope`, plus `filters` et `constats`). Un ancien décryptage
   (texte) s'affiche « Ancien décryptage : relance-le » ; une app ancienne qui envoie `tables` reçoit « Mets l'app à jour ».
+- 8 décembre : « Décrypter avec Claude » analyse d'abord le journal des combats du périmètre sans rapport à jour (`analyzeReports`, même analyse qu'`analyzeFight`, Leek Wars seulement ; lots de 25 envoyés par l'app, 200 au plus par appel, budget de 150 s vérifié avant chaque requête (combat interrompu ni écrit ni compté), 2 000 combats lus sur Leek Wars par jour ; journal refusé 404/410 marqué `fightReportUnavailable` et plus retenté, 403 compté en erreur ; détail illisible depuis moins de 24 h pas retenté ; barre « Analyse des journaux : X / N » et Arrêter, qui annule le décryptage, comme un filtre changé pendant l'analyse ; règle partagée `functions/test/fixtures/report-todo.json`).
 - 5 décembre : l'archive Git des combats (`LWGarden/Data/fights`, workflow « Archive des combats ») quitte le dépôt d'IA ;
   le workflow « Import des combats » de HQ est retiré. HQ archive seul (`archive.ts`) ; le dépôt d'IA lit une copie
   (`HqCopy.py`). Garden ne sert plus qu'au déploiement (`Garden.py push`, `publications.json`).

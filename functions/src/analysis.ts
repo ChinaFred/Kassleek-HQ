@@ -4,11 +4,12 @@ import { lwGet } from "./leekwars";
 import { requireMember, ownedDoc } from "./access";
 import { frenchTexts, syncCatalog } from "./sync";
 import { ACCOUNTS_KEY } from "./crypto";
-import { lwAuth } from "./session";
+import { lwAuth, LwError } from "./session";
 import { fightReport, RawFightLogs, REPORT_VERSION } from "./fightReport";
 import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { usageByItem } from "./gameRules";
 import { catchUpAccount } from "./archive";
+import { BatchStop, BUDGET_MS, DAILY_FIGHTS, LeekWarsGate, logsGoneFor, parseFightIds, reportState, reservation } from "./reportBatch";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
 /** Plafond de combats analysés par appel (et donc de `fight/get` de rattrapage). */
@@ -20,7 +21,7 @@ const SCAN = 500;
 const RETRY_MS = 7 * 24 * 3600 * 1000;
 
 /** Délai avant de relire le journal de l'IA d'un combat après un échec (session refusée, combat purgé). */
-const LOGS_RETRY_MS = 3600 * 1000;
+export const LOGS_RETRY_MS = 3600 * 1000;
 
 /** Clé de version d'IA d'un combat : commit publié, ou « inconnue » (combat lancé depuis l'app, sans publication connue). */
 const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
@@ -198,21 +199,121 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   if (stored && Date.now() - failedAt < LOGS_RETRY_MS) {
     return { indicators: stored, report: null, logsError: d.get("fightReportError") ?? "Journal de l'IA illisible : réessaie dans une heure." };
   }
+  const r = await analyzeDoc(uid, d, { test });
+  return { indicators: r.indicators, report: r.report, logsError: r.logsError };
+});
+
+/**
+ * Analyse en lot des journaux des combats de l'appelant (« Décrypter avec Claude », avant l'appel à Claude) : même analyse
+ * que `analyzeFight`, combat par combat dans l'ordre reçu, au débit de `lwGet`/`lwAuth`. Chaque combat est revérifié
+ * (propriétaire, terminé, hors test) ; un combat déjà à jour, au journal plus disponible ou en échec récent est ignoré.
+ * Une erreur sur un combat est journalisée et comptée, le lot continue. Plafond de `DAILY_FIGHTS` combats lus sur Leek Wars
+ * par jour : réservés au départ, rendus à la fin s'ils n'ont pas servi. S'arrête au budget de temps ; `traites` est le
+ * nombre de combats passés, depuis le début de la liste, `restants` ceux que l'app renverra. Pas de Claude.
+ */
+export const analyzeReports = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
+  const uid = await requireMember(req);
+  const ids = parseFightIds(req.data?.fightIds);
+  const db = getFirestore();
+  const deadline = Date.now() + BUDGET_MS;
+  const usageRef = db.doc(`usage/reports-${uid}-${new Date().toISOString().slice(0, 10)}`);
+  const reserved = await db.runTransaction(async (t) => {
+    const used = Number((await t.get(usageRef)).get("fights") ?? 0);
+    const r = reservation(used, DAILY_FIGHTS, ids.length);
+    if (r > 0) t.set(usageRef, { fights: used + r, uid }, { merge: true });
+    return r;
+  });
+  const out = { traites: 0, faits: 0, aJour: 0, indisponibles: 0, recents: 0, erreurs: 0, aRevoir: [] as number[] };
+  const gate = new LeekWarsGate(reserved, deadline);
+  let plafond = false;
+  let texts: ReturnType<typeof reportTexts> | null = null;
+  try {
+    const docs = await db.getAll(...ids.map((id) => db.doc(`fights/${id}`)));
+    for (const [k, d] of docs.entries()) {
+      if (Date.now() >= deadline) break;
+      const state = reportState(d.exists ? d.data() : null, uid, Date.now(), LOGS_RETRY_MS);
+      if (state === "a-jour") out.aJour++;
+      else if (state === "indisponible") out.indisponibles++;
+      else if (state === "recent") {
+        out.recents++;
+        out.aRevoir.push(ids[k]);
+      } else if (state === "refuse") {
+        out.erreurs++;
+        out.aRevoir.push(ids[k]);
+        console.error(`Analyse en lot : combat ${ids[k]} refusé (absent, d'un autre utilisateur, pas terminé ou de test)`);
+      } else {
+        const guard = gate.forFight();
+        try {
+          const r = await analyzeDoc(uid, d, { beforeLeekWars: guard.before, texts: () => (texts ??= reportTexts()) });
+          if (r.report) out.faits++;
+          else if (r.logsGone) out.indisponibles++;
+          else {
+            out.erreurs++;
+            out.aRevoir.push(ids[k]);
+          }
+        } catch (e: any) {
+          if (e instanceof BatchStop) {
+            // Combat interrompu avant une requête : rien n'est écrit, il n'est pas compté et reste à faire.
+            guard.cancel();
+            plafond = e.reason === "plafond";
+            break;
+          }
+          out.erreurs++;
+          out.aRevoir.push(ids[k]);
+          console.error(`Analyse en lot : combat ${ids[k]} non analysé`, e?.message ?? e);
+        }
+      }
+      out.traites = k + 1;
+    }
+  } finally {
+    if (gate.unused > 0) {
+      await usageRef.update({ fights: FieldValue.increment(-gate.unused) }).catch((e: any) =>
+        console.error("Analyse en lot : plafond du jour non rendu", e?.message ?? e));
+    }
+  }
+  return { ...out, restants: ids.length - out.traites, plafond, plafondJour: DAILY_FIGHTS };
+});
+
+export type AnalyzeOptions = {
+  /** Combat de test (`testFights`) : rien n'est rangé dans `fightRaw`. */
+  test?: boolean;
+  /** Appelée avant chaque requête à Leek Wars : lève `BatchStop` pour arrêter le combat sans rien écrire. */
+  beforeLeekWars?: () => void;
+  /** Lecture du rangement (`loadRaw` par défaut ; remplacée par les tests). */
+  load?: typeof loadRaw;
+  /** Textes du rapport, lus une fois par appel en lot. Par défaut `reportTexts()`. */
+  texts?: () => Promise<[Record<string, string>, Record<string, string>]>;
+};
+
+/**
+ * Indicateurs et rapport d'un combat de l'appelant (propriétaire vérifié par l'appelant), rangés dans le combat. Lu par
+ * `analyzeFight` (un combat) et `analyzeReports` (en lot). `logsGone` : Leek Wars ne rend plus le journal (combat purgé) ;
+ * le combat est marqué `fightReportUnavailable` pour que l'analyse en lot ne le retente pas.
+ */
+export async function analyzeDoc(uid: string, d: FirebaseFirestore.DocumentSnapshot, opts: AnalyzeOptions = {}) {
+  const id = Number(d.id);
+  const test = opts.test === true;
+  const ref = d.ref;
+  const stored = storedIndicators(d);
   // Combat déjà rangé (archive ou app) : pas d'appel à Leek Wars pour le détail, ni pour le journal s'il y est.
-  const raw = test ? null : await loadRaw(id).catch((e) => {
+  const raw = test ? null : await (opts.load ?? loadRaw)(id).catch((e) => {
     console.error(`Combat ${id} : rangement illisible`, e?.message ?? e);
     return null;
   });
   let f: any = raw?.fight;
+  if (!f) opts.beforeLeekWars?.();
   try {
     // Sans session, Leek Wars refuse certains combats (409 fight_with_secret_trophy) : nouvel essai avec celle du compte.
     f ??= await lwGet<any>(`fight/get/${id}`).catch(async (e: any) => {
       console.warn(`Combat ${id} : détail public refusé, essai avec la session du compte`, e?.message ?? e);
       const fid = Number(d.get("farmerId"));
       await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
+      opts.beforeLeekWars?.();
       return lwAuth<any>(fid, "GET", `fight/get/${id}`, undefined, { relogin: false });
     });
   } catch (e: any) {
+    // Lot arrêté avant la seconde requête : rien n'est écrit.
+    if (e instanceof BatchStop) throw e;
     console.error(`Combat ${id} : détail illisible`, e?.message ?? e);
     await ref.update({ indicatorsFailedAt: FieldValue.serverTimestamp() });
     throw new HttpsError("unavailable", "Leek Wars ne rend pas le détail de ce combat.");
@@ -225,7 +326,11 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   }
   let logs: RawFightLogs | null = null;
   let logsError: string | null = null;
+  let logsGone = false;
   const fid = Number(d.get("farmerId"));
+  // Garde vérifiée avant toute écriture : un combat arrêté ici (budget, plafond) ne laisse rien.
+  const storedLogs = raw?.logs?.[String(fid)] as RawFightLogs | undefined;
+  if (!storedLogs) opts.beforeLeekWars?.();
   try {
     if (!raw && !test) await saveFightRaw(f, "app");
   } catch (e: any) {
@@ -234,26 +339,34 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   try {
     // Session et journal du compte du combat seulement, revérifié : il doit appartenir à l'appelant.
     await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
-    const stored = raw?.logs?.[String(fid)];
-    logs = (stored as RawFightLogs | undefined) ?? await lwAuth<RawFightLogs>(fid, "GET", `fight/get-logs/${id}`);
-    if (!stored && !test) {
+    logs = storedLogs ?? await lwAuth<RawFightLogs>(fid, "GET", `fight/get-logs/${id}`);
+    if (!storedLogs && !test) {
       await saveLogsRaw(id, fid, logs, "app").catch((e) => console.error(`Combat ${id} : journal non rangé`, e?.message ?? e));
     }
   } catch (e: any) {
     console.error(`Combat ${id} : journal de l'IA illisible`, e?.message ?? e);
-    logsError = "Journal de l'IA illisible : session du compte refusée, ou combat trop ancien.";
+    logsGone = logsGoneFor(e instanceof LwError ? e.status : null, Date.now() / 1000 - Number(f?.date ?? 0));
+    logsError = logsGone
+      ? "Journal de l'IA plus disponible sur Leek Wars (combat trop ancien)."
+      : "Journal de l'IA illisible : session du compte refusée, ou combat trop ancien.";
   }
-  const [texts, entityNames] = logs ? await reportTexts() : [{}, {}];
+  const [texts, entityNames] = logs ? await (opts.texts ?? reportTexts)() : [{}, {}];
   const report = fightReport(f, logs, names, texts, entityNames);
   try {
     await ref.update({
       indicators: ind, indicatorsFailedAt: FieldValue.delete(),
       ...(logs
-        ? { fightReport: report, fightReportFailedAt: FieldValue.delete(), fightReportError: FieldValue.delete() }
-        : { fightReportFailedAt: FieldValue.serverTimestamp(), fightReportError: logsError }),
+        ? {
+          fightReport: report, fightReportFailedAt: FieldValue.delete(), fightReportError: FieldValue.delete(),
+          fightReportUnavailable: FieldValue.delete(),
+        }
+        : {
+          fightReportFailedAt: FieldValue.serverTimestamp(), fightReportError: logsError,
+          ...(logsGone ? { fightReportUnavailable: FieldValue.serverTimestamp() } : {}),
+        }),
     });
   } catch (e) {
     console.error(`Combat ${id} : rapport non rangé`, e);
   }
-  return { indicators: ind, report: logs ? report : null, logsError };
-});
+  return { indicators: ind, report: logs ? report : null, logsError, logsGone };
+}

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kassleek_hq/features/stats/stats.dart';
 
@@ -38,6 +41,40 @@ Map<String, dynamic> combat(
 };
 
 void main() {
+  group('journaux à analyser (fixture partagée avec le serveur)', () {
+    final Map fixture = jsonDecode(
+      File('functions/test/fixtures/report-todo.json').readAsStringSync(),
+    );
+    test('version du rapport identique des deux côtés', () {
+      expect(versionRapport, fixture['versionRapport']);
+    });
+    test('cas de la fixture', () {
+      for (final c in (fixture['cas'] as List).cast<Map>()) {
+        expect(
+          journalAAnalyser(c['combat'] as Map),
+          c['attendu'],
+          reason: '${c['cas']}',
+        );
+      }
+    });
+    test('ids des combats à analyser, du plus récent au plus ancien', () {
+      expect(
+        combatsAAnalyser([
+          {'id': 1, 'date': 100},
+          {
+            'id': 2,
+            'date': 300,
+            'fightReport': {'version': versionRapport},
+          },
+          {'id': 3, 'date': 200},
+          {'date': 400},
+          {'id': 4, 'date': 50, 'fightReportUnavailable': true},
+        ]),
+        [3, 1],
+      );
+    });
+  });
+
   test('score attendu : talents égaux = 0,5 ; +400 de talent ≈ 0,91', () {
     expect(expectedScore(500, 500), closeTo(0.5, 1e-9));
     expect(expectedScore(900, 500), closeTo(0.909, 1e-3));

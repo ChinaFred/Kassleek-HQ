@@ -407,6 +407,30 @@ Defaites partsDefaites(List<Map> fights) {
   return d;
 }
 
+/// Version courante du rapport de combat (`REPORT_VERSION`, `functions/src/fightReport.ts`). Un changement se fait des
+/// deux côtés : `functions/test/fixtures/report-todo.json` le vérifie.
+const versionRapport = 2;
+
+/// Le journal du combat reste à analyser avant « Décrypter avec Claude » : pas de rapport à la version courante, et
+/// journal pas marqué indisponible sur Leek Wars. Même règle que `needsReport` (serveur, `functions/src/reportBatch.ts`) :
+/// cas partagés dans `functions/test/fixtures/report-todo.json`.
+bool journalAAnalyser(Map f) =>
+    f['fightReportUnavailable'] == null &&
+    (f['fightReport'] as Map?)?['version'] != versionRapport;
+
+/// Ids des combats dont le journal reste à analyser, du plus récent au plus ancien.
+List<int> combatsAAnalyser(List<Map> fights) {
+  final todo =
+      [
+        for (final f in fights)
+          if (f['id'] is int && journalAAnalyser(f)) f,
+      ]..sort(
+        (a, b) =>
+            ((b['date'] as num?) ?? 0).compareTo((a['date'] as num?) ?? 0),
+      );
+  return [for (final f in todo) f['id'] as int];
+}
+
 /// Carte 6 : tours joués sous les PT max, recherches écourtées et coupures du jeu, pour une version.
 class Gaspillage {
   Gaspillage(this.number);

@@ -663,26 +663,35 @@ class _Cible extends StatelessWidget {
         valueListenable: catalog,
         builder: (context, cat, _) {
           final info = cat['${t['kind']}_${t['item']}'] as Map?;
-          return Row(
+          // Bouton d'achat sous la ligne : dans une Row, son message de résultat (pleine largeur) écrasait le texte.
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ItemImage(
-                kind: t['kind'] as String,
-                name: info?['name'] as String? ?? '${t['name']}',
-                size: 32,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${t['name']} (niv. ${t['level']}) · '
-                  '${t['status'] == 'inventaire' ? 'dans l\'inventaire' : 'à acheter'}'
-                  '${t['replacesName'] == null ? '' : ' · remplace ${t['replacesName']}'}',
-                ),
+              Row(
+                children: [
+                  ItemImage(
+                    kind: t['kind'] as String,
+                    name: info?['name'] as String? ?? '${t['name']}',
+                    size: 32,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${t['name']} (niv. ${t['level']}) · '
+                      '${t['status'] == 'inventaire' ? 'dans l\'inventaire' : 'à acheter'}'
+                      '${t['replacesName'] == null ? '' : ' · remplace ${t['replacesName']}'}',
+                    ),
+                  ),
+                ],
               ),
               if (farmerId != null && t['status'] != 'inventaire')
-                AcheterBouton(
-                  farmerId: farmerId!,
-                  kind: t['kind'] as String,
-                  itemId: t['item'] as int,
+                Padding(
+                  padding: const EdgeInsets.only(top: 4, left: 40),
+                  child: AcheterBouton(
+                    farmerId: farmerId!,
+                    kind: t['kind'] as String,
+                    itemId: t['item'] as int,
+                  ),
                 ),
             ],
           );

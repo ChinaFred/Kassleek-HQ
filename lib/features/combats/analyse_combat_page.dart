@@ -1,3 +1,4 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -7,6 +8,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../../core/versions.dart';
 import '../reglages/menu_compte.dart';
+import '../stats/stats.dart' show versionRapport;
 import 'fight_tile.dart';
 
 /// Lecture d'un combat en phrases simples, tirée des indicateurs (`fight/get`) et du rapport du journal de l'IA
@@ -218,9 +220,25 @@ LectureCombat lireCombat(Map f, Map ind, Map? report) {
   );
 }
 
+/// Où est rangé le rapport d'un combat de `fights` déjà analysé : `combat` (rapport complet encore dans le combat, écrit
+/// avant `fightReports`), `aPart` (résumé dans le combat, rapport complet dans `fightReports/{id}`), ou null (pas
+/// d'analyse, ou indicateurs absents). Un combat de test garde son rapport dans `testFights` : null.
+enum RapportRange { combat, aPart }
+
+RapportRange? rapportRange(Map f) {
+  final r = f['fightReport'];
+  if (f['test'] == true || r is! Map || f['indicators'] is! Map) return null;
+  return r['tp'] is List ? RapportRange.aPart : RapportRange.combat;
+}
+
+/// Le combat a une analyse rangée (rapport du journal de l'IA) : la page d'analyse l'ouvre sans relancer l'analyse.
+bool combatAnalyse(Map f) => rapportRange(f) != null;
+
 /// Page « Analyse du combat » : résumé, ce qui a marché, ce qui a moins bien marché, coupures du jeu, recherches écourtées, bugs, puis le tour par
-/// tour de chaque poireau et de ses bulbes. Les données viennent d'`analyzeFight` (rangées dans le combat ensuite) ; un
-/// combat de test (`f['test']`) est lu dans `testFights`.
+/// tour de chaque poireau et de ses bulbes. Un combat déjà analysé (`rapportRange`) est lu dans Firestore : indicateurs du
+/// combat et rapport complet de `fightReports/{id}`, sans appel au serveur, s'il est à la version courante. Sinon, ou sur
+/// « Réanalyser », les données viennent d'`analyzeFight`, qui les range ; un combat de test (`f['test']`) est lu dans
+/// `testFights` par le serveur.
 class AnalyseCombatPage extends StatefulWidget {
   const AnalyseCombatPage(
     this.f, {
@@ -250,14 +268,59 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() => _error = null);
+  /// Analyse rangée du combat à la version courante (`versionRapport`), lue sans relancer l'analyse : (indicateurs,
+  /// rapport complet), ou null. Une version antérieure, ou une lecture refusée, rend null : `analyzeFight` prend le relais.
+  Future<(Map, Map)?> _rangee() async {
+    final f = widget.f;
+    if (widget.adversaire) return null;
+    final resume = f['fightReport'];
+    if (resume is! Map || resume['version'] != versionRapport) return null;
+    switch (rapportRange(f)) {
+      case RapportRange.combat:
+        return (f['indicators'] as Map, resume);
+      case RapportRange.aPart:
+        try {
+          final d = await FirebaseFirestore.instance
+              .doc('fightReports/${f['id']}')
+              .get();
+          final report = d.data()?['report'];
+          return report is Map && report['version'] == versionRapport
+              ? (f['indicators'] as Map, report)
+              : null;
+        } catch (e, s) {
+          // Permission refusée ou document absent : journalisé, l'analyse passe par le serveur.
+          debugPrint('Analyse rangée du combat ${f['id']} illisible : $e\n$s');
+          return null;
+        }
+      case null:
+        return null;
+    }
+  }
+
+  /// `force` (« Réanalyser ») : l'analyse rangée n'est pas lue, `analyzeFight` refait l'analyse.
+  Future<void> _load({bool force = false}) async {
+    setState(() {
+      _error = null;
+      if (force) _ind = null;
+    });
     try {
+      final rangee = force ? null : await _rangee();
+      if (rangee != null) {
+        if (mounted) {
+          setState(() {
+            _ind = rangee.$1;
+            _report = rangee.$2;
+            _logsError = null;
+          });
+        }
+        return;
+      }
       final r = Map<String, dynamic>.from(
         await callServer('analyzeFight', {
           'fightId': widget.f['id'],
           if (widget.f['test'] == true) 'test': true,
           if (widget.adversaire) 'side': 'opponent',
+          if (force) 'force': true,
         }, const Duration(minutes: 2)) as Map,
       );
       if (!mounted) return;
@@ -292,7 +355,17 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
               ? 'Analyse de l\'adversaire $nom · $label'
               : 'Analyse du combat · $label',
         ),
-        actions: const [MenuCompte()],
+        actions: [
+          if (!widget.adversaire)
+            TextButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: const Text('Réanalyser'),
+              onPressed: _ind == null && _error == null
+                  ? null
+                  : () => _load(force: true),
+            ),
+          const MenuCompte(),
+        ],
       ),
       body: _error != null
           ? EtatErreur('Analyse impossible.', detail: _error, onRetry: _load)

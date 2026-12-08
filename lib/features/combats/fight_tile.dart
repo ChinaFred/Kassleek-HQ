@@ -4,13 +4,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/items.dart';
+import '../../core/pastilles.dart';
 import '../../core/theme.dart';
+import 'analyse_combat_page.dart';
 import 'indicateurs.dart';
 
 const _types = {0: 'solo', 1: 'fermier', 2: 'équipe', 3: 'battle royale'};
 
 /// Une ligne de combat : barre et fond de la couleur du résultat, camps, durée, date, indicateurs s'il y en a
-/// (ceux de `leekName`, sinon de notre premier poireau). Un appui ouvre le détail, ou lance `onTap` s'il est donné.
+/// (ceux de `leekName`, sinon de notre premier poireau). Un appui ouvre le détail, ou lance `onTap` s'il est donné. Un
+/// combat analysé (`combatAnalyse`) porte la pastille « Analysé » et un bouton qui ouvre son analyse rangée.
 class FightTile extends StatelessWidget {
   const FightTile(this.f, {super.key, this.leekName, this.onTap});
   final Map<String, dynamic> f;
@@ -22,6 +25,7 @@ class FightTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final lw = LwColors.of(context);
     final done = f['status'] == 'done';
+    final analyse = done && combatAnalyse(f);
     final style = lw.result(f['result']);
     final (icon, label) = done
         ? resultLabel(f['result'])
@@ -61,12 +65,22 @@ class FightTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        label,
-                        style: TextStyle(
-                          color: textColor,
-                          fontWeight: FontWeight.bold,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                color: textColor,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                          if (analyse) ...[
+                            const SizedBox(width: 8),
+                            Pastille('Analysé', color: scheme.primary),
+                          ],
+                        ],
                       ),
                       if (done)
                         Text(
@@ -86,6 +100,12 @@ class FightTile extends StatelessWidget {
                     ],
                   ),
                 ),
+                if (analyse)
+                  IconButton(
+                    tooltip: 'Voir l\'analyse du combat',
+                    icon: const Icon(Icons.insights),
+                    onPressed: () => ouvrirAnalyseCombat(context, f),
+                  ),
                 if (done && f['id'] != null)
                   IconButton(
                     tooltip: 'Voir le combat sur Leek Wars',
@@ -100,6 +120,17 @@ class FightTile extends StatelessWidget {
     );
   }
 }
+
+/// Ouvre la page « Analyse du combat » d'un combat (analyse rangée lue sans la relancer, sinon analysée).
+void ouvrirAnalyseCombat(BuildContext context, Map f) =>
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ValueListenableBuilder(
+          valueListenable: catalog,
+          builder: (_, cat, _) => AnalyseCombatPage(f, catalog: cat),
+        ),
+      ),
+    );
 
 /// Ouvre la page du combat sur leekwars.com (navigateur ou onglet).
 Future<void> openFight(BuildContext context, Object id) async {

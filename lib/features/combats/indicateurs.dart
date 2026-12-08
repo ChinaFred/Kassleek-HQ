@@ -66,7 +66,7 @@ class IndicateursLigne extends StatelessWidget {
   }
 }
 
-/// Bouton du détail d'un combat : ouvre la page « Analyse du combat ».
+/// Bouton du détail d'un combat : ouvre la page « Analyse du combat » (« Voir l'analyse » si elle est rangée).
 class AnalyseCombat extends StatelessWidget {
   const AnalyseCombat(this.f, {super.key, required this.catalog});
   final Map f;
@@ -77,7 +77,7 @@ class AnalyseCombat extends StatelessWidget {
     alignment: Alignment.centerLeft,
     child: FilledButton.tonalIcon(
       icon: const Icon(Icons.insights),
-      label: const Text('Analyser ce combat'),
+      label: Text(combatAnalyse(f) ? 'Voir l\'analyse' : 'Analyser ce combat'),
       onPressed: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => AnalyseCombatPage(f, catalog: catalog),

@@ -142,4 +142,37 @@ void main() {
     expect(l.ecourtees, isEmpty);
     expect(l.nonDistinguees.single, startsWith('Coupures aux tours 2 et 4'));
   });
+
+  test('analyse rangée : à part (résumé dans le combat), dans le combat (ancien), absente', () {
+    const ind = {'turns': 3};
+    expect(
+      rapportRange({
+        'indicators': ind,
+        'fightReport': {'version': 3, 'tp': []},
+      }),
+      RapportRange.aPart,
+    );
+    expect(
+      rapportRange({
+        'indicators': ind,
+        'fightReport': {'version': 2, 'entities': []},
+      }),
+      RapportRange.combat,
+    );
+    expect(rapportRange({'indicators': ind}), isNull);
+    expect(
+      rapportRange({
+        'fightReport': {'tp': []},
+      }),
+      isNull,
+    );
+    expect(
+      combatAnalyse({
+        'test': true,
+        'indicators': ind,
+        'fightReport': {'entities': []},
+      }),
+      isFalse,
+    );
+  });
 }

@@ -49,12 +49,14 @@ test("rapports : recherches écourtées, coupures du jeu, ancien total, PT perdu
     },
     { fightReport: { cuts: [{ who: "A", count: 2 }], interruptions: [{ who: "A", count: 1 }] } },
     { fightReport: null },
+    // Résumé rangé dans le combat (rapport complet dans fightReports).
+    { fightReport: { version: 3, searchCuts: [{ who: "A", count: 1 }], gameCuts: [], tp: [{ who: "A", turns: 2, tpLost: 4 }, { who: "B", turns: 9, tpLost: 9 }] } },
   ];
   const r = reportAggregate(fights, "A");
-  assert.strictEqual(r.combatsRapportes, 2);
-  assert.deepStrictEqual([r.recherchesEcourtees, r.coupuresDuJeu, r.coupuresNonDistinguees], [3, 1, 3]);
-  assert.strictEqual(r.toursAvecPT, 2);
-  assert.strictEqual(r.ptPerdusParTour, 1);
+  assert.strictEqual(r.combatsRapportes, 3);
+  assert.deepStrictEqual([r.recherchesEcourtees, r.coupuresDuJeu, r.coupuresNonDistinguees], [4, 1, 3]);
+  assert.strictEqual(r.toursAvecPT, 4);
+  assert.strictEqual(r.ptPerdusParTour, 1.5);
   assert.match(r.toursHorsDePortee, /non fourni/);
 });
 

@@ -8,6 +8,7 @@ import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import '../combats/analyse_combat_page.dart';
 import '../combats/fight_tile.dart';
 import '../combats/indicateurs.dart';
 import '../combats/test_series_page.dart';
@@ -413,6 +414,9 @@ class _PoireauPageState extends State<PoireauPage> {
                 final combats = [
                   _Titre('Derniers combats'),
                   _DerniersCombats(leekName: l['name'] as String),
+                  const SizedBox(height: 16),
+                  _Titre('Combats analysés'),
+                  _CombatsAnalyses(leekName: l['name'] as String),
                 ];
                 final left = [...entete, ...plusLoin];
                 final right = [...equipement, ...combats];
@@ -892,6 +896,81 @@ class _DerniersCombatsState extends State<_DerniersCombats> {
                 child: TextButton(
                   onPressed: () => setState(() => _tout = true),
                   child: const Text('Voir les 20 derniers'),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// Combats lus pour trouver ceux qui ont une analyse rangée.
+const _combatsLusPourAnalyses = 100;
+
+/// Combats du poireau qui ont une analyse rangée (journal de l'IA analysé), parmi ses 100 derniers : 10, puis tous sur
+/// demande. Un appui ouvre « Analyse du combat », lue sans relancer l'analyse.
+class _CombatsAnalyses extends StatefulWidget {
+  const _CombatsAnalyses({required this.leekName});
+  final String leekName;
+
+  @override
+  State<_CombatsAnalyses> createState() => _CombatsAnalysesState();
+}
+
+class _CombatsAnalysesState extends State<_CombatsAnalyses> {
+  int _essai = 0;
+  bool _tout = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder(
+      key: ValueKey(_essai),
+      stream: mine('fights')
+          .where('usNames', arrayContains: widget.leekName)
+          .orderBy('date', descending: true)
+          .limit(_combatsLusPourAnalyses)
+          .snapshots(),
+      builder: (context, fSnap) {
+        if (fSnap.hasError) {
+          return EtatErreur(
+            'Lecture des combats impossible.',
+            detail: fSnap.error,
+            onRetry: () => setState(() => _essai++),
+          );
+        }
+        if (!fSnap.hasData) return const EtatChargement();
+        final analyses = [
+          for (final d in fSnap.data!.docs)
+            if (d.data() case final f when combatAnalyse(f)) f,
+        ];
+        if (analyses.isEmpty) {
+          return const EtatVide(
+            'Aucun combat analysé parmi les $_combatsLusPourAnalyses derniers. « Décrypter avec Claude » (Statistiques) '
+            'ou « Analyser ce combat » (détail d\'un combat) en analysent.',
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${analyses.length} combat${analyses.length > 1 ? 's' : ''} analysé${analyses.length > 1 ? 's' : ''} '
+              'parmi les ${fSnap.data!.docs.length} derniers.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            for (final f in analyses.take(_tout ? analyses.length : 10))
+              FightTile(
+                f,
+                leekName: widget.leekName,
+                onTap: () => ouvrirAnalyseCombat(context, f),
+              ),
+            if (!_tout && analyses.length > 10)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => setState(() => _tout = true),
+                  child: Text('Voir les ${analyses.length}'),
                 ),
               ),
           ],

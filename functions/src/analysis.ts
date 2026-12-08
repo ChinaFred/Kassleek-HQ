@@ -5,7 +5,7 @@ import { requireMember, ownedDoc } from "./access";
 import { frenchTexts, syncCatalog } from "./sync";
 import { ACCOUNTS_KEY } from "./crypto";
 import { lwAuth, LwError } from "./session";
-import { fightReport, RawFightLogs, REPORT_VERSION } from "./fightReport";
+import { fightReport, isReportSummary, RawFightLogs, REPORT_VERSION, reportSummary } from "./fightReport";
 import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { usageByItem } from "./gameRules";
 import { catchUpAccount } from "./archive";
@@ -170,8 +170,10 @@ export async function storedAggregate(uid: string, name: string) {
 
 /**
  * Analyse un seul combat de l'appelant (page « Analyse du combat ») : indicateurs (`fight/get`) et rapport tour par tour
- * tiré du journal de l'IA (`fight/get-logs`, session du compte du combat). Les deux sont rangés dans le combat ; un
- * combat déjà analysé les rend sans appel. Sans journal lisible, le rapport n'est pas rangé (nouvel essai au prochain
+ * tiré du journal de l'IA (`fight/get-logs`, session du compte du combat). Indicateurs et résumé rangés dans le combat,
+ * rapport complet dans `fightReports/{id}` ; un combat déjà analysé à la version courante les rend sans appel à Leek Wars,
+ * sauf avec `force: true` (« Réanalyser », compté dans le plafond du jour). Journal illisible : l'analyse rangée
+ * précédente est rendue avec `logsError`. Sans journal lisible, le rapport n'est pas rangé (nouvel essai au prochain
  * appel) et `logsError` dit pourquoi. Pas de Claude. Avec `test: true`, lit un combat de test (`testFights`, même contrôle
  * du propriétaire) ; son détail brut est rangé à part dans `fightRaw`, marqué `test: true`, pour l'export seulement.
  */
@@ -193,15 +195,57 @@ export const analyzeFight = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 12
   }
   const stored = storedIndicators(d);
   const storedReport = d.get("fightReport");
-  if (stored && storedReport?.version === REPORT_VERSION) return { indicators: stored, report: storedReport };
+  // Rapport complet déjà rangé, de toute version : à part (`fightReports`), ou dans le document (combat de test, ou
+  // combat analysé avant le rangement à part).
+  const previous = storedReport && typeof storedReport === "object" && (test || !isReportSummary(storedReport))
+    ? storedReport
+    : storedReport ? await storedFullReport(id, uid) : null;
+  // « Réanalyser » : pas de rapport rangé rendu tel quel ; propriétaire, délai d'une heure et plafond du jour tiennent.
+  const force = req.data?.force === true;
+  if (!force && stored && previous?.version === REPORT_VERSION) return { indicators: stored, report: previous };
   // Journal illisible il y a moins d'une heure : pas de nouvel appel à Leek Wars (connexions refusées en boucle).
   const failedAt = d.get("fightReportFailedAt")?.toMillis?.() ?? 0;
   if (stored && Date.now() - failedAt < LOGS_RETRY_MS) {
-    return { indicators: stored, report: null, logsError: d.get("fightReportError") ?? "Journal de l'IA illisible : réessaie dans une heure." };
+    return {
+      indicators: stored, report: previous,
+      logsError: d.get("fightReportError") ?? "Journal de l'IA illisible : réessaie dans une heure.",
+    };
   }
-  const r = await analyzeDoc(uid, d, { test });
-  return { indicators: r.indicators, report: r.report, logsError: r.logsError };
+  // Analyse forcée : un combat lu sur Leek Wars compte dans le plafond du jour de l'analyse en lot (`DAILY_FIGHTS`).
+  const db = getFirestore();
+  const usageRef = db.doc(`usage/reports-${uid}-${new Date().toISOString().slice(0, 10)}`);
+  const gate = force
+    ? new LeekWarsGate(await db.runTransaction(async (t) => {
+      const used = Number((await t.get(usageRef)).get("fights") ?? 0);
+      const r = reservation(used, DAILY_FIGHTS, 1);
+      if (r > 0) t.set(usageRef, { fights: used + r, uid }, { merge: true });
+      return r;
+    }), Date.now() + BUDGET_MS)
+    : null;
+  try {
+    const r = await analyzeDoc(uid, d, { test, beforeLeekWars: gate?.forFight().before });
+    // Journal illisible : l'analyse rangée précédente reste affichée, avec la raison.
+    return { indicators: r.indicators, report: r.report ?? previous, logsError: r.logsError };
+  } catch (e: any) {
+    if (e instanceof BatchStop) {
+      throw new HttpsError("resource-exhausted", e.reason === "plafond"
+        ? `Plafond de ${DAILY_FIGHTS} combats lus sur Leek Wars par jour atteint : réessaie demain.`
+        : "Temps écoulé avant la lecture sur Leek Wars : réessaie.");
+    }
+    throw e;
+  } finally {
+    if (gate && gate.unused > 0) {
+      await usageRef.update({ fights: FieldValue.increment(-gate.unused) }).catch((e: any) =>
+        console.error(`Réanalyse du combat ${id} : plafond du jour non rendu`, e?.message ?? e));
+    }
+  }
 });
+
+/** Rapport complet d'un combat rangé dans `fightReports/{id}`, ou null s'il manque ou n'est pas à l'appelant. */
+export async function storedFullReport(id: number, uid: string): Promise<any | null> {
+  const r = await getFirestore().doc(`fightReports/${id}`).get();
+  return r.exists && r.get("ownerUid") === uid ? (r.get("report") ?? null) : null;
+}
 
 /**
  * Analyse en lot des journaux des combats de l'appelant (« Décrypter avec Claude », avant l'appel à Claude) : même analyse
@@ -286,7 +330,9 @@ export type AnalyzeOptions = {
 };
 
 /**
- * Indicateurs et rapport d'un combat de l'appelant (propriétaire vérifié par l'appelant), rangés dans le combat. Lu par
+ * Indicateurs et rapport d'un combat de l'appelant (propriétaire vérifié par l'appelant). Les indicateurs et le résumé du
+ * rapport (`reportSummary`) sont rangés dans le combat, le rapport complet dans `fightReports/{id}`, dans la même écriture ;
+ * un combat de test garde son rapport complet dans `testFights/{id}`. Lu par
  * `analyzeFight` (un combat) et `analyzeReports` (en lot). `logsGone` : Leek Wars ne rend plus le journal (combat purgé) ;
  * le combat est marqué `fightReportUnavailable` pour que l'analyse en lot ne le retente pas.
  */
@@ -352,19 +398,30 @@ export async function analyzeDoc(uid: string, d: FirebaseFirestore.DocumentSnaps
   }
   const [texts, entityNames] = logs ? await (opts.texts ?? reportTexts)() : [{}, {}];
   const report = fightReport(f, logs, names, texts, entityNames);
+  // Rapport complet à ranger à part : le nouveau, ou l'ancien encore rangé en entier dans le combat (déplacé sans perte).
+  const old = d.get("fightReport");
+  const full = test ? null : logs ? report : old && typeof old === "object" && !isReportSummary(old) ? old : null;
   try {
-    await ref.update({
+    const batch = getFirestore().batch();
+    batch.update(ref, {
       indicators: ind, indicatorsFailedAt: FieldValue.delete(),
       ...(logs
         ? {
-          fightReport: report, fightReportFailedAt: FieldValue.delete(), fightReportError: FieldValue.delete(),
-          fightReportUnavailable: FieldValue.delete(),
+          fightReport: test ? report : reportSummary(report), fightReportFailedAt: FieldValue.delete(),
+          fightReportError: FieldValue.delete(), fightReportUnavailable: FieldValue.delete(),
         }
         : {
           fightReportFailedAt: FieldValue.serverTimestamp(), fightReportError: logsError,
           ...(logsGone ? { fightReportUnavailable: FieldValue.serverTimestamp() } : {}),
+          ...(full ? { fightReport: reportSummary(full) } : {}),
         }),
     });
+    if (full) {
+      batch.set(getFirestore().doc(`fightReports/${id}`), {
+        ownerUid: uid, fightId: id, farmerId: fid, report: full, updatedAt: FieldValue.serverTimestamp(),
+      });
+    }
+    await batch.commit();
   } catch (e) {
     console.error(`Combat ${id} : rapport non rangé`, e);
   }

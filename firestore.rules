@@ -16,6 +16,8 @@ service cloud.firestore {
     match /accounts/{id} { allow read: if mine(); }
     match /leeks/{id} { allow read: if mine(); }
     match /fights/{id} { allow read: if mine(); }
+    // Rapport complet du journal de l'IA d'un combat (page « Analyse du combat ») ; le combat n'en porte que le résumé.
+    match /fightReports/{id} { allow read: if mine(); }
     match /analyses/{id} { allow read: if mine(); }
     match /recommendations/{id} { allow read: if mine(); }
     // Demandes de changement de profil ou de répliques (J11), ouvertes en issue dans le dépôt d'IA.

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -38,8 +40,89 @@ class _StatsPageState extends State<StatsPage> {
   /// Incrémenté par « Réessayer » : recrée le flux Firestore après une erreur.
   int _essai = 0;
 
+  /// Combats terminés hors test, tels qu'affichés : recalculés une fois par instantané appliqué, pas à chaque build.
+  List<Map<String, dynamic>>? _combats;
+  Object? _erreurCombats;
+
+  /// Dernier instantané reçu des combats, appliqué ou non.
+  QuerySnapshot<Map<String, dynamic>>? _recu;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _abonnement;
+
+  /// Analyse des journaux en lot en cours : les instantanés reçus ne sont pas appliqués (chaque rapport écrit en renvoie
+  /// un) ; l'écran montre la progression, puis les cartes sont calculées une fois, à la fin.
+  final _lot = ValueNotifier(false);
+  late final _lotApi = LotJournaux(
+    debut: () {
+      if (mounted) _lot.value = true;
+    },
+    attendre: _attendreRapports,
+    fin: _finLot,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _ecouter();
+  }
+
+  void _ecouter() {
+    _abonnement?.cancel();
+    _erreurCombats = null;
+    _combats = null;
+    _recu = null;
+    _abonnement = mine('fights')
+        .where('status', isEqualTo: 'done')
+        .snapshots()
+        .listen(
+          (s) {
+            _recu = s;
+            if (!_lot.value) _appliquer();
+          },
+          onError: (Object e, StackTrace st) {
+            debugPrint('Lecture des combats impossible : $e\n$st');
+            if (mounted) setState(() => _erreurCombats = e);
+          },
+        );
+  }
+
+  /// Applique le dernier instantané reçu : liste des combats hors test (contexte 0), recalculée ici une seule fois.
+  void _appliquer() {
+    final s = _recu;
+    if (s == null || !mounted) return;
+    setState(() {
+      _combats = [
+        for (final d in s.docs)
+          if (d.data() case final f when f['context'] != 0) f,
+      ];
+    });
+  }
+
+  /// Attend, `max` au plus, que les combats `ids` aient leur rapport (ou la marque « plus disponible ») dans le dernier
+  /// instantané reçu. Lit seulement ces combats, toutes les 300 ms.
+  Future<void> _attendreRapports(Set<int> ids, Duration max) async {
+    bool attendu() =>
+        _recu?.docs.any(
+          (d) => ids.contains(int.tryParse(d.id)) && journalAAnalyser(d.data()),
+        ) ??
+        false;
+    final limite = DateTime.now().add(max);
+    while (mounted && DateTime.now().isBefore(limite) && attendu()) {
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+    }
+  }
+
+  /// Fin du lot : applique le dernier instantané (cartes et résumé calculés une fois) et attend l'image suivante.
+  Future<void> _finLot() async {
+    if (!mounted) return;
+    _lot.value = false;
+    _appliquer();
+    await WidgetsBinding.instance.endOfFrame;
+  }
+
   @override
   void dispose() {
+    _abonnement?.cancel();
+    _lot.dispose();
     _leek.dispose();
     _compte.dispose();
     _type.dispose();
@@ -95,103 +178,97 @@ class _StatsPageState extends State<StatsPage> {
       for (final d in leekSnap.data!.docs)
         if (d.data()['name'] is String) d.data()['name'] as String: d.data(),
     };
-    return StreamBuilder(
-      key: ValueKey(_essai),
-      stream: mine('fights').where('status', isEqualTo: 'done').snapshots(),
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return EtatErreur(
-            'Lecture des combats impossible.',
-            detail: snap.error,
-            onRetry: () => setState(() => _essai++),
-          );
-        }
-        if (!snap.hasData) {
-          return const EtatChargement(message: 'Chargement des combats…');
-        }
-        // Combats de test (contexte 0) exclus.
-        final all = snap.data!.docs
-            .map((d) => d.data())
-            .where((f) => f['context'] != 0)
-            .toList();
-        if (all.isEmpty) {
-          return const EtatVide(
-            'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
-          );
-        }
-        return ListenableBuilder(
-          listenable: Listenable.merge([
-            _leek,
-            _compte,
-            _type,
-            _jours,
-            _version,
-            catalog,
-          ]),
-          builder: (context, _) {
-            final leek = nos.contains(_leek.value) ? _leek.value : null;
-            final compte = comptes
-                .where((c) => c.id == _compte.value)
-                .firstOrNull;
-            // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans `us`.
-            final parmi = (compte?.poireaux ?? nos).toSet();
-            // Versions proposées : celles des combats des autres filtres (période comprise).
-            final versions = versionsPresentes(
-              filtrer(
-                all,
-                type: _type.value,
-                jours: _jours.value,
-                leek: leek,
-                parmi: parmi,
-                now: DateTime.now(),
-              ),
-            );
-            final version = versions.any((v) => v.$1 == _version.value)
-                ? _version.value
-                : null;
-            final fights = filtrer(
-              all,
-              type: _type.value,
-              jours: _jours.value,
-              leek: leek,
-              parmi: parmi,
-              version: version,
-              now: DateTime.now(),
-            );
-            final base =
-                leek ??
-                (compte == null ? 'Tous les poireaux' : 'Compte ${compte.nom}');
-            return _Tableau(
-              questions: _questions,
-              fiches: fiches,
-              fights: fights,
-              tous: nos,
-              parmi: parmi,
-              leek: leek,
-              scope: version == null ? base : '$base · version $version',
-              type: _type.value,
-              jours: _jours.value,
-              catalog: catalog.value,
-              filtres: _Filtres(
-                comptes: comptes,
-                tous: nos,
-                leek: leek,
-                compte: compte?.id,
-                type: _type.value,
-                jours: _jours.value,
-                onLeek: (v) => _leek.value = v,
-                onCompte: (v) {
-                  _compte.value = v;
-                  _leek.value = null;
-                },
-                versions: versions,
-                version: version,
-                onType: (v) => _type.value = v,
-                onJours: (v) => _jours.value = v,
-                onVersion: (v) => _version.value = v,
-              ),
-            );
-          },
+    if (_erreurCombats != null) {
+      return EtatErreur(
+        'Lecture des combats impossible.',
+        detail: _erreurCombats,
+        onRetry: () => setState(() {
+          _essai++;
+          _ecouter();
+        }),
+      );
+    }
+    final all = _combats;
+    if (all == null) {
+      return const EtatChargement(message: 'Chargement des combats…');
+    }
+    if (all.isEmpty) {
+      return const EtatVide(
+        'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
+      );
+    }
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _leek,
+        _compte,
+        _type,
+        _jours,
+        _version,
+        _lot,
+        catalog,
+      ]),
+      builder: (context, _) {
+        final leek = nos.contains(_leek.value) ? _leek.value : null;
+        final compte = comptes.where((c) => c.id == _compte.value).firstOrNull;
+        // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans `us`.
+        final parmi = (compte?.poireaux ?? nos).toSet();
+        // Versions proposées : celles des combats des autres filtres (période comprise).
+        final versions = versionsPresentes(
+          filtrer(
+            all,
+            type: _type.value,
+            jours: _jours.value,
+            leek: leek,
+            parmi: parmi,
+            now: DateTime.now(),
+          ),
+        );
+        final version = versions.any((v) => v.$1 == _version.value)
+            ? _version.value
+            : null;
+        final fights = filtrer(
+          all,
+          type: _type.value,
+          jours: _jours.value,
+          leek: leek,
+          parmi: parmi,
+          version: version,
+          now: DateTime.now(),
+        );
+        final base =
+            leek ??
+            (compte == null ? 'Tous les poireaux' : 'Compte ${compte.nom}');
+        return _Tableau(
+          questions: _questions,
+          lot: _lotApi,
+          enLot: _lot.value,
+          fiches: fiches,
+          fights: fights,
+          tous: nos,
+          parmi: parmi,
+          leek: leek,
+          scope: version == null ? base : '$base · version $version',
+          type: _type.value,
+          jours: _jours.value,
+          catalog: catalog.value,
+          filtres: _Filtres(
+            comptes: comptes,
+            tous: nos,
+            leek: leek,
+            compte: compte?.id,
+            type: _type.value,
+            jours: _jours.value,
+            onLeek: (v) => _leek.value = v,
+            onCompte: (v) {
+              _compte.value = v;
+              _leek.value = null;
+            },
+            versions: versions,
+            version: version,
+            onType: (v) => _type.value = v,
+            onJours: (v) => _jours.value = v,
+            onVersion: (v) => _version.value = v,
+          ),
         );
       },
     );
@@ -326,9 +403,24 @@ class _Filtres extends StatelessWidget {
 
 /// Constats de Claude, questions à Claude puis les 7 cartes, sur une colonne (téléphone, ou panneau du fil ouvert)
 /// ou deux (grand écran). Le fil s'ouvre en panneau à droite à partir de [largeurPanneauQuestions], sinon en page.
+/// Analyse des journaux en lot, pilotée par « Constats Claude » et appliquée par la page : `debut` suspend l'application
+/// des instantanés des combats, `attendre` guette l'arrivée des rapports, `fin` applique le dernier instantané.
+class LotJournaux {
+  const LotJournaux({
+    required this.debut,
+    required this.attendre,
+    required this.fin,
+  });
+  final VoidCallback debut;
+  final Future<void> Function(Set<int> ids, Duration max) attendre;
+  final Future<void> Function() fin;
+}
+
 class _Tableau extends StatelessWidget {
   const _Tableau({
     required this.questions,
+    required this.lot,
+    required this.enLot,
     required this.fiches,
     required this.fights,
     required this.tous,
@@ -341,6 +433,10 @@ class _Tableau extends StatelessWidget {
     required this.filtres,
   });
   final QuestionsStats questions;
+  final LotJournaux lot;
+
+  /// Analyse des journaux en cours : cartes et suggestions pas calculées, seule la progression est montrée.
+  final bool enLot;
 
   /// Nos poireaux (`leeks`), par nom.
   final Map<String, Map<String, dynamic>> fiches;
@@ -376,6 +472,7 @@ class _Tableau extends StatelessWidget {
       vide: fights.isEmpty,
       resume: resume,
       aAnalyser: combatsAAnalyser(fights),
+      lot: lot,
       // Tous les filtres : périmètre (poireau, compte, version), type, période.
       cle: [
         scope,
@@ -443,7 +540,17 @@ class _Tableau extends StatelessWidget {
 
           // Panneau ouvert : les cartes passent sur une colonne.
           final wide = !panneau && box.maxWidth >= largeurDeuxColonnes;
-          final cartes = fights.isEmpty
+          final cartes = enLot
+              ? const <Widget>[
+                  Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Text(
+                      'Analyse des journaux en cours : les cartes seront calculées à la fin, sur tous les combats.',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ]
+              : fights.isEmpty
               ? <Widget>[
                   EtatVide(
                     messageFiltreVide(
@@ -470,7 +577,9 @@ class _Tableau extends StatelessWidget {
                 BlocQuestions(
                   ctrl: questions,
                   courant: courant,
-                  suggestions: fights.isEmpty ? const [] : suggestions(),
+                  suggestions: fights.isEmpty || enLot
+                      ? const []
+                      : suggestions(),
                   ouvrir: ouvrir,
                 ),
                 const SizedBox(height: 8),
@@ -559,6 +668,7 @@ class _ConstatsClaude extends StatefulWidget {
     required this.vide,
     required this.aAnalyser,
     required this.cle,
+    required this.lot,
   });
 
   final String scope;
@@ -573,6 +683,9 @@ class _ConstatsClaude extends StatefulWidget {
 
   /// Clé de tous les filtres : si elle change pendant l'analyse, Claude n'est pas appelé.
   final String cle;
+
+  /// Suspend le calcul des cartes pendant l'analyse en lot (`LotJournaux`).
+  final LotJournaux lot;
 
   @override
   State<_ConstatsClaude> createState() => _ConstatsClaudeState();
@@ -612,7 +725,8 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
   }
 
   /// Analyse les journaux de `ids` par lots, tant qu'il en reste, puis attend que les rapports arrivent par le flux des
-  /// combats (15 s au plus). Rend false si l'éleveur a arrêté : le décryptage est alors annulé.
+  /// combats (15 s au plus). Rend false si l'éleveur a arrêté : le décryptage est alors annulé. La boucle s'arrête : chaque
+  /// appel retire de la file les combats traités, et un appel qui n'en traite aucun, ou qui atteint le plafond, l'arrête.
   Future<bool> _analyserJournaux(List<int> ids) async {
     final total = ids.length;
     var file = ids;
@@ -654,12 +768,7 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
       );
       return false;
     }
-    final limite = DateTime.now().add(const Duration(seconds: 15));
-    while (mounted &&
-        DateTime.now().isBefore(limite) &&
-        widget.aAnalyser.any(attendus.contains)) {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    }
+    await widget.lot.attendre(attendus, const Duration(seconds: 15));
     _message(
       'Journaux : $faits analysés, $aJour déjà à jour, $indisponibles plus disponibles, $erreurs en erreur'
       '${plafond ? ' ; plafond du jour atteint, ${file.length} non analysés' : ''}.',
@@ -686,7 +795,15 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
     _busy.value = true;
     try {
       if (todo.isNotEmpty) {
-        if (!await _analyserJournaux(todo)) return;
+        // Pendant le lot, l'écran ne montre que la progression ; cartes et résumé sont calculés une fois, à la fin.
+        widget.lot.debut();
+        final bool fini;
+        try {
+          fini = await _analyserJournaux(todo);
+        } finally {
+          await widget.lot.fin();
+        }
+        if (!fini || !mounted) return;
         if (widget.cle != cle) {
           _message(
             'Filtres changés pendant l\'analyse : relance le décryptage.',

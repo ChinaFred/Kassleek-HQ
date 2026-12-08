@@ -4,10 +4,12 @@ import { ACTION_AI_ERROR, classifyCut, cutOrigin, GameCutSignal, mergeGameCuts, 
  * Rapport détaillé d'un combat (page « Analyse du combat ») : tour par tour de nos poireaux et de leurs bulbes, recherches
  * écourtées et coupures du jeu (règle dans `cuts.ts`), erreurs de l'IA. Lu dans le détail du combat (`fight/get`, public) et dans le journal de l'IA (`fight/get-logs`, session
  * du compte du combat). Fonctions pures testées par `test/fightReport.test.js` ; la fonction serveur est dans `analysis.ts`.
+ * Le rapport complet est rangé à part, dans `fightReports/{id}` ; le combat ne porte que son résumé (`reportSummary`), lu
+ * par les cartes des statistiques et les contextes de Claude : un écran qui écoute tous les combats ne reçoit pas le détail.
  */
 
 /** Version du rapport : à incrémenter quand une règle change, pour que les combats déjà rapportés soient recalculés. */
-export const REPORT_VERSION = 2;
+export const REPORT_VERSION = 3;
 
 /** Journal brut de `fight/get-logs` : `{fermier: {action: [[entité, type, texte, code?, paramètres?], …]}}`. */
 export type RawLogEntry = [number, number, string?, number?, unknown[]?];
@@ -137,7 +139,7 @@ export function fightReport(
           const e = entities.get(entity);
           if (h && e) {
             const n = (i: number) => Number(h[i]);
-            // Une ligne par tour (la dernière l'emporte), 100 tours au plus : le rapport est rangé dans le combat.
+            // Une ligne par tour (la dernière l'emporte), 100 tours au plus.
             const at = e.turns.findIndex((t) => t.turn === n(1));
             if (at >= 0) e.turns.splice(at, 1);
             else if (e.turns.length >= 100) continue;
@@ -169,4 +171,54 @@ export function fightReport(
   }));
   report.entities = [...entities.values()];
   return report;
+}
+
+/**
+ * Résumé d'un rapport, rangé dans le combat (`fights/{id}.fightReport`) : version, recherches écourtées (auteur, nombre),
+ * coupures du jeu (auteur, tour) et PT de chacun de nos poireaux hors bulbes (`tp` : tours relevés, PT non dépensés). Un
+ * ancien rapport (`cuts`, `interruptions`) garde ces deux listes (auteur, nombre). Accepte un rapport complet de toute
+ * version ou un résumé (résultat identique : idempotent). Le détail reste dans `fightReports/{id}`.
+ */
+export type ReportSummary = {
+  version?: number;
+  searchCuts?: { who: string; count: number }[];
+  gameCuts?: { who: string; turn: number }[];
+  cuts?: { who: string; count: number }[];
+  interruptions?: { who: string; count: number }[];
+  tp: { who: string; turns: number; tpLost: number }[];
+};
+
+const SUMMARY_KEYS = new Set(["version", "searchCuts", "gameCuts", "cuts", "interruptions", "tp"]);
+
+/** Le rapport rangé est déjà un résumé (`reportSummary`), sans détail. */
+export function isReportSummary(r: any): boolean {
+  return !!r && typeof r === "object" && Array.isArray(r.tp) && Object.keys(r).every((k) => SUMMARY_KEYS.has(k));
+}
+
+export function reportSummary(r: any): ReportSummary {
+  const list = (k: string): any[] => (Array.isArray(r?.[k]) ? r[k] : []);
+  const finite = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const counted = (k: string) => list(k).map((e) => ({ who: String(e?.who ?? ""), count: finite(e?.count) ?? 1 }));
+  const out: ReportSummary = { tp: [] };
+  if (finite(r?.version) != null) out.version = r.version;
+  for (const k of ["searchCuts", "cuts", "interruptions"] as const) if (Array.isArray(r?.[k])) out[k] = counted(k);
+  if (Array.isArray(r?.gameCuts)) out.gameCuts = list("gameCuts").map((e) => ({ who: String(e?.who ?? ""), turn: finite(e?.turn) ?? 0 }));
+  if (Array.isArray(r?.tp)) {
+    out.tp = list("tp").map((e) => ({ who: String(e?.who ?? ""), turns: finite(e?.turns) ?? 0, tpLost: finite(e?.tpLost) ?? 0 }));
+    return out;
+  }
+  for (const e of list("entities")) {
+    if (e?.summonOf != null) continue;
+    let turns = 0;
+    let tpLost = 0;
+    for (const t of Array.isArray(e?.turns) ? e.turns : []) {
+      const used = finite(t?.tpUsed);
+      const max = finite(t?.tpMax);
+      if (used == null || max == null) continue;
+      turns++;
+      tpLost += Math.max(0, max - used);
+    }
+    out.tp.push({ who: String(e?.name ?? ""), turns, tpLost });
+  }
+  return out;
 }

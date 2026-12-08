@@ -2,7 +2,7 @@ import 'dart:math';
 
 /// Calculs de l'écran Statistiques (tableau de bord en cartes). Fonctions pures, testées par `test/stats_test.dart`.
 /// Un combat est la carte Firestore de `fights` : date (secondes Unix), type, context, result, us/them,
-/// aiVersion, indicators, fightReport.
+/// aiVersion, indicators, fightReport (résumé du rapport ; le rapport complet est dans `fightReports/{id}`).
 
 /// Nombre de combats sous lequel un groupe n'est qu'un indice.
 const seuilIndice = 20;
@@ -409,7 +409,7 @@ Defaites partsDefaites(List<Map> fights) {
 
 /// Version courante du rapport de combat (`REPORT_VERSION`, `functions/src/fightReport.ts`). Un changement se fait des
 /// deux côtés : `functions/test/fixtures/report-todo.json` le vérifie.
-const versionRapport = 2;
+const versionRapport = 3;
 
 /// Le journal du combat reste à analyser avant « Décrypter avec Claude » : pas de rapport à la version courante, et
 /// journal pas marqué indisponible sur Leek Wars. Même règle que `needsReport` (serveur, `functions/src/reportBatch.ts`) :

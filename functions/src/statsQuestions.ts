@@ -9,6 +9,7 @@ import { checkStatsInput } from "./statsInsights";
 import { effectText, MAX_THREAD_CHARS, parse } from "./advice";
 import { frenchTexts } from "./sync";
 import { cutCounts } from "./cuts";
+import { reportSummary } from "./fightReport";
 
 /**
  * Questions stratégiques de l'écran Statistiques : un fil `statsThreads/{id}` par périmètre et filtres, 10 questions
@@ -108,7 +109,7 @@ export function leekItemUsage(fights: FightRow[], name: string) {
 /**
  * Agrégats des rapports de combat (journal de l'IA analysé) d'un poireau : combats rapportés, recherches écourtées et
  * coupures du jeu (siennes et de ses bulbes, `cutCounts`), ancien total non distingué, PT non dépensés par tour (lignes
- * `[History]`).
+ * `[History]`, champ `tp` du résumé rangé dans le combat).
  * Le rapport ne relève pas les tours hors de portée.
  */
 export function reportAggregate(fights: FightRow[], name: string) {
@@ -126,14 +127,10 @@ export function reportAggregate(fights: FightRow[], name: string) {
     recherchesEcourtees += c.ecourtees;
     coupuresDuJeu += c.jeu;
     coupuresNonDistinguees += c.nonDistinguees;
-    const ent = (r.entities ?? []).find((e: any) => e?.name === name && e?.summonOf == null);
-    for (const t of ent?.turns ?? []) {
-      const used = num(t?.tpUsed);
-      const max = num(t?.tpMax);
-      if (used == null || max == null) continue;
-      turns++;
-      lost += Math.max(0, max - used);
-    }
+    // Résumé rangé dans le combat, ou rapport complet d'un combat pas encore compacté.
+    const tp = reportSummary(r).tp.find((e) => e.who === name);
+    turns += tp?.turns ?? 0;
+    lost += tp?.tpLost ?? 0;
   }
   return {
     combatsRapportes: n,

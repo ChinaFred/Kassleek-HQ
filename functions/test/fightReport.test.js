@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { fightReport } = require("../lib/fightReport.js");
+const { fightReport, isReportSummary, reportSummary, REPORT_VERSION } = require("../lib/fightReport.js");
 
 const fight = { data: {
   leeks: [{ id: 0, name: "Kassbi" }, { id: 1, name: "Adversaire" }, { id: 2, name: "bulbe", summon: true, owner: 0 }],
@@ -27,4 +27,35 @@ test("rapport sans journal : entités sans tours", () => {
   const r = fightReport(fight, null, ["Kassbi"], {});
   assert.deepStrictEqual(r.entities.map((e) => e.turns.length), [0, 0]);
   assert.strictEqual(r.searchCuts.length + r.errors.length + r.gameCuts.length, 0);
+});
+
+test("résumé rangé dans le combat : coupures (auteur, nombre ou tour), PT par poireau hors bulbes, idempotent", () => {
+  const full = {
+    version: REPORT_VERSION, aiVersion: "Version : 3",
+    entities: [
+      { entity: 0, name: "Kassbi", summonOf: null, turns: [{ turn: 1, tpUsed: 4, tpMax: 10, actions: "x" }, { turn: 2, tpUsed: 10, tpMax: 10, actions: "" }] },
+      { entity: 2, name: "Bulbe", summonOf: "Kassbi", turns: [{ turn: 1, tpUsed: 0, tpMax: 5 }] },
+    ],
+    searchCuts: [{ turns: [2], who: "Kassbi", text: "COUPURE [livre] : garde", count: 3 }],
+    gameCuts: [{ turn: 4, who: "Bulbe (bulbe de Kassbi)", sources: ["AI_ERROR"], text: "Trop d'opérations." }],
+    errors: [{ turns: [1], who: "Kassbi", text: "x", count: 1 }], warnings: [],
+  };
+  const s = reportSummary(full);
+  assert.deepStrictEqual(s, {
+    version: REPORT_VERSION,
+    searchCuts: [{ who: "Kassbi", count: 3 }],
+    gameCuts: [{ who: "Bulbe (bulbe de Kassbi)", turn: 4 }],
+    tp: [{ who: "Kassbi", turns: 2, tpLost: 6 }],
+  });
+  assert.strictEqual(isReportSummary(full), false);
+  assert.strictEqual(isReportSummary(s), true);
+  assert.deepStrictEqual(reportSummary(s), s);
+  // Le rapport complet n'est pas modifié par le résumé.
+  assert.strictEqual(full.entities[0].turns[0].actions, "x");
+});
+
+test("résumé d'un ancien rapport : listes cuts et interruptions gardées, sans version", () => {
+  const s = reportSummary({ cuts: [{ who: "A", count: 2, text: "COUPURE" }], interruptions: [{ who: "A" }] });
+  assert.deepStrictEqual(s, { cuts: [{ who: "A", count: 2 }], interruptions: [{ who: "A", count: 1 }], tp: [] });
+  assert.strictEqual(isReportSummary(null), false);
 });

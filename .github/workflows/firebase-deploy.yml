@@ -285,3 +285,6 @@ jobs:
         env:
           ADMIN_EMAIL: ${{ vars.ADMIN_EMAIL }}
         run: node functions/scripts/migrate-owner.js
+
+      - name: Ranger à part les rapports complets encore dans les combats (fightReports)
+        run: node functions/scripts/compact-reports.js

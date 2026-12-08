@@ -177,8 +177,17 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
 }
 
 /** Met à jour les combats lancés par l'appelant et pas encore terminés. */
-export const refreshFights = onCall(async (req) => {
+export const refreshFights = onCall({ timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
+  // Tranche de 40 s : l'app rappelle tant qu'il reste des combats en attente (jamais de dépassement du délai).
+  return refreshPending(uid, Date.now() + 40_000);
+});
+
+/**
+ * Relève les combats lancés depuis l'app par `uid` et terminés sur Leek Wars, jusqu'à `deadline` (ms) ; rend le nombre
+ * rangé et le nombre encore en attente. Appelé par l'app (refreshFights) et toutes les 10 minutes par le serveur.
+ */
+export async function refreshPending(uid: string, deadline: number) {
   const db = getFirestore();
   const pending = await db.collection("fights").where("ownerUid", "==", uid).where("status", "==", "pending").limit(30).get();
   if (pending.empty) return { done: 0, pending: 0 };
@@ -191,8 +200,21 @@ export const refreshFights = onCall(async (req) => {
   const names = new Map(mine.docs.map((d) => [Number(d.get("farmerId")), String(d.get("name") ?? "")]));
   let pubs: Publication[] | null = null;
   for (const doc of pending.docs) {
+    if (Date.now() > deadline) break;
+    // Combat jamais terminé ou introuvable une heure après son lancement : sorti de l'attente (sinon relu sans fin).
+    const launched = doc.get("launchedAt")?.toMillis?.() ?? 0;
+    const expired = launched > 0 && Date.now() - launched > 3600_000;
     try {
-      const f = await lwGet<any>(`fight/get/${doc.id}`);
+      const f = await lwGet<any>(`fight/get/${doc.id}`).catch(async (e: any) => {
+        if (!expired) throw e;
+        await doc.ref.update({ status: "error", error: "Combat introuvable sur Leek Wars une heure après son lancement." });
+        return null;
+      });
+      if (!f) continue;
+      if (f.status !== 2 && expired) {
+        await doc.ref.update({ status: "error", error: "Combat toujours pas terminé une heure après son lancement." });
+        continue;
+      }
       if (f.status !== 2) continue; // 2 : combat terminé
       const summary = summarizeFight(f, ourFarmers);
       // Indicateurs (J8) calculés sur la même réponse : pas d'appel en plus. Leur échec ne bloque pas le résumé.
@@ -222,5 +244,7 @@ export const refreshFights = onCall(async (req) => {
       console.error(`Combat ${doc.id} illisible`, e?.message);
     }
   }
-  return { done, pending: pending.size - done };
-});
+  // Combats encore en attente : ceux de cette tranche non rangés, plus ceux au-delà des 30 lus.
+  const left = pending.size - done;
+  return { done, pending: left > 0 ? left : pending.size === 30 ? 1 : 0 };
+}

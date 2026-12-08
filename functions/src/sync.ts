@@ -6,6 +6,7 @@ import { lwGet, lwLogin } from "./leekwars";
 import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY, encrypt } from "./crypto";
 import { syncMarket } from "./market";
+import { refreshPending } from "./fights";
 
 
 const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science", "magic", "frequency", "tp", "mp", "cores", "ram"];
@@ -320,11 +321,20 @@ export const syncIfStale = onCall({ timeoutSeconds: 120, secrets: [ACCOUNTS_KEY]
   return { synced };
 });
 
-/** Toutes les 10 minutes : relit tous les comptes suivis, pour que HQ voie les changements faits sur le site. */
+/** Toutes les 10 minutes : relève les combats terminés lancés depuis l'app, puis relit tous les comptes suivis. */
 export const syncAllAccounts = onSchedule(
   { schedule: "every 10 minutes", secrets: [ACCOUNTS_KEY], timeoutSeconds: 300, retryCount: 0 },
   async () => {
-    const accounts = await getFirestore().collection("accounts").get();
+    const db = getFirestore();
+    // Combats lancés depuis l'app et terminés : relevés même app fermée (2 min au plus sur les 5 du passage).
+    const pending = await db.collection("fights").where("status", "==", "pending").select("ownerUid").get();
+    const owners = [...new Set(pending.docs.map((d) => d.get("ownerUid")).filter((u): u is string => typeof u === "string"))];
+    const until = Date.now() + 120_000;
+    for (const uid of owners) {
+      if (Date.now() > until) break;
+      await refreshPending(uid, until).catch((e: any) => console.error(`Combats en attente de ${uid} non relevés`, e?.message ?? e));
+    }
+    const accounts = await db.collection("accounts").get();
     for (const d of accounts.docs) {
       // Sans propriétaire, ou mot de passe refusé : pas de connexion répétée (la synchro manuelle le retente).
       if (!d.get("ownerUid") || d.get("credentialsRefused") === true) continue;

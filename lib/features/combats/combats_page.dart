@@ -57,16 +57,46 @@ class _CombatsPageState extends State<CombatsPage> {
     }
   }
 
-  /// Met à jour les combats en attente ; recommence toutes les 5 s tant qu'il en reste.
-  Future<void> _refresh() async {
+  /// Appel d'actualisation en cours (un seul à la fois), passages faits et échecs de suite.
+  bool _enCours = false;
+  int _passages = 0;
+  int _echecs = 0;
+
+  /// Met à jour les combats en attente ; recommence toutes les 5 s tant qu'il en reste (10 min au plus), et après une
+  /// erreur passagère avec un délai qui double (5 essais au plus). Le serveur relève aussi les combats toutes les 10 min.
+  Future<void> _refresh({bool nouveau = true}) async {
+    if (_enCours) return;
+    if (nouveau) {
+      _passages = 0;
+      _echecs = 0;
+    }
     _timer?.cancel();
+    _enCours = true;
     try {
       final r = await callServer('refreshFights') as Map;
-      if ((r['pending'] as int? ?? 0) > 0 && mounted) {
-        _timer = Timer(const Duration(seconds: 5), _refresh);
+      _echecs = 0;
+      if ((r['pending'] as int? ?? 0) > 0 && mounted && ++_passages < 120) {
+        _timer = Timer(
+          const Duration(seconds: 5),
+          () => _refresh(nouveau: false),
+        );
       }
-    } on ServerException catch (e) {
-      _snack('Actualisation des combats : $e');
+    } catch (e) {
+      final passager =
+          e is! ServerException ||
+          RegExp(r'\[(deadline-exceeded|unavailable|internal)\]$')
+              .hasMatch(e.message);
+      if (passager && ++_echecs <= 5 && mounted) {
+        debugPrint('Actualisation des combats, nouvel essai : $e');
+        _timer = Timer(
+          Duration(seconds: 5 << _echecs),
+          () => _refresh(nouveau: false),
+        );
+      } else {
+        _snack('Actualisation des combats : $e');
+      }
+    } finally {
+      _enCours = false;
     }
   }
 

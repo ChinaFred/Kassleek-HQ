@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
@@ -445,7 +447,7 @@ class FilQuestions extends StatelessWidget {
                     const SizedBox(height: 4),
                     OutlinedButton.icon(
                       onPressed: () => ctrl.envoyer(context, courant),
-                      icon: const Icon(Icons.refresh),
+                      icon: const Icon(HqIcons.reessayer),
                       label: const Text('Réessayer'),
                     ),
                   ],
@@ -764,7 +766,7 @@ class _Reponse extends StatelessWidget {
                     'ticket-ia' => OutlinedButton.icon(
                       onPressed: () => _ticket(context, s),
                       icon: const Icon(Icons.content_copy),
-                      label: const Text('Ouvrir un ticket pour l\'IA'),
+                      label: const Text('Copier le texte du ticket'),
                     ),
                     'equipement' => OutlinedButton.icon(
                       onPressed: () => _fiche(context, seul!),
@@ -773,7 +775,7 @@ class _Reponse extends StatelessWidget {
                     ),
                     _ => OutlinedButton.icon(
                       onPressed: () => _analyse(context),
-                      icon: const Icon(Icons.insights),
+                      icon: const Icon(HqIcons.bilanCombats),
                       label: const Text('Analyser des combats'),
                     ),
                   },

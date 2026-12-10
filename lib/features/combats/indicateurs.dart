@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/etats.dart';
@@ -76,7 +78,7 @@ class AnalyseCombat extends StatelessWidget {
   Widget build(BuildContext context) => Align(
     alignment: Alignment.centerLeft,
     child: FilledButton.tonalIcon(
-      icon: const Icon(Icons.insights),
+      icon: const Icon(HqIcons.analyseCombat),
       label: Text(combatAnalyse(f) ? 'Voir l\'analyse' : 'Analyser ce combat'),
       onPressed: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -98,7 +100,7 @@ void ouvrirAnalyse(
   ),
 );
 
-/// Bouton « Analyser les 50 derniers combats » d'un poireau : ouvre l'analyse (choix de la version, agrégat).
+/// Bouton « Bilan des 50 derniers combats » d'un poireau : ouvre l'analyse (choix de la version, agrégat).
 /// `compact` : icône seule (liste des poireaux de l'écran Combats).
 class AnalyseBouton extends StatelessWidget {
   const AnalyseBouton({
@@ -117,13 +119,13 @@ class AnalyseBouton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => compact
       ? IconButton(
-          tooltip: 'Analyser les 50 derniers combats de $leekName',
-          icon: const Icon(Icons.insights),
+          tooltip: 'Bilan des 50 derniers combats de $leekName',
+          icon: const Icon(HqIcons.bilanCombats),
           onPressed: () => _open(context),
         )
       : OutlinedButton.icon(
-          icon: const Icon(Icons.insights),
-          label: const Text('Analyser les 50 derniers combats'),
+          icon: const Icon(HqIcons.bilanCombats),
+          label: const Text('Bilan des 50 derniers combats'),
           onPressed: () => _open(context),
         );
 }
@@ -183,7 +185,7 @@ class _AnalysePageState extends State<_AnalysePage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text('Analyse de ${widget.leekName}'),
+        title: Text('Bilan de ${widget.leekName}'),
         actions: const [MenuCompte()],
       ),
       body: Align(
@@ -234,7 +236,7 @@ class _AnalysePageState extends State<_AnalysePage> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: FilledButton.tonalIcon(
-                    icon: const Icon(Icons.timeline),
+                    icon: const Icon(HqIcons.evolutionVersions),
                     label: const Text(
                       'Évolution des versions et revue par Claude',
                     ),

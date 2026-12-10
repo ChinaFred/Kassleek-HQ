@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -37,7 +39,7 @@ class _RevueCombatsState extends State<RevueCombats> {
           'Envoie à Claude le bilan des 50 derniers combats de cette version, celui de la version précédente et le '
           'journal de l\'IA des 4 défaites les plus serrées. Réflexion élevée : une à trois minutes. Au plus 3 failles, '
           'chacune avec un ticket que tu ouvres ou non.',
-      ok: 'Lancer la revue',
+      ok: 'Lancer la revue par Claude',
     );
     if (!ok || !mounted) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -60,7 +62,7 @@ class _RevueCombatsState extends State<RevueCombats> {
       builder: (ctx) => AlertDialog(
         title: const Text('Ouvrir le ticket ?'),
         content: Text(
-          '« $title » devient une issue dans ton dépôt d\'IA, avec les faits, le travail demandé et les critères de fin.',
+          '« $title » devient un ticket dans ton dépôt d\'IA, avec les faits, le travail demandé et les critères de fin.',
         ),
         actions: [
           TextButton(
@@ -69,7 +71,7 @@ class _RevueCombatsState extends State<RevueCombats> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Ouvrir l\'issue'),
+            child: const Text('Ouvrir le ticket'),
           ),
         ],
       ),
@@ -108,8 +110,10 @@ class _RevueCombatsState extends State<RevueCombats> {
               ),
             ),
             FilledButton.tonalIcon(
-              icon: const Icon(Icons.psychology_outlined),
-              label: Text(_busy ? 'Revue en cours…' : 'Lancer la revue'),
+              icon: const Icon(HqIcons.claude),
+              label: Text(
+                _busy ? 'Revue en cours…' : 'Lancer la revue par Claude',
+              ),
               onPressed: _busy ? null : _review,
             ),
           ],
@@ -240,11 +244,11 @@ class _RevueCombatsState extends State<RevueCombats> {
           Align(
             alignment: Alignment.centerRight,
             child: issue == 'en cours'
-                ? const Text('Ouverture de l\'issue en cours…')
+                ? const Text('Ouverture du ticket en cours…')
                 : issue != null
                 ? SelectableText(issue, style: theme.textTheme.bodySmall)
                 : OutlinedButton.icon(
-                    icon: const Icon(Icons.send),
+                    icon: const Icon(HqIcons.ticket),
                     label: const Text('Ouvrir le ticket'),
                     onPressed: _opening.contains('$id/$i')
                         ? null

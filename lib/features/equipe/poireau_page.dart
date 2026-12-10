@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -487,7 +489,7 @@ class _AllerPlusLoin extends StatelessWidget {
         child: Column(
           children: [
             ListTile(
-              leading: const Icon(Icons.tips_and_updates_outlined),
+              leading: const Icon(HqIcons.recommandations),
               title: const Text('Recommandations'),
               subtitle: ResumeRecommandations(leekId: leek['id'] as int),
               trailing: const Icon(Icons.chevron_right),
@@ -503,7 +505,7 @@ class _AllerPlusLoin extends StatelessWidget {
             ),
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(Icons.timeline),
+              leading: const Icon(HqIcons.evolutionVersions),
               title: const Text('Évolution des versions'),
               subtitle: const Text('Victoires et talent, version par version'),
               trailing: const Icon(Icons.chevron_right),
@@ -512,8 +514,8 @@ class _AllerPlusLoin extends StatelessWidget {
             ),
             const Divider(height: 1),
             ListTile(
-              leading: const Icon(Icons.insights),
-              title: const Text('Analyse des 50 derniers combats'),
+              leading: const Icon(HqIcons.bilanCombats),
+              title: const Text('Bilan des 50 derniers combats'),
               subtitle: const Text('Victoires, nuls et défaites comparés'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => ouvrirAnalyse(
@@ -946,7 +948,7 @@ class _CombatsAnalysesState extends State<_CombatsAnalyses> {
         ];
         if (analyses.isEmpty) {
           return const EtatVide(
-            'Aucun combat analysé parmi les $_combatsLusPourAnalyses derniers. « Décrypter avec Claude » (Statistiques) '
+            'Aucun combat analysé parmi les $_combatsLusPourAnalyses derniers. « Demander des constats à Claude » (Statistiques) '
             'ou « Analyser ce combat » (détail d\'un combat) en analysent.',
           );
         }

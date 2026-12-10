@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -112,7 +114,7 @@ class _ComptesPageState extends State<ComptesPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text("Kass'leek HQ"),
+        title: const Text('Équipe'),
         actions: [
           ValueListenableBuilder(
             valueListenable: _busy,
@@ -125,7 +127,7 @@ class _ComptesPageState extends State<ComptesPage> {
                       height: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.sync),
+                  : const Icon(HqIcons.actualiser),
             ),
           ),
           const MenuCompte(),

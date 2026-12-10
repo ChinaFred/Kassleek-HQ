@@ -1,3 +1,5 @@
+import 'icones.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 /// Chargement en cours, avec un libellé facultatif.
@@ -114,7 +116,7 @@ class _EtatErreurState extends State<EtatErreur> {
               const SizedBox(height: 16),
               OutlinedButton.icon(
                 onPressed: widget.onRetry,
-                icon: const Icon(Icons.refresh),
+                icon: const Icon(HqIcons.reessayer),
                 label: const Text('Réessayer'),
               ),
             ],

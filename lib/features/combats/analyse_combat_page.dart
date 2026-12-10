@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -358,7 +360,7 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
         actions: [
           if (!widget.adversaire)
             TextButton.icon(
-              icon: const Icon(Icons.refresh),
+              icon: const Icon(HqIcons.reanalyser),
               label: const Text('Réanalyser'),
               onPressed: _ind == null && _error == null
                   ? null
@@ -518,8 +520,8 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            icon: const Icon(Icons.open_in_new, size: 18),
-            label: const Text('Revoir le combat sur leekwars.com'),
+            icon: const Icon(HqIcons.voirSurLeekWars, size: 18),
+            label: const Text('Voir sur Leek Wars'),
             onPressed: () =>
                 launchUrl(Uri.parse('https://leekwars.com/fight/${f['id']}')),
           ),

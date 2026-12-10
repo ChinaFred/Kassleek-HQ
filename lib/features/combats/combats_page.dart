@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -193,12 +195,12 @@ class _CombatsPageState extends State<CombatsPage> {
         actions: [
           IconButton(
             tooltip: 'Actualiser',
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(HqIcons.actualiser),
             onPressed: _refresh,
           ),
           IconButton(
             tooltip: 'Évolution des versions',
-            icon: const Icon(Icons.timeline),
+            icon: const Icon(HqIcons.evolutionVersions),
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute<void>(builder: (_) => const VersionsPage()),
             ),
@@ -476,11 +478,12 @@ class _CombatsPageState extends State<CombatsPage> {
                     actions: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        AnalyseBouton(
-                          leekId: l['id'] as int,
-                          leekName: l['name'] as String,
-                          compact: true,
-                        ),
+                        if (!test)
+                          AnalyseBouton(
+                            leekId: l['id'] as int,
+                            leekName: l['name'] as String,
+                            compact: true,
+                          ),
                         _bouton(
                           busy,
                           test,

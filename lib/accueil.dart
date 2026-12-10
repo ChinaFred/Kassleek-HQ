@@ -1,3 +1,5 @@
+import 'core/icones.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'core/server.dart';
@@ -31,7 +33,7 @@ class _AccueilState extends State<Accueil> {
   static const _destinations = [
     (Icons.groups_outlined, Icons.groups, 'Équipe'),
     (Icons.sports_kabaddi_outlined, Icons.sports_kabaddi, 'Combats'),
-    (Icons.insights_outlined, Icons.insights, 'Stats'),
+    (HqIcons.ongletStatsContour, HqIcons.ongletStats, 'Stats'),
     (Icons.rocket_launch_outlined, Icons.rocket_launch, 'Déploiement'),
   ];
 

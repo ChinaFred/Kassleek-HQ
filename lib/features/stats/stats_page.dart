@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -785,11 +787,11 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
               '(non facturé, quelques minutes). ';
     final ok = await confirmerAppelClaude(
       context,
-      title: 'Décrypter avec Claude ?',
+      title: 'Demander des constats à Claude ?',
       body:
           '${avant}Envoie le résumé des 7 cartes de « ${widget.scope} » (${widget.filtres['type']}, '
           '${widget.filtres['periode']}) à Claude (quelques centimes). Il en tire 3 constats au plus.',
-      ok: 'Décrypter',
+      ok: 'Demander',
     );
     if (!ok || !mounted) return;
     _busy.value = true;
@@ -923,8 +925,12 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
                             height: 16,
                             child: CircularProgressIndicator(strokeWidth: 2),
                           )
-                        : const Icon(Icons.auto_awesome),
-                    label: Text(busy ? 'Analyse…' : 'Décrypter avec Claude'),
+                        : const Icon(HqIcons.claude),
+                    label: Text(
+                      busy
+                          ? 'Claude réfléchit…'
+                          : 'Demander des constats à Claude',
+                    ),
                   ),
                 ),
               ],
@@ -1011,20 +1017,7 @@ class _CarteConstat extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Pastille(label, color: color),
-                const Spacer(),
-                if (c.cible != 'aucune')
-                  Icon(
-                    c.cible == 'equipement'
-                        ? Icons.shield_outlined
-                        : Icons.timeline,
-                    size: 18,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-              ],
-            ),
+            Row(children: [Pastille(label, color: color)]),
             const SizedBox(height: 8),
             Text.rich(
               TextSpan(

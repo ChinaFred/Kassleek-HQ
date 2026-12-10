@@ -1,3 +1,4 @@
+import '../../core/icones.dart';
 import '../../core/versions.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -103,13 +104,13 @@ class FightTile extends StatelessWidget {
                 if (analyse)
                   IconButton(
                     tooltip: 'Voir l\'analyse du combat',
-                    icon: const Icon(Icons.insights),
+                    icon: const Icon(HqIcons.analyseCombat),
                     onPressed: () => ouvrirAnalyseCombat(context, f),
                   ),
                 if (done && f['id'] != null)
                   IconButton(
                     tooltip: 'Voir le combat sur Leek Wars',
-                    icon: const Icon(Icons.videocam_outlined),
+                    icon: const Icon(HqIcons.voirSurLeekWars),
                     onPressed: () => openFight(context, f['id']),
                   ),
               ],
@@ -150,7 +151,7 @@ Future<void> openFight(BuildContext context, Object id) async {
 (IconData, String) resultLabel(Object? result) => switch (result) {
   'win' => (Icons.emoji_events, 'Victoire'),
   'loss' => (Icons.close, 'Défaite'),
-  _ => (Icons.drag_handle, 'Nul'),
+  _ => (HqIcons.nul, 'Nul'),
 };
 
 String _date(Object? unix) {

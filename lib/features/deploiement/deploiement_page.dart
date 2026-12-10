@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -137,7 +139,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
         actions: [
           IconButton(
             tooltip: 'Actualiser',
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(HqIcons.actualiser),
             onPressed: _load,
           ),
           const MenuCompte(),
@@ -196,7 +198,7 @@ class _DeploiementPageState extends State<DeploiementPage> {
                   hq && deployed == null
                       ? 'Aucun déploiement connu : déploie pour mettre les IA à jour.'
                       : upToDate
-                      ? 'Le code des IA sur leek est à jour.'
+                      ? 'Le code des IA sur Leek Wars est à jour.'
                       : 'Le code des IA a changé depuis le dernier déploiement.',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
@@ -311,7 +313,7 @@ class _DemandesEnCours extends StatelessWidget {
         children: [
           const SizedBox(height: 24),
           Text(
-            'Demandes en cours (${docs.length})',
+            'Tickets en cours (${docs.length})',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           for (final d in docs)

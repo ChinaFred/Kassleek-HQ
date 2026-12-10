@@ -4,7 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/server.dart';
 
-/// Clé API Claude de l'utilisateur connecté : chacun paie ses propres décryptages.
+/// Clé API Claude de l'utilisateur connecté : chacun paie ses propres appels à Claude.
 /// La clé part au serveur, qui la vérifie et la chiffre ; l'app ne la garde pas et ne peut plus la relire.
 Future<void> showCleClaudeDialog(BuildContext context) =>
     showDialog(context: context, builder: (_) => const _CleClaudeDialog());
@@ -139,8 +139,8 @@ class _CleClaudeDialogState extends State<_CleClaudeDialog> {
               children: [
                 Text(
                   hint == null
-                      ? 'Aucune clé enregistrée : le décryptage par Claude est désactivé pour toi.'
-                      : 'Clé enregistrée : $hint. Tes décryptages sont facturés sur ton compte Claude.',
+                      ? 'Aucune clé enregistrée : les appels à Claude sont désactivé pour toi.'
+                      : 'Clé enregistrée : $hint. Tes appels à Claude sont facturés sur ton compte Claude.',
                 ),
                 const SizedBox(height: 12),
                 ExpansionTile(
@@ -224,7 +224,7 @@ class _AideCle extends StatelessWidget {
       'https://platform.claude.com',
     ),
     (
-      'Ajoute du crédit : l\'API est prépayée. Quelques dollars suffisent, un décryptage coûte quelques centimes.',
+      'Ajoute du crédit : l\'API est prépayée. Quelques dollars suffisent, un appel à Claude coûte quelques centimes.',
       'https://platform.claude.com/settings/billing',
     ),
     (

@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -78,8 +80,12 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Icons.tips_and_updates_outlined),
-          label: Text(busy ? 'Analyse…' : 'Recommandations'),
+              : const Icon(HqIcons.claude),
+          label: Text(
+            busy
+                ? 'Claude réfléchit…'
+                : 'Demander des recommandations à Claude',
+          ),
         ),
       ),
     );

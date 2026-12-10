@@ -81,7 +81,7 @@ class _DepotIaDialogState extends State<_DepotIaDialog> {
                 children: [
                   Text(
                     repo != null
-                        ? 'Dépôt : $repo (jeton $hint). Le déploiement, les recommandations de config et de speechs, '
+                        ? 'Dépôt : $repo (jeton $hint). Le déploiement, les recommandations de profil et de répliques, '
                               'et les tickets passent par ce dépôt.'
                         : widget.isAdmin
                         ? 'Par défaut : ChinaFred/Leekwars-AIs, avec le jeton du serveur. Choisis un autre dépôt pour le remplacer.'

@@ -1,3 +1,5 @@
+import '../../core/icones.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -10,7 +12,7 @@ import '../reglages/menu_compte.dart';
 import 'ticket_page.dart';
 
 /// Page « IA de `nom` » (J11) : profil (poids du livre) et répliques de l'IA d'un poireau, lus à l'ouverture dans
-/// le dépôt d'IA de l'éleveur (`leekAiSettings`). L'éleveur modifie dans l'app ; « Demander ce changement » ouvre
+/// le dépôt d'IA de l'éleveur (`leekAiSettings`). L'éleveur modifie dans l'app ; « Ouvrir n ticket(s) » ouvre
 /// un ticket (issue GitHub) par changement dans le dépôt (`requestAiChange`) : rien n'est écrit dans le code.
 /// Les changements du profil et des répliques sont gardés ici, pour une seule barre d'envoi en bas de l'écran.
 class IaPoireauPage extends StatefulWidget {
@@ -284,8 +286,10 @@ class _IaPoireauPageState extends State<IaPoireauPage> {
                                   strokeWidth: 2,
                                 ),
                               )
-                            : const Icon(Icons.send),
-                        label: Text('Demander ce changement ($n)'),
+                            : const Icon(HqIcons.ticket),
+                        label: Text(
+                          n == 1 ? 'Ouvrir 1 ticket' : 'Ouvrir $n tickets',
+                        ),
                         onPressed: _busy ? null : _envoyer,
                       ),
                     ],
@@ -697,7 +701,7 @@ class _RepliquesState extends State<_Repliques> {
       title: 'Écrire $count réplique(s) ?',
       body:
           'Envoie à Claude le nom du poireau, le moment (${_sp['label']}), le thème et les répliques existantes. '
-          'Les lignes arrivent dans l\'éditeur : rien n\'est envoyé au dépôt avant « Demander ce changement ».',
+          'Les lignes arrivent dans l\'éditeur : rien n\'est envoyé au dépôt avant « Ouvrir … ticket ».',
       ok: 'Écrire',
     );
     if (!ok || !mounted) return;
@@ -852,8 +856,8 @@ class _RepliquesState extends State<_Repliques> {
                     },
             ),
             TextButton.icon(
-              icon: const Icon(Icons.auto_awesome),
-              label: Text(_writing ? 'Écriture…' : 'Texte thématique…'),
+              icon: const Icon(HqIcons.claude),
+              label: Text(_writing ? 'Écriture…' : 'Écrire avec Claude…'),
               onPressed: _busy ? null : _theme,
             ),
           ],

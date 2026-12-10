@@ -1,0 +1,41 @@
+import 'package:material_ui/material_ui.dart';
+
+/// Une icône par usage : un écran ne choisit pas la sienne, il nomme l'usage.
+abstract final class HqIcons {
+  /// Onglet Stats (réservée à l'onglet).
+  static const ongletStats = Icons.insights;
+  static const ongletStatsContour = Icons.insights_outlined;
+
+  /// Analyse d'un combat, tour par tour (calcul de HQ, gratuit).
+  static const analyseCombat = Icons.fact_check_outlined;
+
+  /// Bilan des 50 derniers combats (calcul de HQ, gratuit).
+  static const bilanCombats = Icons.query_stats;
+
+  /// Évolution des versions.
+  static const evolutionVersions = Icons.timeline;
+
+  /// Relever les combats, relire Leek Wars.
+  static const actualiser = Icons.sync;
+
+  /// Refaire une analyse déjà rangée.
+  static const reanalyser = Icons.replay;
+
+  /// Réessayer après une erreur (réservée à cet usage).
+  static const reessayer = Icons.refresh;
+
+  /// Tout appel à Claude (facturé).
+  static const claude = Icons.auto_awesome;
+
+  /// Ligne de navigation « Recommandations ».
+  static const recommandations = Icons.tips_and_updates_outlined;
+
+  /// Voir sur Leek Wars.
+  static const voirSurLeekWars = Icons.open_in_new;
+
+  /// Ouvrir un ticket.
+  static const ticket = Icons.send;
+
+  /// Résultat nul.
+  static const nul = Icons.remove;
+}

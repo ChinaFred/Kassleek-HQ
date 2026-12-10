@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kassleek_hq/features/stats/stats.dart';
-import 'package:kassleek_hq/features/stats/stats_questions.dart';
+
+import 'stats_reference.dart';
 
 /// Cas partagés avec le serveur (`functions/test/statsQuestions.test.js`) : logique dupliquée.
 final Map fixture = jsonDecode(

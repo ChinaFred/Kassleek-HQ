@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'stats.dart';
+import 'stats_jours.dart';
 
 /// Calculs purs des questions stratégiques à Claude (écran Statistiques) : maximum d'usages par tour, dégâts par PT,
 /// questions suggérées, lecture d'une réponse rangée. Testés par `test/questions_test.dart`.
@@ -100,7 +101,7 @@ String questionSurCarte(String titre) =>
 /// Jusqu'à 3 questions suggérées, tirées des cartes : objet le plus utilisé (part de son maximum, poireau choisi
 /// seulement), version la plus récente en baisse, plus grande cause de défaite.
 List<String> questionsSuggerees({
-  required List<Map> fights,
+  required List<GroupeStats> groupes,
   required String? leek,
   required Map<String, dynamic> catalog,
   required Map? stats,
@@ -108,7 +109,7 @@ List<String> questionsSuggerees({
 }) {
   final out = <String>[];
   if (leek != null) {
-    final eq = usageEquipement(fights, leek);
+    final eq = usageEquipement(groupes, leek);
     final top = eq.items.where((i) => i.uses > 0).firstOrNull;
     if (top != null) {
       final pct = pctDuMax(
@@ -122,7 +123,7 @@ List<String> questionsSuggerees({
       );
     }
   }
-  final versions = bilanVersions(fights);
+  final versions = bilanVersions(groupes);
   if (versions.isNotEmpty && versions.first.agg.delta != null) {
     final v = versions.first;
     final d = v.agg.delta! * 100;
@@ -136,7 +137,7 @@ List<String> questionsSuggerees({
       out.add('La ${v.libelle} est à ${_nombre(d)} pts du talent : pourquoi ?');
     }
   }
-  final def = partsDefaites(fights);
+  final def = partsDefaites(groupes);
   if (def.classees > 0) {
     final causes = [
       (def.mortTot, 'mort au tour 5 ou avant'),

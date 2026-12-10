@@ -1,6 +1,7 @@
 import '../../core/icones.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
@@ -17,18 +18,31 @@ import '../reglages/menu_compte.dart';
 import 'questions_claude.dart';
 import 'stats.dart';
 import 'stats_cartes.dart';
+import 'stats_jours.dart';
 import 'stats_questions.dart';
 
-/// Combats lus par page (`_StatsPageState._lirePages`) : une page entière pèse environ 20 Mo en mémoire (documents et
-/// changements), le temps d'être allégée.
-const _parPage = 500;
+/// Documents du jour lus par page (`_StatsPageState._lirePeriode`) : 30 j (31 documents) tient dans une page ; une page
+/// pèse de 1 à 2 Mo en mémoire (20 à 60 Ko par jour), convertie avant la suivante.
+const _parPage = 32;
 
-/// Combats lus au plus pour une période : environ 35 Mo une fois allégés. Au-delà, les plus anciens ne sont pas lus et
-/// l'écran le dit.
-const maxCombatsLus = 5000;
+/// Appels à `refreshStats` qui avancent (90 s de travail chacun au plus) par mise à jour : au-delà, l'écran dit qu'il
+/// en reste.
+const _maxAppelsMaj = 20;
+
+/// Rappels quand un autre appel du même éleveur travaille (`reprise.etat` = `occupee`), toutes les [_attenteOccupe] :
+/// de quoi couvrir un appel entier (300 s au plus).
+const _maxAttentes = 80;
+const _attenteOccupe = Duration(seconds: 4);
+
+/// Jours forcés par appel, comme le serveur (`MAX_FORCED_DAYS`).
+const _maxJoursForces = 40;
+
+/// Reprise de l'historique par le serveur (`statsMeta/{uid}.reprise`) : en cours ou non, jours parcourus.
+typedef EtatReprise = ({bool enCours, int jours});
 
 /// Statistiques en tableau de bord : filtres fixes (poireau, type, période), constats et questions à Claude, puis
-/// 7 cartes qui répondent chacune à une question. Calculs dans `stats.dart`, cartes dans `stats_cartes.dart`.
+/// 7 cartes qui répondent chacune à une question. Les totaux viennent des documents du jour (`statsJours`), calculés par
+/// le serveur ; calculs dans `stats.dart`, cartes dans `stats_cartes.dart`.
 class StatsPage extends StatefulWidget {
   const StatsPage({super.key});
 
@@ -49,8 +63,8 @@ class _StatsPageState extends State<StatsPage> {
     null,
   ); // commit ; null = toutes les versions
 
-  /// Relevé des combats du périmètre affiché : à l'ouverture (tous les comptes), puis à la demande. Les combats sont
-  /// relus à la fin de chaque relevé (`_suivreReleve`).
+  /// Relevé des combats du périmètre affiché : à l'ouverture (tous les comptes), puis à la demande. Sa fin fait
+  /// recalculer hier et aujourd'hui (`_suivreReleve`).
   final _releve = Releve();
 
   /// Fil de questions à Claude en cours : gardé quand les filtres changent.
@@ -59,25 +73,36 @@ class _StatsPageState extends State<StatsPage> {
   /// Incrémenté par « Réessayer » : recrée les flux des comptes et des poireaux après une erreur.
   int _essai = 0;
 
-  /// Combats terminés de la période, hors test et hors défi, allégés (`combatPourStats`) ; null avant la première lecture.
-  List<Map<String, dynamic>>? _combats;
-  Object? _erreurCombats;
+  /// Totaux de la période (groupes des documents du jour) ; null avant la première lecture.
+  StatsPeriode? _periode;
+  Object? _erreurLecture;
 
-  /// Date du plus ancien combat lu quand le plafond [maxCombatsLus] est atteint, sinon null.
-  DateTime? _tronqueDepuis;
+  /// Reprise de l'historique par le serveur, lue dans `statsMeta` puis dans les réponses de `refreshStats`.
+  EtatReprise? _reprise;
 
-  /// Lecture des combats en cours : les cartes gardent la précédente jusqu'à la fin.
+  /// Lecture des totaux en cours : les cartes gardent la précédente jusqu'à la fin.
   final _enLecture = ValueNotifier(false);
 
   /// Numéro de la dernière lecture lancée, et sa fin : une lecture dépassée par une plus récente attend celle-ci.
   int _lecture = 0;
   Future<void> _derniere = Future.value();
 
-  /// Le relevé était en cours à sa dernière notification : sa fin relance la lecture.
+  /// Mise à jour des totaux par le serveur en cours (`refreshStats`), en arrière-plan.
+  final _majActive = ValueNotifier(false);
+
+  /// Ce que la dernière mise à jour n'a pas pu faire (jours en échec, abandonnés, appel refusé), dit une fois.
+  final _avisMaj = ValueNotifier<String?>(null);
+  final _avisVus = <String>{};
+
+  /// Jours à recalculer au prochain appel (`forcer`), et la mise à jour en cours : un seul appel à la fois.
+  final _aForcer = <String>{};
+  Future<void>? _majEnCours;
+
+  /// Le relevé était en cours à sa dernière notification : sa fin fait recalculer hier et aujourd'hui.
   bool _releveEnCours = false;
 
-  /// Analyse des journaux en lot en cours : l'écran montre la progression, puis les combats sont relus et les cartes
-  /// calculées une fois, à la fin.
+  /// Analyse des journaux en lot en cours : l'écran montre la progression, puis les totaux sont recalculés, relus et
+  /// les cartes calculées une fois, à la fin.
   final _lot = ValueNotifier(false);
   late final _lotApi = LotJournaux(
     debut: () {
@@ -89,81 +114,221 @@ class _StatsPageState extends State<StatsPage> {
   @override
   void initState() {
     super.initState();
-    _lire();
+    // Premier affichage, puis mise à jour des totaux en arrière-plan.
+    _lire().whenComplete(() {
+      if (mounted) _majTotaux();
+    });
     _jours.addListener(_lire);
     _releve.addListener(_suivreReleve);
     _releve.lancer(const {}, 'Tous les comptes');
   }
 
-  /// Fin d'un relevé : les combats rangés entre-temps (par lui ou par l'archivage planifié) sont relus, une fois.
+  /// Fin d'un relevé : les jours d'hier et d'aujourd'hui sont recalculés (au cas où un déclencheur serait en retard),
+  /// puis relus.
   void _suivreReleve() {
     final avant = _releveEnCours;
     _releveEnCours = _releve.enCours;
-    if (avant && !_releveEnCours) _lire();
+    if (avant && !_releveEnCours) {
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      _majTotaux([jourParis(now), jourParis(now - 86400)]);
+    }
   }
 
-  /// Lit les combats de la période choisie (lecture ponctuelle, pas d'écoute) : à l'ouverture, au changement de période,
-  /// à la fin d'un relevé ou d'une analyse en lot, et par « Réessayer ». Rend la fin de la lecture la plus récente.
-  Future<void> _lire() => _derniere = _lirePages(++_lecture, _jours.value);
+  /// Lit les totaux de la période choisie (lecture ponctuelle, pas d'écoute) : à l'ouverture, au changement de période,
+  /// à la fin d'une mise à jour qui a fait avancer la reprise, et par « Réessayer ». Rend la fin de la lecture la plus
+  /// récente.
+  Future<void> _lire() => _derniere = _lirePeriode(++_lecture, _jours.value);
 
-  /// Pages de [_parPage] combats, du plus récent au plus ancien, [maxCombatsLus] au plus. Chaque page est allégée avant
-  /// la suivante : la mémoire ne garde jamais qu'une page entière. Une écoute de tous les combats renvoyait l'ensemble à
-  /// chaque combat écrit par un relevé (plus de 2 600 documents, environ 50 Mo par envoi) : l'app était tuée.
-  Future<void> _lirePages(int lecture, int? jours) async {
+  /// État de la reprise (`statsMeta/{uid}`, lisible par son seul propriétaire), puis documents du jour de la période, du
+  /// plus récent au plus ancien, par pages de [_parPage] : chaque page est convertie (`StatsPeriode.ajouterJour`) avant
+  /// la suivante, la mémoire ne garde jamais qu'une page de documents bruts. Plus aucune lecture de `fights` : une
+  /// écoute puis une lecture de tous les combats de la période faisaient tuer l'app sur Android.
+  Future<void> _lirePeriode(int lecture, int? jours) async {
     _enLecture.value = true;
     try {
-      var q = mine('fights').where('status', isEqualTo: 'done');
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      final meta = await FirebaseFirestore.instance.doc('statsMeta/$uid').get();
+      var q = mine('statsJours');
       if (jours != null) {
-        final depuis = DateTime.now().subtract(Duration(days: jours));
         q = q.where(
-          'date',
-          isGreaterThanOrEqualTo: depuis.millisecondsSinceEpoch ~/ 1000,
+          'jour',
+          isGreaterThanOrEqualTo: premierJour(DateTime.now(), jours),
         );
       }
-      q = q.orderBy('date', descending: true);
-      final lus = <Map<String, dynamic>>[];
-      var n = 0;
-      var plein = false;
-      DocumentSnapshot<Map<String, dynamic>>? dernier;
+      q = q.orderBy('jour', descending: true).limit(_parPage);
+      final periode = StatsPeriode();
+      String? dernier;
       while (true) {
-        final page = await (dernier == null ? q : q.startAfterDocument(dernier))
-            .limit(_parPage)
+        final page = await (dernier == null ? q : q.startAfter([dernier]))
             .get();
         if (!mounted) return;
         if (lecture != _lecture) return await _derniere;
         for (final d in page.docs) {
-          final f = d.data();
-          if (compteEnStats(f)) lus.add(combatPourStats(f));
+          periode.ajouterJour(d.data());
         }
-        n += page.docs.length;
         if (page.docs.length < _parPage) break;
-        if (n >= maxCombatsLus) {
-          plein = true;
-          break;
-        }
-        dernier = page.docs.last;
+        dernier = page.docs.last.data()['jour'] as String;
       }
+      final r = meta.data()?['reprise'] as Map?;
       setState(() {
-        _combats = lus;
-        _erreurCombats = null;
-        _tronqueDepuis = plein && lus.isNotEmpty ? dateDe(lus.last) : null;
+        _periode = periode;
+        _erreurLecture = null;
+        // Pas encore de reprise : la mise à jour lancée à l'ouverture la commence.
+        _reprise = (
+          enCours: r?['etat'] != 'faite',
+          jours: (r?['jours'] as num?)?.toInt() ?? 0,
+        );
       });
     } catch (e, s) {
-      // Index pas encore construit après un déploiement, réseau, droits : l'écran montre l'erreur et « Réessayer ».
-      debugPrint('Lecture des combats impossible : $e\n$s');
+      // Index en construction après un déploiement, réseau, droits, document illisible : l'écran montre l'erreur et
+      // « Réessayer ».
+      debugPrint('Lecture des totaux impossible : $e\n$s');
       if (!mounted) return;
       if (lecture != _lecture) return await _derniere;
-      setState(() => _erreurCombats = e);
+      setState(() => _erreurLecture = e);
     } finally {
       if (mounted && lecture == _lecture) _enLecture.value = false;
     }
   }
 
-  /// Fin du lot : relit les combats (les rapports sont écrits avant la réponse du serveur), affiche les cartes, calculées
-  /// une fois, et attend l'image suivante.
-  Future<void> _finLot() async {
+  /// Relit les documents de [jours] qui sont dans la période affichée, un par un, et les remplace dans les totaux. Une
+  /// lecture complète en cours, ou lancée entre-temps, rend ce travail inutile.
+  Future<void> _relireJours(Iterable<String> jours) async {
+    final periode = _periode;
+    if (periode == null || _erreurLecture != null || _enLecture.value) {
+      return _lire();
+    }
+    final lecture = _lecture;
+    final n = _jours.value;
+    final debut = n == null ? null : premierJour(DateTime.now(), n);
+    final dans = [
+      for (final j in jours)
+        if (debut == null || j.compareTo(debut) >= 0) j,
+    ];
+    if (dans.isEmpty) return;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    final docs = await Future.wait([
+      for (final j in dans)
+        FirebaseFirestore.instance.doc('statsJours/${uid}_$j').get(),
+    ]);
+    if (!mounted || lecture != _lecture) return;
+    setState(() {
+      for (final (i, d) in docs.indexed) {
+        final data = d.data();
+        data == null ? periode.retirerJour(dans[i]) : periode.ajouterJour(data);
+      }
+    });
+  }
+
+  /// Fait recalculer les totaux par le serveur (`refreshStats`), avec [forcer] en plus des jours marqués : enchaîne les
+  /// appels tant qu'il en reste (`encore`), jamais deux à la fois, puis relit ce qui a changé. Une demande faite pendant
+  /// une mise à jour s'y ajoute : la future rendue finit après ses jours. Ne lève pas : l'échec est dans [_avisMaj].
+  Future<void> _majTotaux([Iterable<String> forcer = const []]) {
+    _aForcer.addAll(forcer);
+    return _majEnCours ??= _boucleMaj();
+  }
+
+  Future<void> _boucleMaj() async {
+    _majActive.value = true;
+    final avis = <String>[];
+    void noter(String m) {
+      if (_avisVus.add(m)) avis.add(m);
+    }
+
+    // Jours forcés de l'appel en cours : remis dans la file s'il échoue, pour « Réessayer ».
+    var lot = <String>[];
+    try {
+      var appels = 0, attentes = 0;
+      var abandon = false;
+      while (mounted) {
+        final refaits = <String>{};
+        var repriseVue = false;
+        while (mounted) {
+          if (lot.isEmpty) {
+            lot = (_aForcer.toList()..sort((a, b) => b.compareTo(a)))
+                .take(_maxJoursForces)
+                .toList();
+            _aForcer.removeAll(lot);
+          }
+          final r = Map<String, dynamic>.from(
+            await callServer('refreshStats', {
+              'forcer': lot,
+            }, const Duration(minutes: 6)) as Map,
+          );
+          if (!mounted) return;
+          final reprise = (r['reprise'] as Map?) ?? const {};
+          final jours = (reprise['jours'] as num?)?.toInt() ?? 0;
+          if (reprise['etat'] == 'occupee') {
+            // Un autre appel du même éleveur travaille (autre appareil, écran rouvert) : rappeler avec les mêmes jours.
+            if (_reprise?.enCours ?? true) {
+              setState(() => _reprise = (enCours: true, jours: jours));
+            }
+            if (++attentes > _maxAttentes) {
+              noter(
+                'Totaux en cours de calcul par un autre appel : rouvre l\'écran dans quelques minutes.',
+              );
+              _aForcer.addAll(lot);
+              abandon = true;
+              break;
+            }
+            await Future<void>.delayed(_attenteOccupe);
+            continue;
+          }
+          appels++;
+          lot = [];
+          refaits.addAll(((r['refaits'] as List?) ?? const []).cast<String>());
+          final enCours = reprise['etat'] != 'faite';
+          repriseVue |= enCours || (_reprise?.enCours ?? true);
+          setState(() => _reprise = (enCours: enCours, jours: jours));
+          for (final e
+              in ((r['erreurs'] as List?) ?? const []).whereType<Map>()) {
+            noter('${e['erreur'] ?? 'Recalcul impossible.'}');
+          }
+          if (r['encore'] != true && _aForcer.isEmpty) break;
+          if (appels >= _maxAppelsMaj) {
+            noter(
+              'Totaux pas tous recalculés : d\'autres appels restent à faire, rouvre l\'écran plus tard.',
+            );
+            abandon = true;
+            break;
+          }
+        }
+        if (!mounted) return;
+        // Reprise vue en cours : beaucoup de jours écrits, tout est relu ; sinon les seuls jours recalculés.
+        if (repriseVue) {
+          await _lire();
+        } else if (refaits.isNotEmpty) {
+          await _relireJours(refaits);
+        }
+        // Jours demandés pendant la relecture : un tour de plus.
+        if (abandon || _aForcer.isEmpty) break;
+      }
+    } on ServerException catch (e) {
+      // Déjà journalisée par callServer.
+      _aForcer.addAll(lot);
+      noter('Mise à jour des totaux impossible : ${e.message}');
+    } catch (e, s) {
+      debugPrint('Mise à jour des totaux impossible : $e\n$s');
+      _aForcer.addAll(lot);
+      noter('Mise à jour des totaux impossible : $e');
+    } finally {
+      _majEnCours = null;
+      if (mounted) {
+        _majActive.value = false;
+        _avisMaj.value = avis.isEmpty
+            ? null
+            : avis.length == 1
+            ? avis.single
+            : '${avis.first} (et ${avis.length - 1} autre${avis.length > 2 ? 's' : ''})';
+      }
+    }
+  }
+
+  /// Fin du lot : fait recalculer les jours des combats traités (les rapports sont écrits avant la réponse du serveur),
+  /// relit les totaux, affiche les cartes, calculées une fois, et attend l'image suivante.
+  Future<void> _finLot(List<int> traites) async {
     if (!mounted) return;
-    await _lire();
+    await _majTotaux(_periode?.joursDe(traites) ?? const {});
     if (!mounted) return;
     _lot.value = false;
     await WidgetsBinding.instance.endOfFrame;
@@ -174,6 +339,8 @@ class _StatsPageState extends State<StatsPage> {
     _releve.removeListener(_suivreReleve);
     _jours.removeListener(_lire);
     _enLecture.dispose();
+    _majActive.dispose();
+    _avisMaj.dispose();
     _lot.dispose();
     _leek.dispose();
     _compte.dispose();
@@ -231,31 +398,40 @@ class _StatsPageState extends State<StatsPage> {
       for (final d in leekSnap.data!.docs)
         if (d.data()['name'] is String) d.data()['name'] as String: d.data(),
     };
-    if (_erreurCombats != null) {
+    if (_erreurLecture != null) {
       return EtatErreur(
-        'Lecture des combats impossible.',
-        detail: _erreurCombats,
+        'Lecture des totaux impossible.',
+        detail: _erreurLecture,
         onRetry: () {
           setState(() {
             _essai++;
-            _erreurCombats = null;
-            _combats = null;
+            _erreurLecture = null;
+            _periode = null;
           });
-          _lire();
+          _lire().whenComplete(() {
+            if (mounted) _majTotaux();
+          });
         },
       );
     }
-    final all = _combats;
-    if (all == null) {
-      return const EtatChargement(message: 'Chargement des combats…');
+    final periode = _periode;
+    if (periode == null) {
+      return const EtatChargement(message: 'Chargement des totaux…');
     }
+    final reprise = _reprise;
+    final enReprise = reprise != null && reprise.enCours;
     // Période bornée sans combat : les filtres restent affichés, pour l'élargir.
-    if (all.isEmpty && _jours.value == null) {
+    if (periode.vide && _jours.value == null && !enReprise) {
       return const EtatVide(
         'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
       );
     }
-    final tronque = _tronqueDepuis;
+    // Documents d'un autre schéma : ignorés, l'écran dit pourquoi.
+    final ignores = periode.ignores.values;
+    final plusRecents = ignores
+        .where((s) => s is num && s > schemaStatsJours)
+        .length;
+    final anciens = ignores.length - plusRecents;
     return ListenableBuilder(
       listenable: Listenable.merge([
         _leek,
@@ -269,31 +445,21 @@ class _StatsPageState extends State<StatsPage> {
       builder: (context, _) {
         final leek = nos.contains(_leek.value) ? _leek.value : null;
         final compte = comptes.where((c) => c.id == _compte.value).firstOrNull;
-        // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans `us`.
+        // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans la composition.
         final parmi = (compte?.poireaux ?? nos).toSet();
         // Versions proposées : celles des combats des autres filtres (période comprise).
         final type = _type.value?.type;
         final versions = versionsPresentes(
-          filtrer(
-            all,
-            type: type,
-            jours: _jours.value,
-            leek: leek,
-            parmi: parmi,
-            now: DateTime.now(),
-          ),
+          periode.groupes(type: type, leek: leek, parmi: parmi),
         );
         final version = versions
             .where((v) => v.cle == _version.value)
             .firstOrNull;
-        final fights = filtrer(
-          all,
+        final groupes = periode.groupes(
           type: type,
-          jours: _jours.value,
           leek: leek,
           parmi: parmi,
           version: version?.cle,
-          now: DateTime.now(),
         );
         final base =
             leek ??
@@ -315,27 +481,57 @@ class _StatsPageState extends State<StatsPage> {
                     }, 'Compte ${compte.nom}')
                   : _releve.lancer(const {}, 'Tous les comptes'),
             ),
-            // Écouté à part : le début et la fin d'une lecture ne recalculent pas les cartes.
-            ValueListenableBuilder(
-              valueListenable: _enLecture,
-              builder: (context, enLecture, _) => enLecture
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+            // Écouté à part : le début et la fin d'une lecture ou d'une mise à jour ne recalculent pas les cartes.
+            ListenableBuilder(
+              listenable: Listenable.merge([_enLecture, _majActive, _avisMaj]),
+              builder: (context, _) => Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_enLecture.value || _majActive.value) ...[
+                    Text(
+                      _enLecture.value
+                          ? 'Lecture des totaux de la période…'
+                          : 'Mise à jour des totaux sur le serveur…',
+                      style: petit,
+                    ),
+                    const SizedBox(height: 4),
+                    const LinearProgressIndicator(),
+                  ],
+                  if (_avisMaj.value != null)
+                    Row(
                       children: [
-                        Text(
-                          'Lecture des combats de la période…',
-                          style: petit,
+                        Expanded(
+                          child: Text(
+                            _avisMaj.value!,
+                            style: petit?.copyWith(
+                              color: LwColors.of(context).lossText,
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 4),
-                        const LinearProgressIndicator(),
+                        if (!_majActive.value)
+                          TextButton(
+                            onPressed: () {
+                              _avisMaj.value = null;
+                              _avisVus.clear();
+                              _majTotaux();
+                            },
+                            child: const Text('Réessayer'),
+                          ),
                       ],
-                    )
-                  : const SizedBox.shrink(),
+                    ),
+                ],
+              ),
             ),
-            if (tronque != null)
+            if (plusRecents > 0)
               Text(
-                'Plafond de lecture atteint ($maxCombatsLus combats) : les cartes couvrent les combats depuis le '
-                '${tronque.day}/${tronque.month} seulement.',
+                '$plusRecents jour${plusRecents > 1 ? 's' : ''} de totaux à un format plus récent que cette app, '
+                'non comptés : mets l\'app à jour.',
+                style: petit,
+              ),
+            if (anciens > 0)
+              Text(
+                '$anciens jour${anciens > 1 ? 's' : ''} de totaux à un ancien format, non comptés : le serveur les '
+                'recalcule, patiente.',
                 style: petit,
               ),
           ],
@@ -344,8 +540,9 @@ class _StatsPageState extends State<StatsPage> {
           questions: _questions,
           lot: _lotApi,
           enLot: _lot.value,
+          reprise: enReprise ? reprise.jours : null,
           fiches: fiches,
-          fights: fights,
+          groupes: groupes,
           tous: nos,
           parmi: parmi,
           leek: leek,
@@ -505,11 +702,11 @@ class _Filtres extends StatelessWidget {
 /// Constats de Claude, questions à Claude puis les 7 cartes, sur une colonne (téléphone, ou panneau du fil ouvert)
 /// ou deux (grand écran). Le fil s'ouvre en panneau à droite à partir de [largeurPanneauQuestions], sinon en page.
 /// Analyse des journaux en lot, pilotée par « Constats Claude » et appliquée par la page : `debut` remplace les cartes par
-/// la progression, `fin` relit les combats (rapports compris) puis affiche les cartes.
+/// la progression, `fin` fait recalculer les jours des combats traités (ids), relit les totaux puis affiche les cartes.
 class LotJournaux {
   const LotJournaux({required this.debut, required this.fin});
   final VoidCallback debut;
-  final Future<void> Function() fin;
+  final Future<void> Function(List<int> traites) fin;
 }
 
 class _Tableau extends StatelessWidget {
@@ -517,8 +714,9 @@ class _Tableau extends StatelessWidget {
     required this.questions,
     required this.lot,
     required this.enLot,
+    required this.reprise,
     required this.fiches,
-    required this.fights,
+    required this.groupes,
     required this.tous,
     required this.parmi,
     required this.leek,
@@ -536,9 +734,15 @@ class _Tableau extends StatelessWidget {
   /// Analyse des journaux en cours : cartes et suggestions pas calculées, seule la progression est montrée.
   final bool enLot;
 
+  /// Reprise de l'historique en cours sur le serveur : jours parcourus ; les cartes partielles ne sont pas montrées.
+  /// Null : totaux complets.
+  final int? reprise;
+
   /// Nos poireaux (`leeks`), par nom.
   final Map<String, Map<String, dynamic>> fiches;
-  final List<Map<String, dynamic>> fights;
+
+  /// Groupes des documents du jour retenus par les filtres.
+  final List<GroupeStats> groupes;
   final List<String> tous;
   final Set<String> parmi;
   final String? leek;
@@ -565,7 +769,7 @@ class _Tableau extends StatelessWidget {
       'periode': jours == null ? 'tout' : '$jours jours',
     };
     Map<String, Object?> resume() => resumePourClaude(
-      fights: fights,
+      groupes: groupes,
       leek: leek,
       parmi: parmi,
       type: type,
@@ -575,9 +779,9 @@ class _Tableau extends StatelessWidget {
     final constats = _ConstatsClaude(
       scope: scope,
       filtres: filtresClaude,
-      vide: fights.isEmpty,
+      vide: groupes.isEmpty || reprise != null,
       resume: resume,
-      aAnalyser: combatsAAnalyser(fights),
+      aAnalyser: combatsAAnalyser(groupes),
       lot: lot,
       // Tous les filtres : périmètre (poireau, compte, version), type, période.
       cle: [
@@ -596,11 +800,11 @@ class _Tableau extends StatelessWidget {
       leekNames: leek != null
           ? [leek!]
           : poireauxParCombats(
-              fights,
+              groupes,
               parmi: parmi,
             ).take(maxPoireauxFil).toList(),
       resume: resume,
-      vide: fights.isEmpty,
+      vide: groupes.isEmpty,
     );
     final ids = <String, int>{
       for (final e in fiches.entries)
@@ -610,7 +814,7 @@ class _Tableau extends StatelessWidget {
     List<String> suggestions() {
       try {
         return questionsSuggerees(
-          fights: fights,
+          groupes: groupes,
           leek: leek,
           catalog: catalog,
           stats: stats,
@@ -658,7 +862,30 @@ class _Tableau extends StatelessWidget {
                     ),
                   ),
                 ]
-              : fights.isEmpty
+              : reprise != null
+              ? <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 24),
+                    child: Column(
+                      children: [
+                        Text(
+                          'Calcul des totaux en cours… $reprise jour${reprise! > 1 ? 's' : ''}',
+                          textAlign: TextAlign.center,
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 8),
+                        const LinearProgressIndicator(),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Le serveur range une fois tout l\'historique des combats, du plus récent au plus ancien. '
+                          'Les cartes s\'afficheront à la fin, sur tous les combats.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                ]
+              : groupes.isEmpty
               ? <Widget>[
                   EtatVide(
                     messageFiltreVide(
@@ -693,7 +920,7 @@ class _Tableau extends StatelessWidget {
                 BlocQuestions(
                   ctrl: questions,
                   courant: courant,
-                  suggestions: fights.isEmpty || enLot
+                  suggestions: groupes.isEmpty || enLot || reprise != null
                       ? const []
                       : suggestions(),
                   ouvrir: ouvrir,
@@ -735,14 +962,14 @@ class _Tableau extends StatelessWidget {
 
   List<Widget> _cartes(bool wide, Map? stats) {
     final c = [
-      CarteProgression(fights: fights, leek: leek, tous: tous, parmi: parmi),
-      CarteMontee(fights: fights, leek: leek, tous: tous, parmi: parmi),
-      CarteVersions(fights: fights),
-      CarteForts(fights: fights),
-      CarteDefaites(fights: fights),
-      CarteGaspillage(fights: fights, leek: leek),
+      CarteProgression(groupes: groupes, leek: leek, tous: tous, parmi: parmi),
+      CarteMontee(groupes: groupes, leek: leek, tous: tous, parmi: parmi),
+      CarteVersions(groupes: groupes),
+      CarteForts(groupes: groupes),
+      CarteDefaites(groupes: groupes),
+      CarteGaspillage(groupes: groupes, leek: leek),
       CarteEquipement(
-        fights: fights,
+        groupes: groupes,
         leek: leek,
         catalog: catalog,
         stats: stats,
@@ -814,6 +1041,9 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
   /// Analyse des journaux en cours : (faits, total), sinon null.
   final _progres = ValueNotifier<(int, int)?>(null);
 
+  /// Ids des combats déjà envoyés à l'analyse par le lot en cours : leurs jours sont recalculés à la fin du lot.
+  var _traites = <int>[];
+
   /// « Arrêter » demandé : l'analyse s'arrête après l'appel en cours.
   final _arret = ValueNotifier(false);
 
@@ -841,7 +1071,7 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
   }
 
   /// Analyse les journaux de `ids` par lots, tant qu'il en reste ; les rapports sont écrits avant chaque réponse, la page
-  /// les relit à la fin du lot (`LotJournaux.fin`). Rend false si l'éleveur a arrêté : le décryptage est alors annulé. La
+  /// fait recalculer leurs jours et relit les totaux à la fin du lot (`LotJournaux.fin`). Rend false si l'éleveur a arrêté : le décryptage est alors annulé. La
   /// boucle s'arrête : chaque appel retire de la file les combats traités, et un appel qui n'en traite aucun, ou qui
   /// atteint le plafond, l'arrête.
   Future<bool> _analyserJournaux(List<int> ids) async {
@@ -850,6 +1080,7 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
     var faits = 0, aJour = 0, indisponibles = 0, erreurs = 0;
     var plafond = false;
     _arret.value = false;
+    _traites = [];
     _progres.value = (0, total);
     while (file.isNotEmpty && !_arret.value && mounted) {
       final lot = file.take(_lotJournaux).toList();
@@ -865,6 +1096,7 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
       indisponibles += n('indisponibles');
       erreurs += n('erreurs') + n('recents');
       file = file.sublist(traites);
+      _traites = ids.sublist(0, total - file.length);
       _progres.value = (total - file.length, total);
       if (r['plafond'] == true) {
         plafond = true;
@@ -911,7 +1143,7 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
         try {
           fini = await _analyserJournaux(todo);
         } finally {
-          await widget.lot.fin();
+          await widget.lot.fin(_traites);
         }
         if (!fini || !mounted) return;
         if (widget.cle != cle) {

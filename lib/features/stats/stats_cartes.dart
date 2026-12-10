@@ -9,6 +9,7 @@ import '../../core/theme.dart';
 import '../../core/versions.dart';
 import '../combats/indicateurs.dart';
 import 'stats.dart';
+import 'stats_jours.dart';
 import 'stats_questions.dart';
 
 /// Couleur fixe d'un poireau sur tous les graphiques : rang de son nom dans la liste alphabétique de nos poireaux.
@@ -453,12 +454,12 @@ class _CourbesState extends State<_Courbes> {
 class CarteProgression extends StatelessWidget {
   const CarteProgression({
     super.key,
-    required this.fights,
+    required this.groupes,
     required this.leek,
     required this.tous,
     this.parmi,
   });
-  final List<Map> fights;
+  final List<GroupeStats> groupes;
   final String? leek;
   final List<String> tous;
 
@@ -468,13 +469,13 @@ class CarteProgression extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final leeks = leek == null
-        ? poireauxParCombats(fights, parmi: parmi).take(4).toList()
+        ? poireauxParCombats(groupes, parmi: parmi).take(4).toList()
         : [leek!];
-    final series = [for (final l in leeks) ecartGlissant(fights, l)]
+    final series = [for (final l in leeks) ecartGlissant(groupes, l)]
         .where((s) => s.points.isNotEmpty)
         .toList();
     final n = series.fold(0, (a, s) => a + s.n);
-    final versions = debutsVersions(fights);
+    final versions = debutsVersions(groupes);
     return CarteStat(
       titre: 'Mon IA progresse-t-elle ?',
       n: n,
@@ -524,12 +525,12 @@ class CarteProgression extends StatelessWidget {
 class CarteMontee extends StatelessWidget {
   const CarteMontee({
     super.key,
-    required this.fights,
+    required this.groupes,
     required this.leek,
     required this.tous,
     this.parmi,
   });
-  final List<Map> fights;
+  final List<GroupeStats> groupes;
   final String? leek;
   final List<String> tous;
 
@@ -540,12 +541,12 @@ class CarteMontee extends StatelessWidget {
   Widget build(BuildContext context) {
     final small = Theme.of(context).textTheme.bodySmall;
     final leeks = leek == null
-        ? poireauxParCombats(fights, parmi: parmi).take(8).toList()
+        ? poireauxParCombats(groupes, parmi: parmi).take(8).toList()
         : [leek!];
-    final talents = [for (final l in leeks) evolution(fights, l, 'talent')]
+    final talents = [for (final l in leeks) evolution(groupes, l, 'talent')]
         .where((s) => s.points.isNotEmpty)
         .toList();
-    final niveau = leek == null ? null : evolution(fights, leek!, 'level');
+    final niveau = leek == null ? null : evolution(groupes, leek!, 'level');
     final n = talents.fold(0, (a, s) => a + s.n);
     Color c(String l) => couleurPoireau(context, tous, l);
     return CarteStat(
@@ -697,14 +698,14 @@ class _EcartPainter extends CustomPainter {
 
 /// Carte 3 : « Quelle version joue le mieux ? »
 class CarteVersions extends StatelessWidget {
-  const CarteVersions({super.key, required this.fights});
-  final List<Map> fights;
+  const CarteVersions({super.key, required this.groupes});
+  final List<GroupeStats> groupes;
 
   @override
   Widget build(BuildContext context) {
     final lw = LwColors.of(context);
     final theme = Theme.of(context);
-    final list = bilanVersions(fights);
+    final list = bilanVersions(groupes);
     final n = list.fold(0, (a, v) => a + v.agg.n);
     final echelle = max(
       0.1,
@@ -809,14 +810,14 @@ class CarteVersions extends StatelessWidget {
 
 /// Carte 4 : « Est-ce que je bats les plus forts ? »
 class CarteForts extends StatelessWidget {
-  const CarteForts({super.key, required this.fights});
-  final List<Map> fights;
+  const CarteForts({super.key, required this.groupes});
+  final List<GroupeStats> groupes;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final small = Theme.of(context).textTheme.bodySmall!;
-    final tranches = tranchesTalent(fights);
+    final tranches = tranchesTalent(groupes);
     final n = tranches.fold(0, (a, t) => a + t.n);
     return CarteStat(
       titre: 'Est-ce que je bats les plus forts ?',
@@ -977,14 +978,14 @@ class CarteForts extends StatelessWidget {
 
 /// Carte 5 : « Comment je perds ? »
 class CarteDefaites extends StatelessWidget {
-  const CarteDefaites({super.key, required this.fights});
-  final List<Map> fights;
+  const CarteDefaites({super.key, required this.groupes});
+  final List<GroupeStats> groupes;
 
   @override
   Widget build(BuildContext context) {
     final lw = LwColors.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final d = partsDefaites(fights);
+    final d = partsDefaites(groupes);
     final n = d.classees;
     String part(int v) => n == 0 ? '0 %' : '${(100 * v / n).round()} %';
     final parts = [
@@ -1056,8 +1057,8 @@ class _Jauge extends StatelessWidget {
 
 /// Carte 6 : « Mon IA gaspille-t-elle ses tours ? »
 class CarteGaspillage extends StatelessWidget {
-  const CarteGaspillage({super.key, required this.fights, required this.leek});
-  final List<Map> fights;
+  const CarteGaspillage({super.key, required this.groupes, required this.leek});
+  final List<GroupeStats> groupes;
   final String? leek;
 
   @override
@@ -1065,7 +1066,7 @@ class CarteGaspillage extends StatelessWidget {
     final theme = Theme.of(context);
     final lw = LwColors.of(context);
     final list = gaspillageParVersion(
-      fights,
+      groupes,
       leek: leek,
     ).where((g) => g.partSous != null || g.analyses > 0).toList();
     final n = list.fold(0, (a, g) => a + g.combats);
@@ -1165,12 +1166,12 @@ class CarteGaspillage extends StatelessWidget {
 class CarteEquipement extends StatelessWidget {
   const CarteEquipement({
     super.key,
-    required this.fights,
+    required this.groupes,
     required this.leek,
     required this.catalog,
     required this.stats,
   });
-  final List<Map> fights;
+  final List<GroupeStats> groupes;
   final String? leek;
   final Map<String, dynamic> catalog;
 
@@ -1191,7 +1192,7 @@ class CarteEquipement extends StatelessWidget {
             'Choisis un poireau en haut pour voir l\'usage de son équipement.',
       );
     }
-    final eq = usageEquipement(fights, leek!);
+    final eq = usageEquipement(groupes, leek!);
     String label(String key) => itemLabel(catalog[key] as Map?, key);
     final lignes = [
       for (final it in eq.items)

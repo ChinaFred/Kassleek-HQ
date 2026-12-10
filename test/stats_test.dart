@@ -1,9 +1,15 @@
+/// Tests des calculs de l'écran Statistiques sur la liste des combats : ils portent sur l'ancien calcul, gardé comme
+/// référence (`stats_reference.dart`) ; l'app calcule désormais sur les documents du jour (`stats_jours_test.dart`).
+library;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:kassleek_hq/features/stats/stats.dart';
+import 'package:kassleek_hq/features/stats/stats_jours.dart';
+
+import 'stats_reference.dart';
 
 /// Combat de test : date en jours depuis le 1er décembre 2026, talents des deux camps, version, indicateurs.
 Map<String, dynamic> combat(
@@ -153,16 +159,13 @@ void main() {
         combat('win', jour: 28, leek: 'B'),
       ];
       final now = DateTime.utc(2026, 12, 31);
-      expect(filtrer(all, type: 0, jours: 30, now: now).length, 3);
-      expect(filtrer(all, type: 0, jours: 10, now: now).length, 2);
-      expect(filtrer(all, type: 0, now: now).first['date'], all[1]['date']);
-      expect(filtrer(all, type: 0, leek: 'B', now: now).length, 1);
-      expect(filtrer(all, type: 1, now: now).length, 1);
+      expect(filtrer(all, type: 0, depuis: premierJour(now, 30)).length, 3);
+      expect(filtrer(all, type: 0, depuis: premierJour(now, 10)).length, 2);
+      expect(filtrer(all, type: 0).first['date'], all[1]['date']);
+      expect(filtrer(all, type: 0, leek: 'B').length, 1);
+      expect(filtrer(all, type: 1).length, 1);
       // Tous : solo, fermier et équipe ; battle royale et test exclus.
-      expect(
-        filtrer([...all, combat('win', type: 3)], type: null, now: now).length,
-        4,
-      );
+      expect(filtrer([...all, combat('win', type: 3)], type: null).length, 4);
       expect(messageFiltreVide(type: null), 'Aucun combat.');
       expect(
         messageFiltreVide(type: 0, jours: 30),
@@ -415,10 +418,7 @@ void main() {
     expect(comptes.first.poireaux, ['A', 'B']);
     final fights = [combat('win', leek: 'A'), combat('win', leek: 'Allie')];
     expect(poireauxParCombats(fights, parmi: {'A', 'B'}), ['A']);
-    expect(
-      filtrer(fights, type: 0, parmi: {'A', 'B'}, now: DateTime.now()).length,
-      1,
-    );
+    expect(filtrer(fights, type: 0, parmi: {'A', 'B'}).length, 1);
   });
   test('versions par commit : une version sans numéro n\'est pas perdue', () {
     Map<String, dynamic> f(int date, String? commit, [int? n]) => {
@@ -436,13 +436,9 @@ void main() {
       f(4, 'ccc3333'), // version sans numéro
       f(5, null),
     ];
-    final now = DateTime.now();
-    expect(filtrer(all, type: 0, version: 'bbb2222', now: now).length, 2);
-    expect(
-      filtrer(all, type: 0, version: 'ccc3333', now: now).single['date'],
-      4,
-    );
-    expect(filtrer(all, type: 0, now: now).length, 5);
+    expect(filtrer(all, type: 0, version: 'bbb2222').length, 2);
+    expect(filtrer(all, type: 0, version: 'ccc3333').single['date'], 4);
+    expect(filtrer(all, type: 0).length, 5);
     expect(versionsPresentes(all), [
       (cle: 'ccc3333', libelle: 'version ccc3333', n: 1),
       (cle: 'bbb2222', libelle: 'version 23', n: 2),
@@ -454,140 +450,5 @@ void main() {
       'version 21',
     ]);
     expect(gaspillageParVersion(all).first.cle, 'ccc3333');
-  });
-
-  test('combats allégés : mêmes statistiques que les documents entiers', () {
-    // Documents tels que le serveur les écrit : champs que les statistiques ne lisent pas compris.
-    Map<String, dynamic> entier(Map<String, dynamic> f) => {
-      ...f,
-      'ownerUid': 'u',
-      'farmerId': 7,
-      'usNames': ['A'],
-      'seed': 12,
-      'us': [
-        for (final l in f['us'] as List)
-          {
-            ...l as Map,
-            'id': 1,
-            'farmerId': 7,
-            'stats': {'life': 900, 'tp': 14},
-          },
-      ],
-      'them': [
-        for (final l in f['them'] as List)
-          {
-            ...l as Map,
-            'name': 'X',
-            'level': 80,
-            'stats': {'life': 800},
-            'equipment': {'weapons': [], 'chips': []},
-          },
-      ],
-      'aiVersion': {
-        ...?f['aiVersion'] as Map?,
-        'subject': 'feat: sujet',
-        'version': 'Une phrase pour un humain.',
-        'from': 'journal',
-      },
-    };
-    final rapport = {
-      'version': versionRapport,
-      'searchCuts': [
-        {'who': 'A', 'count': 2},
-      ],
-      'gameCuts': [
-        {'who': 'A (bulbe de A)', 'turn': 4},
-      ],
-      'tp': [
-        {'who': 'A', 'turns': 10, 'tpLost': 6},
-      ],
-    };
-    Map ind(int? mort, {bool limite = false, num ennemi = 0}) => {
-      'version': 1,
-      'turns': 12,
-      'turnLimit': limite,
-      'enemyLifePct': ennemi,
-      'leeks': [
-        {
-          'name': 'A',
-          'deathTurn': mort,
-          'tpUnder': 3,
-          'turns': 12,
-          'uses': {'chip_1': 4, 'weapon_2': 6},
-          'dmgOut': 300,
-          'tpAvg': 9.5,
-        },
-      ],
-    };
-    final full = [
-      entier(
-        combat(
-          'win',
-          jour: 1,
-          version: 1,
-          indicators: ind(null),
-          report: rapport,
-          chips: [1],
-          level: 50,
-        ),
-      ),
-      entier(
-        combat(
-          'loss',
-          jour: 2,
-          us: 480,
-          them: 560,
-          version: 1,
-          indicators: ind(3),
-          level: 51,
-        ),
-      ),
-      entier({
-        ...combat(
-          'loss',
-          jour: 3,
-          type: 1,
-          version: 2,
-          indicators: ind(null, limite: true, ennemi: 30),
-          report: {
-            'version': 2,
-            'cuts': [
-              {'who': 'A', 'count': 1},
-            ],
-            'interruptions': [
-              {'who': 'A', 'count': 2},
-            ],
-          },
-        ),
-        'usFarmerTalent': 900,
-        'themFarmerTalent': 950,
-      }),
-      entier({
-        ...combat('draw', jour: 4, version: 2, chips: [1, 3]),
-        'fightReportUnavailable': true,
-      }),
-    ];
-    for (final (i, f) in full.indexed) {
-      f['id'] = 100 + i;
-    }
-    final leger = [for (final f in full) combatPourStats(f)];
-    expect(jsonEncode(leger).length, lessThan(jsonEncode(full).length));
-    for (final leek in [null, 'A']) {
-      String resume(List<Map<String, dynamic>> f) => jsonEncode(
-        resumePourClaude(
-          fights: f,
-          leek: leek,
-          type: null,
-          jours: null,
-          nomItem: (k) => k,
-        ),
-      );
-      expect(resume(leger), resume(full), reason: 'poireau $leek');
-    }
-    expect(combatsAAnalyser(leger), combatsAAnalyser(full));
-    expect(
-      versionsPresentes(leger).toString(),
-      versionsPresentes(full).toString(),
-    );
   });
 }

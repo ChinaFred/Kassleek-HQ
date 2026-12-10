@@ -341,7 +341,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   victoires par écart de talent (score réel, nul = ½, contre score attendu), causes des défaites (mort au tour 5 ou
   avant, plus tard, limite de tours à 50 % de vie adverse ou plus, en dessous), tours sous les PT max, recherches écourtées et coupures du jeu par
   version (comptées sur les combats dont le journal a été analysé), usage par tour des items portés.
-  Courbes des cartes 1 et 2 zoomables sur l'axe du temps (pincement, molette, glisser ; « Toute la période »). Calculs purs dans `stats.dart`, testés par `test/stats_test.dart`. Une couleur fixe par poireau (ordre alphabétique).
+  Courbes des cartes 1 et 2 zoomables sur l'axe du temps (pincement, molette, glisser ; « Toute la période »). Calculs purs dans `stats.dart`, testés par `test/stats_jours_test.dart` (depuis le 10 décembre, sur les totaux par jour). Une couleur fixe par poireau (ordre alphabétique).
 - « Décrypter avec Claude » envoie le résumé des cartes (`resumePourClaude`, sans donnée personnelle hormis les noms de
   poireaux et d'items). `explainStats` vérifie l'entrée (`checkStatsInput` : périmètre, filtres, 20 000 caractères au
   plus) et rend par sortie structurée 3 constats au plus (texte, chiffre, confiance forte/moyenne/indice, action,
@@ -349,7 +349,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   même confirmation ; rangés dans `analyses` (même `scope`, plus `filters` et `constats`). Un ancien décryptage
   (texte) s'affiche « Ancien décryptage : relance-le » ; une app ancienne qui envoie `tables` reçoit « Mets l'app à jour ».
 - 8 décembre : « Décrypter avec Claude » analyse d'abord le journal des combats du périmètre sans rapport à jour (`analyzeReports`, même analyse qu'`analyzeFight`, Leek Wars seulement ; lots de 25 envoyés par l'app, 200 au plus par appel, budget de 150 s vérifié avant chaque requête (combat interrompu ni écrit ni compté), 2 000 combats lus sur Leek Wars par jour ; journal refusé 404/410 marqué `fightReportUnavailable` et plus retenté, 403 compté en erreur ; détail illisible depuis moins de 24 h pas retenté ; barre « Analyse des journaux : X / N » et Arrêter, qui annule le décryptage, comme un filtre changé pendant l'analyse ; règle partagée `functions/test/fixtures/report-todo.json`).
-- 8 décembre (correctif) : le rapport complet d'un combat est rangé dans `fightReports/{id}` (lecture `mine()`, écrit par les Functions seules) ; `fights/{id}.fightReport` n'en garde qu'un résumé (`reportSummary` : version, `searchCuts` auteur et nombre, `gameCuts` auteur et tour, `tp` PT relevés et non dépensés par poireau). REPORT_VERSION 3. Les rapports complets déjà dans les combats sont déplacés sans perte après chaque déploiement (`functions/scripts/compact-reports.js`). Statistiques : liste des combats calculée une fois par instantané ; pendant l'analyse en lot, instantanés non appliqués et cartes masquées, puis cartes et résumé calculés une fois avant l'appel à Claude (l'écran recevait le rapport complet de chaque combat et recalculait les 7 cartes à chaque écriture : plantage). Pastille « Analysé » et bouton « Voir l'analyse » sur les combats (vue Combats, fiche du poireau), section « Combats analysés » de la fiche du poireau ; la page d'analyse lit l'analyse rangée à la version courante sans appel au serveur (version antérieure ou lecture refusée : `analyzeFight`, qui rend l'ancienne analyse si le journal est illisible) ; bouton « Réanalyser » (`analyzeFight` avec `force`, propriétaire vérifié, délai d'une heure après un journal illisible, plafond du jour compté). Combats sans `ownerUid` ignorés par le déplacement.
+- 8 décembre (correctif) : le rapport complet d'un combat est rangé dans `fightReports/{id}` (lecture `mine()`, écrit par les Functions seules) ; `fights/{id}.fightReport` n'en garde qu'un résumé (`reportSummary` : version, `searchCuts` auteur et nombre, `gameCuts` auteur et tour, `tp` PT relevés et non dépensés par poireau). REPORT_VERSION 3. Les rapports complets déjà dans les combats sont déplacés sans perte après chaque déploiement (`functions/scripts/compact-reports.js`). Statistiques : pendant l'analyse en lot, cartes masquées, puis cartes et résumé calculés une fois avant l'appel à Claude (l'écran recevait le rapport complet de chaque combat et recalculait les 7 cartes à chaque écriture : plantage). Depuis le 10 décembre, l'écran ne lit plus les combats mais les totaux par jour (voir « Totaux des statistiques par jour »). Pastille « Analysé » et bouton « Voir l'analyse » sur les combats (vue Combats, fiche du poireau), section « Combats analysés » de la fiche du poireau ; la page d'analyse lit l'analyse rangée à la version courante sans appel au serveur (version antérieure ou lecture refusée : `analyzeFight`, qui rend l'ancienne analyse si le journal est illisible) ; bouton « Réanalyser » (`analyzeFight` avec `force`, propriétaire vérifié, délai d'une heure après un journal illisible, plafond du jour compté). Combats sans `ownerUid` ignorés par le déplacement.
 - 5 décembre : l'archive Git des combats (`LWGarden/Data/fights`, workflow « Archive des combats ») quitte le dépôt d'IA ;
   le workflow « Import des combats » de HQ est retiré. HQ archive seul (`archive.ts`) ; le dépôt d'IA lit une copie
   (`HqCopy.py`). Garden ne sert plus qu'au déploiement (`Garden.py push`, `publications.json`).
@@ -474,12 +474,12 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
     `functions/test/fixtures/deploy-trash.json`.
 - 2026-12-06 : un commit sans checks qui ne change que `data/`, `docs/` ou des `.md` (ex. `publications.json` poussé par un workflow, que GitHub ne fait pas tester) reprend les checks de son plus proche ancêtre testé (10 commits au plus, `dataOnly` dans `hqDeploy.ts`).
 
-## Totaux des statistiques par jour (2026-12-10, étapes 1 et 2 : serveur)
+## Totaux des statistiques par jour (2026-12-10, étapes 1 à 3 : serveur et app)
 
 - Décidé : l'écran Statistiques lira des totaux calculés par le serveur, sans plus lire `fights` ni de plafond. Un
   document par éleveur et par jour civil de Paris, `statsJours/{uid}_{jour}`, recalculé en entier à partir des combats du
-  jour (idempotent : combat réécrit, déclencheur rejoué, rapport ajouté après coup se règlent seuls). L'app ne change pas
-  encore (étape 3).
+  jour (idempotent : combat réécrit, déclencheur rejoué, rapport ajouté après coup se règlent seuls). Reste l'étape 4
+  (`statsQuestions` sur ces totaux).
 - Calcul pur (`functions/src/statsDays.ts`, `SCHEMA` = 1) : combats comptés comme l'écran (terminés, hors test et défi,
   solo, fermier ou équipe) ; un groupe par sorte × version × composition (noms triés de `us`), pour ne jamais compter
   deux fois un combat fermier ou équipe. Groupe : premier combat (date, id, version), `agg` (V/N/D, inconnus, écart au
@@ -490,11 +490,34 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   (`MAJ_FIXTURES=1 npm test`) ; `test/statsDays.test.js` recalcule les cartes sur la liste des combats et les compare aux
   sommes des groupes pour 4 sortes × 4 versions × 7 périmètres × 2 périodes.
 - Stockage (`functions/src/statsDaysStore.ts`) : déclencheur `markStatsDays` sur `fights/{id}` (marqueur
-  `statsDirty/{uid}_{jour}` créé si la vue utile du combat change, sans lecture) ; appelable `refreshStats({forcer})` :
-  jours marqués (marqueur supprimé avant la lecture, écriture en transaction sans écraser une lecture plus récente,
-  `luA`), jours forcés (40 au plus), puis reprise de tous les combats par pages de 500, reprenable (`statsMeta/{uid}`),
-  90 s de travail par appel. Règles : `statsJours` lu par son propriétaire, `statsMeta` par son chemin ; `statsDirty`
+  `statsDirty/{uid}_{jour}` posé par un `set` si la vue utile du combat change, sans lecture ; `echecs` et `dernierEssai`
+  pour les jours en échec) ; appelable `refreshStats({forcer})`, un seul appel à la fois par éleveur (réservation
+  `statsMeta.appelJusqua`, sinon réponse `occupee` immédiate) : jours marqués (écriture en transaction sans écraser une
+  lecture plus récente, `luA`, puis suppression du marqueur), jours forcés (40 au plus par appel, 400 derniers jours,
+  300 par jour), puis reprise de tous les combats par pages de 500, reprenable (`statsMeta/{uid}`), 90 s de travail par
+  appel. Réponse : `refaits`, `reste`, `differes` (jours en attente après échec ou abandonnés), `reprise`, `erreurs`,
+  `encore`. Règles : `statsJours` lu par son propriétaire, `statsMeta` par son chemin ; `statsDirty`
   fermé. Index `statsJours (ownerUid, jour DESC)` ; `groupes` exclu de l'indexation.
 - Mesures : 21 à 30 Ko par jour sur la fixture, 62 Ko pour 500 combats sur un jour ; jour réel du 9 décembre
   (228 combats comptés, 7 groupes) : 24 Ko, totaux égaux à ceux de la liste. Garde-fou : un jour au-delà de 900 Ko n'est
   pas écrit, l'erreur est rendue et journalisée.
+- App (étape 3) : l'écran Statistiques ne lit plus `fights`. Il lit `statsMeta/{uid}` (état de la reprise) puis les
+  documents du jour de la période (`mine('statsJours')`, `jour` ≥ premier jour, tri `jour` décroissant), par pages de 32
+  converties au fil de l'eau (`lib/features/stats/stats_jours.dart`) : 30 j = aujourd'hui et les 30 jours civils pleins
+  de Paris qui précèdent, 32 lectures ; Tout = un document par jour avec combats. Cartes, versions proposées, poireaux,
+  journaux à analyser, résumé envoyé à Claude et questions suggérées sont calculés sur les groupes (`stats.dart`) :
+  filtre poireau = composition qui le contient, compte ou tous = composition qui croise ses poireaux. Plus de plafond
+  ni de combats allégés (`maxCombatsLus`, `combatPourStats` retirés).
+- Mise à jour : `refreshStats` appelé en arrière-plan après le premier affichage, à la fin d'un relevé (`forcer` = hier
+  et aujourd'hui) et à la fin d'un lot d'analyse (`forcer` = jours des combats traités) ; appels enchaînés, jamais deux
+  à la fois, tant que `encore` (20 au plus ; `occupee` : rappel toutes les 4 s avec les mêmes jours, 80 fois au plus),
+  puis relecture des seuls jours recalculés (relecture complète si la reprise avançait). Erreurs et jours abandonnés
+  dits une fois sous les filtres, avec « Réessayer ». Reprise en cours : « Calcul des totaux en cours… N jours » à la
+  place des cartes, constats et suggestions désactivés. Document d'un autre schéma : ignoré, l'écran invite à mettre
+  l'app à jour (schéma plus récent) ou à patienter (plus ancien). Lecture en échec (index en construction) : état
+  d'erreur avec « Réessayer ».
+- Écarts visibles avec l'ancien écran : période en jours civils de Paris (jusqu'à un jour de combats en plus), point par
+  jour de la carte 2 au jour de Paris (et non du téléphone), égalités départagées par l'id (combats à la même seconde)
+  et par la clé (items de la carte 7 à usage égal), battle royale plus comptée pour l'état « Aucun combat pour
+  l'instant ». `test/stats_jours_test.dart` compare l'ancien calcul (gardé dans `test/stats_reference.dart`) au nouveau
+  sur les fixtures du serveur : 4 sortes × 8 périmètres × 4 versions × 2 périodes.

@@ -16,8 +16,9 @@ import type { CostOf } from "./indicators";
  * de passe est mis de côté jusqu'à sa mise à jour), lit l'historique (`history/get-farmer-history`, session du compte), puis range le
  * détail et le journal de l'IA des combats qui manquent (`fightRaw`) et leur résumé (`fights`). Règles reprises de
  * `LWGarden/src/FightArchive.py` : 30 combats demandés à Leek Wars au plus par compte et par passage ; journal pas encore prêt
- * (combat de moins de 10 min) : résumé rangé, journal seul retenté au passage suivant ; journal refusé abandonné après 3
- * passages ; arrêt du compte après 3 refus de session de suite. Le même travail, à la demande et pour les comptes de l'appelant,
+ * (combat de moins de 10 min) : résumé rangé, journal seul retenté au passage suivant (au plus une fois par minute, hors du
+ * plafond des 30) ; journal refusé abandonné après 3
+ * passages, comme un détail illisible ; arrêt du compte après 3 refus de session de suite. Le même travail, à la demande et pour les comptes de l'appelant,
  * est le relevé unique `syncFights` (combats en attente lancés depuis l'app, puis historique).
  * Combats de test : l'historique de Leek Wars ne les liste pas. Ceux que HQ joue sont rangés à la volée (`testFights.ts`) ; ceux
  * joués avant ce rangement sont rattrapés ici (`archiveTestFights`), marqués `test: true` dans `fightRaw`.
@@ -28,8 +29,21 @@ const MAX_NEW = 30;
 const MAX_401 = 3;
 const LOGS_NOT_READY_S = 600;
 const FINISHED = 2;
-/** Passages où le journal d'un combat est refusé avant de ne plus le demander. */
+/** Passages où le journal (ou le détail) d'un combat est refusé avant de ne plus le demander. */
 const MAX_LOGS_FAILURES = 3;
+/** Délai avant de redemander un journal pas encore prêt. */
+const LOGS_RETRY_MS = 60_000;
+
+/**
+ * Sort d'un combat de l'historique d'après son état rangé (`fightRaw`) pour le fermier `farmerId` : `skip` journal déjà
+ * rangé ou abandonné ; `wait` journal pas encore prêt, redemandé après `logsRetryAt` ; `retry` détail rangé, journal à
+ * redemander ; `new` combat à ranger (détail absent). Seuls les `new` comptent dans le plafond et dans `more`.
+ */
+export function historyStep(raw: { hasFight: boolean; logsFarmers?: unknown; failures?: unknown; retryAt?: unknown }, farmerId: number, now: number): "skip" | "wait" | "retry" | "new" {
+  if ((Array.isArray(raw.logsFarmers) && raw.logsFarmers.includes(farmerId)) || Number(raw.failures ?? 0) >= MAX_LOGS_FAILURES) return "skip";
+  if (Number(raw.retryAt ?? 0) > now) return "wait";
+  return raw.hasFight ? "retry" : "new";
+}
 
 /** Identifiants des combats d'une réponse de `history/get-farmer-history`, du plus récent au plus ancien. */
 export function historyIds(payload: any): number[] {
@@ -45,6 +59,13 @@ const versionOf = (p: Publication, from: "journal" | "publication") => ({
   commit: p.commit.slice(0, 7), number: Number.isInteger(p.number) ? p.number! : null, subject: p.subject ?? null,
   version: versionLine(p), publishedAt: p.published_at, from,
 });
+/**
+ * Version calculée `next` gardée à la place de celle rangée (`storedFrom` : son `from`) ? Non si la version rangée vient d'un
+ * journal et que la nouvelle n'en vient pas : une déduction par les publications ne remplace jamais une version lue.
+ */
+export const replacesVersion = (storedFrom: unknown, next: { from: string } | null): boolean =>
+  storedFrom !== "journal" || next?.from === "journal";
+
 /** Ligne de version écrite par l'IA au début du combat : « Version : 9 (38834d2) — titre » ou « Version : de569fe — titre ». */
 const LOG_VERSION = /^Version : (?:(\d+) \()?([0-9a-f]{7,40})\)? — (.*)$/;
 
@@ -82,7 +103,7 @@ type Account = { farmerId: number; name: string; ownerUid: string };
 /**
  * Bilan d'un passage sur l'historique d'un compte. `updated` : combats nouvellement rangés ou passés à terminé (un combat déjà
  * rangé dont on retente le journal ne compte pas) ; `running` : pas encore terminés ; `notReady` : rangés sans journal, pas
- * encore prêt ; `more` : passage coupé par le plafond `maxWork` ou le délai, il reste des combats à voir.
+ * encore prêt ; `more` : passage coupé par le plafond `maxWork` ou le délai alors qu'il reste des combats nouveaux à ranger.
  */
 type Stats = {
   listed: number; updated: number; running: number; notReady: number; skipped: number; errors: number;
@@ -95,32 +116,50 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
   const ids = historyIds(await lwAuth(acc.farmerId, "GET", `history/get-farmer-history/${acc.farmerId}`));
   stats.listed = ids.length;
   let refused = 0;
-  // Combats demandés à Leek Wars pendant ce passage (détail ou journal) : bornés par `maxWork`.
-  let work = 0;
-  const stop = () => work >= maxWork || stats.interrupted || Date.now() >= deadline;
+  // Combats nouveaux demandés à Leek Wars pendant ce passage, bornés par `maxWork` ; journaux redemandés, bornés à part.
+  let fresh = 0;
+  let retried = 0;
+  const late = () => Date.now() >= deadline;
+  // Une fois le plafond ou le délai atteint, la lecture continue (Firestore seul) jusqu'au premier combat nouveau : `more`.
   chunks: for (let i = 0; i < ids.length; i += 50) {
-    if (stop()) {
-      stats.more = !stats.interrupted;
-      break;
-    }
     const chunk = ids.slice(i, i + 50);
     const raws = await db.getAll(...chunk.map((id) => db.doc(`fightRaw/${id}`)));
     for (const [k, id] of chunk.entries()) {
-      const failures = Number(raws[k].get(`logsFailures.${acc.farmerId}`) ?? 0);
-      if (((raws[k].get("logsFarmers") ?? []) as number[]).includes(acc.farmerId) || failures >= MAX_LOGS_FAILURES) {
+      if (stats.interrupted) break chunks;
+      const stored = raws[k].get("fight");
+      const step = historyStep({
+        hasFight: !!stored, logsFarmers: raws[k].get("logsFarmers"), failures: raws[k].get(`logsFailures.${acc.farmerId}`),
+        retryAt: raws[k].get(`logsRetryAt.${acc.farmerId}`),
+      }, acc.farmerId, Date.now());
+      if (step === "skip") {
         stats.skipped++;
         continue;
       }
-      if (stop()) {
-        stats.more = !stats.interrupted;
-        break chunks;
+      if (step === "wait") {
+        stats.notReady++;
+        continue;
       }
-      work++;
+      if (step === "retry") {
+        if (late() || retried >= maxWork) continue;
+        retried++;
+      } else {
+        if (late() || fresh >= maxWork) {
+          stats.more = true;
+          break chunks;
+        }
+        fresh++;
+      }
       try {
         // Détail déjà rangé (combat vu par un autre compte, ou rangé sans son journal) : réutilisé sans le redemander.
-        const stored = raws[k].get("fight");
-        // Session du compte, comme Garden : sans elle, Leek Wars refuse certains combats (409 fight_with_secret_trophy).
-        const f = stored ? unpack<any>(stored) : await lwAuth<any>(acc.farmerId, "GET", `fight/get/${id}`, undefined, { relogin: false });
+        // Sinon, session du compte, comme Garden : sans elle, Leek Wars refuse certains combats (409 fight_with_secret_trophy).
+        // Détail refusé : compté comme un journal refusé, abandonné après MAX_LOGS_FAILURES passages.
+        const f = stored ? unpack<any>(stored) : await lwAuth<any>(acc.farmerId, "GET", `fight/get/${id}`, undefined, { relogin: false })
+          .catch(async (e: any) => {
+            if (!(e instanceof NoCredentials || e instanceof CredentialsRefused)) {
+              await db.doc(`fightRaw/${id}`).set({ logsFailures: { [acc.farmerId]: FieldValue.increment(1) } }, { merge: true });
+            }
+            throw e;
+          });
         if (f?.status !== FINISHED) {
           stats.running++;
           continue;
@@ -131,11 +170,14 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
           logs = await lwAuth(acc.farmerId, "GET", `fight/get-logs/${id}`, undefined, { relogin: false });
           refused = 0;
         } catch (e: any) {
+          // Identifiants absents ou refusés : compte arrêté (marqué par l'appelant), pas un échec du combat.
+          if (e instanceof NoCredentials || e instanceof CredentialsRefused) throw e;
           const status = e instanceof LwError ? e.status : null;
           const age = Date.now() / 1000 - Number(f.date ?? 0);
           if (status != null && [401, 403, 404].includes(status) && age < LOGS_NOT_READY_S) {
-            // Journal pas encore prêt : le résumé est rangé quand même, seul le journal est retenté au passage suivant.
+            // Journal pas encore prêt : le résumé est rangé quand même, seul le journal est retenté, pas avant LOGS_RETRY_MS.
             notReady = true;
+            await db.doc(`fightRaw/${id}`).set({ logsRetryAt: { [acc.farmerId]: Date.now() + LOGS_RETRY_MS } }, { merge: true });
           } else {
             if (status === 401 && ++refused >= MAX_401) stats.interrupted = true;
             // Journal refusé : retenté aux passages suivants, puis abandonné (combat trop ancien, purgé).
@@ -152,13 +194,14 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
         if (!owner || owner === acc.ownerUid) {
           const s = summarizeFight(f, ours);
           if (s.us.length) {
-            // Version : la ligne « Version : » du journal fait foi ; sans journal, une version déjà tirée du journal reste.
-            // Le rapport tour par tour (`analyzeDoc`) lira le journal rangé ici dès qu'il arrive.
-            const keepVersion = !logs && existing.get("aiVersion.from") === "journal";
+            // Version : la ligne « Version : » du journal fait foi ; sans elle (pas de journal, ou journal sans la ligne), une
+            // version déjà tirée d'un journal reste (`replacesVersion`). Le rapport tour par tour (`analyzeDoc`) lira le
+            // journal rangé ici dès qu'il arrive.
+            const version = fightVersion(logs, pubs, acc.name, Number(f.date ?? 0));
             await ref.set({
               ...s, status: "done", archived: true, ownerUid: acc.ownerUid,
               farmerId: existing.get("farmerId") ?? acc.farmerId,
-              ...(keepVersion ? {} : { aiVersion: fightVersion(logs, pubs, acc.name, Number(f.date ?? 0)) }),
+              ...(replacesVersion(existing.get("aiVersion.from"), version) ? { aiVersion: version } : {}),
               ...(existing.get("indicators") ? {} : { indicators: safeIndicators(f, s.usNames, costOf) }),
               ...(existing.exists ? {} : { source: "archive" }),
             }, { merge: true });
@@ -167,6 +210,8 @@ async function archiveAccount(acc: Account, ours: Set<number>, pubs: Publication
         }
         if (notReady) stats.notReady++;
       } catch (e: any) {
+        // Identifiants absents ou refusés : plus aucune connexion pour ce compte, l'appelant le marque.
+        if (e instanceof NoCredentials || e instanceof CredentialsRefused) throw e;
         stats.errors++;
         if (e instanceof LwError && e.status === 401 && ++refused >= MAX_401) stats.interrupted = true;
         console.error(`Archivage : combat ${id} (${acc.name}) non rangé`, e?.message ?? e);

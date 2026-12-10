@@ -2,7 +2,7 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { deployingMessage } from "./deployLock";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
-import { lwAuth, LwError, NoCredentials } from "./session";
+import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
 import { requireMember, ownedDoc } from "./access";
 import { loadCostOf, safeIndicators } from "./analysis";
@@ -190,6 +190,27 @@ export const refreshFights = onCall({ timeoutSeconds: 120, secrets: [ACCOUNTS_KE
 const PENDING_BATCH = 30;
 
 /**
+ * Refus du détail public qui justifie un nouvel essai avec la session du compte : un code 4xx (409 fight_with_secret_trophy),
+ * sauf 429 (trop de requêtes : une connexion de plus n'y change rien). Panne (5xx, réseau) : pas d'essai.
+ */
+export const retryWithSession = (message: string): boolean => {
+  const m = /HTTP (4\d\d)\b/.exec(message);
+  return m != null && m[1] !== "429";
+};
+
+/** Compte dont Leek Wars refuse le mot de passe (marque de l'archivage ou de la synchro) : aucune connexion tentée. */
+export const credentialsMarked = (acc: { credentialsRefusedAt?: unknown; credentialsRefused?: unknown }): boolean =>
+  acc.credentialsRefusedAt != null || acc.credentialsRefused === true;
+
+/**
+ * `more` d'une tranche de combats en attente : coupée par le délai (`listed < size`), ou pleine et au moins un combat sorti
+ * de l'attente pendant ce passage (`settled` : rangé ou abandonné), ce qui laisse de la place à ceux d'après. Une tranche
+ * pleine de combats encore en cours ne rend pas `more` : l'app ne rappelle pas en boucle.
+ */
+export const pendingMore = (listed: number, size: number, settled: number, batch = PENDING_BATCH): boolean =>
+  listed < size || (size >= batch && settled > 0);
+
+/**
  * Relève les combats lancés depuis l'app par `uid` (ceux du compte `farmerId` seulement, s'il est donné) et terminés sur
  * Leek Wars, les plus anciens d'abord, jusqu'à `deadline` (ms). Rend : `done` rangés, `pending` encore en attente, `listed`
  * relus, `running` pas encore terminés. Appelé par l'app (refreshFights, syncFights) et toutes les 10 minutes par le serveur.
@@ -202,7 +223,10 @@ export async function refreshPending(uid: string, deadline: number, farmerId?: n
   if (pending.empty) return { done: 0, pending: 0, listed: 0, running: 0, more: false };
   const mine = await db.collection("accounts").where("ownerUid", "==", uid).get();
   const ourFarmers = new Set(mine.docs.map((d) => d.get("farmerId") as number));
+  // Comptes sans session possible : mot de passe refusé (marqué) ou refusé / absent pendant cette tranche. Pas de repli pour eux.
+  const noSession = new Set(mine.docs.filter((d) => credentialsMarked(d.data())).map((d) => Number(d.get("farmerId"))));
   let done = 0;
+  let dropped = 0;
   let listed = 0;
   let running = 0;
   let costOf: CostOf | null = null;
@@ -221,19 +245,31 @@ export async function refreshPending(uid: string, deadline: number, farmerId?: n
       const f = await lwGet<any>(`fight/get/${doc.id}`)
         .catch((e: any) => {
           // Sans session, Leek Wars refuse certains combats (409 fight_with_secret_trophy) : nouvel essai avec celle du
-          // compte du combat (un compte de l'appelant), comme l'archivage et l'analyse. Panne (5xx, réseau) : pas d'essai.
-          if (!ourFarmers.has(fid) || !/HTTP 4\d\d/.test(String(e?.message))) throw e;
+          // compte du combat (un compte de l'appelant), comme l'archivage et l'analyse (`retryWithSession`).
+          if (!ourFarmers.has(fid) || noSession.has(fid) || !retryWithSession(String(e?.message))) throw e;
           console.warn(`Combat ${doc.id} : détail public refusé, essai avec la session du compte`, e?.message ?? e);
-          return lwAuth<any>(fid, "GET", `fight/get/${doc.id}`, undefined, { relogin: false });
+          return lwAuth<any>(fid, "GET", `fight/get/${doc.id}`, undefined, { relogin: false }).catch(async (a: any) => {
+            // Identifiants absents ou refusés : plus aucune connexion pour ce compte dans la tranche ; mot de passe refusé
+            // marqué comme le font l'archivage et la synchro (effacé à sa mise à jour).
+            if (a instanceof NoCredentials || a instanceof CredentialsRefused) {
+              noSession.add(fid);
+              if (a instanceof CredentialsRefused) {
+                await db.doc(`accounts/${fid}`).set({ credentialsRefusedAt: FieldValue.serverTimestamp() }, { merge: true });
+              }
+            }
+            throw a;
+          });
         })
         .catch(async (e: any) => {
           if (!expired) throw e;
           await doc.ref.update({ status: "error", error: "Combat introuvable sur Leek Wars une heure après son lancement." });
+          dropped++;
           return null;
         });
       if (!f) continue;
       if (f.status !== 2 && expired) {
         await doc.ref.update({ status: "error", error: "Combat toujours pas terminé une heure après son lancement." });
+        dropped++;
         continue;
       }
       if (f.status !== 2) { // 2 : combat terminé
@@ -268,9 +304,8 @@ export async function refreshPending(uid: string, deadline: number, farmerId?: n
       console.error(`Combat ${doc.id} illisible`, e?.message);
     }
   }
-  // Combats encore en attente : ceux de cette tranche non rangés, plus ceux au-delà des 30 lus.
-  const left = pending.size - done;
-  // `more` : tranche coupée par le délai, ou d'autres combats en attente au-delà de la tranche.
-  const more = listed < pending.size || pending.size === PENDING_BATCH;
+  // Combats encore en attente : ceux de cette tranche non rangés ni abandonnés, plus ceux au-delà des 30 lus.
+  const left = pending.size - done - dropped;
+  const more = pendingMore(listed, pending.size, done + dropped);
   return { done, pending: left > 0 ? left : pending.size === PENDING_BATCH ? 1 : 0, listed, running, more };
 }

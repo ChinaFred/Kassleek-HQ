@@ -70,7 +70,8 @@ export async function loadRaw(fightId: number) {
   const [doc, logs] = await Promise.all([ref.get(), ref.collection("logs").get()]);
   if (!doc.exists) return null;
   return {
-    fight: unpack(doc.get("fight")),
+    // Détail absent : document qui ne porte que l'état du journal (détail refusé par Leek Wars, voir `archive.ts`).
+    fight: doc.get("fight") ? unpack(doc.get("fight")) : null,
     logs: Object.fromEntries(logs.docs.map((d) => [d.id, unpack(d.get("logs"))])),
     savedAt: doc.get("savedAt")?.toDate?.()?.toISOString?.() ?? null,
     test: doc.get("test") === true,

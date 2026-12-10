@@ -367,6 +367,7 @@ async function buildContext(
       nom: name, niveau: leek.level ?? null, talent: leek.talent ?? null, caracteristiques: leek.stats ?? "inconnues",
       combats: {
         n: rows.length, lus: sel.scanned, limiteDeLecture: sel.scanFull ? `${SCAN} derniers combats lus` : null,
+        echantillonTronque: sel.scanFull,
         victoires: t.wins, nuls: t.draws, defaites: t.losses, resultatInconnu: t.unknown,
         // Écart au talent (talent des fermiers pour un combat fermier) sur les combats dont les talents sont connus.
         talent: { n: t.rated, score: round1(t.score), attendu: round1(t.expected) },

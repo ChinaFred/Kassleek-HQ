@@ -62,7 +62,7 @@ export function safeIndicators(f: any, names: string[], costOf: CostOf): FightIn
  * `analyzeFights`, la revue et les recommandations (J9).
  */
 export async function versionFights(uid: string, name: string, wanted?: string, kind?: FightKind) {
-  const { fights: done } = await selectFights(uid, { leekName: name, kind, scan: SCAN });
+  const { fights: done, scanFull } = await selectFights(uid, { leekName: name, kind, scan: SCAN });
   if (!done.length) throw new HttpsError("failed-precondition", "Aucun combat terminé pour ce poireau.");
   const versions = new Map<string, { key: string; label: string; count: number }>();
   for (const d of done) {
@@ -76,7 +76,7 @@ export async function versionFights(uid: string, name: string, wanted?: string, 
   const version = wanted || versionKey((latestKnown ?? done[0]).get("aiVersion"));
   const picked = done.filter((d) => versionKey(d.get("aiVersion")) === version).slice(0, MAX_FIGHTS);
   if (!picked.length) throw new HttpsError("not-found", "Aucun combat de cette version pour ce poireau.");
-  return { version, versionLabel: versionLabel(picked[0].get("aiVersion")), versions: [...versions.values()], picked };
+  return { version, versionLabel: versionLabel(picked[0].get("aiVersion")), versions: [...versions.values()], picked, scanFull };
 }
 
 /**
@@ -157,10 +157,11 @@ export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 3
   // Combats récents du compte rangés d'abord : l'analyse porte sur les données les plus récentes.
   const catchUp = await catchUpAccount(uid, Number(leek.farmerId), req.data?.skipSync === true);
   const wanted = typeof req.data?.version === "string" ? req.data.version : undefined;
-  const { version, versionLabel: label, versions, picked } = await versionFights(uid, name, wanted, kindParam(req.data?.kind));
+  const { version, versionLabel: label, versions, picked, scanFull } = await versionFights(uid, name, wanted, kindParam(req.data?.kind));
   const { rows, fetched, failed } = await fillIndicators(uid, picked, name, Number(leek.farmerId));
   return {
-    leekName: name, version, versionLabel: label, versions, catchUp,
+    // `scanFull` : limite de lecture atteinte, versions et combats tirés d'un échantillon peut-être tronqué.
+    leekName: name, version, versionLabel: label, versions, catchUp, scanFull,
     fetched, failed, ...aggregate(rows, name),
   };
 });

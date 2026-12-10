@@ -38,3 +38,50 @@ test("combats de test à rattraper : sans détail rangé, pas abandonnés, les p
   assert.deepStrictEqual(testFightsToCatchUp(docs).map((d) => d.id), ["15", "12", "11"]);
   assert.deepStrictEqual(testFightsToCatchUp(docs, 1).map((d) => d.id), ["15"]);
 });
+
+test("historique : combat nouveau, journal à retenter, en attente ou abandonné", () => {
+  const { historyStep } = require("../lib/archive.js");
+  const now = 1_000_000;
+  assert.strictEqual(historyStep({ hasFight: false }, 7, now), "new");
+  // Détail rangé sans journal : nouvelle tentative, hors du plafond des combats nouveaux.
+  assert.strictEqual(historyStep({ hasFight: true, logsFarmers: [8] }, 7, now), "retry");
+  assert.strictEqual(historyStep({ hasFight: true, logsFarmers: [7] }, 7, now), "skip");
+  // Détail ou journal refusé 3 fois : abandonné, nouveau ou non.
+  assert.strictEqual(historyStep({ hasFight: false, failures: 3 }, 7, now), "skip");
+  assert.strictEqual(historyStep({ hasFight: false, failures: 2 }, 7, now), "new");
+  // Journal pas encore prêt : pas redemandé avant la date de prochaine tentative.
+  assert.strictEqual(historyStep({ hasFight: true, retryAt: now + 1 }, 7, now), "wait");
+  assert.strictEqual(historyStep({ hasFight: true, retryAt: now }, 7, now), "retry");
+});
+
+test("version d'un combat : une version lue dans un journal n'est jamais remplacée par une déduction", () => {
+  const { replacesVersion } = require("../lib/archive.js");
+  assert.strictEqual(replacesVersion("journal", { from: "publication" }), false);
+  assert.strictEqual(replacesVersion("journal", null), false);
+  assert.strictEqual(replacesVersion("journal", { from: "journal" }), true);
+  assert.strictEqual(replacesVersion("publication", { from: "publication" }), true);
+  assert.strictEqual(replacesVersion(undefined, null), true);
+});
+
+test("combats en attente : repli par la session seulement sur un refus 4xx hors 429, jamais sur un compte refusé", () => {
+  const { retryWithSession, credentialsMarked } = require("../lib/fights.js");
+  assert.strictEqual(retryWithSession("Leek Wars fight/get/1 : HTTP 409"), true);
+  assert.strictEqual(retryWithSession("Leek Wars fight/get/1 : HTTP 404"), true);
+  assert.strictEqual(retryWithSession("Leek Wars fight/get/1 : HTTP 429"), false);
+  assert.strictEqual(retryWithSession("Leek Wars fight/get/1 : HTTP 503"), false);
+  assert.strictEqual(retryWithSession("fetch failed"), false);
+  assert.strictEqual(credentialsMarked({ credentialsRefusedAt: { seconds: 1 } }), true);
+  assert.strictEqual(credentialsMarked({ credentialsRefused: true }), true);
+  assert.strictEqual(credentialsMarked({ credentialsRefused: false }), false);
+  assert.strictEqual(credentialsMarked({}), false);
+});
+
+test("combats en attente : more si tranche coupée, ou pleine avec au moins un combat sorti de l'attente", () => {
+  const { pendingMore } = require("../lib/fights.js");
+  // 30 combats lancés, tous encore en cours : l'app ne rappelle pas en boucle.
+  assert.strictEqual(pendingMore(30, 30, 0), false);
+  assert.strictEqual(pendingMore(30, 30, 1), true);
+  // Tranche coupée par le délai.
+  assert.strictEqual(pendingMore(12, 30, 0), true);
+  assert.strictEqual(pendingMore(5, 5, 5), false);
+});

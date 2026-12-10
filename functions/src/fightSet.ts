@@ -18,6 +18,8 @@ export function kindOf(f: { type?: unknown } | null | undefined): FightKind | nu
 }
 
 const BATTLE_ROYALE = 3;
+/** Type Leek Wars de chaque sorte (inverse de `kindOf`), pour filtrer dans la requête. */
+const KIND_TYPE: Record<FightKind, number> = { solo: 0, farmer: 1, team: 2 };
 
 /** Clé de version d'IA d'un combat : le commit publié, ou « inconnue ». Le numéro de version n'est qu'un libellé. */
 export const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
@@ -67,14 +69,17 @@ const SCAN = 500;
 
 /**
  * Combats terminés de l'appelant, du plus récent au plus ancien, retenus par `o`. Une seule requête Firestore (poireau ou
- * compte, date), le reste filtré ici par `rejectReason`. `excluded` : combats écartés par une exclusion (test, battle royale,
- * contre un de nos poireaux) ; `scanned` : documents lus, `scanFull` : la limite de lecture est atteinte.
+ * compte, sorte, date ; index dans `firestore.indexes.json`), le reste filtré ici par `rejectReason` : la version l'est
+ * après la limite de lecture. `excluded` : combats écartés par une exclusion (test, battle royale, contre un de nos
+ * poireaux) ; `scanned` : documents lus, `scanFull` : la limite de lecture est atteinte (échantillon peut-être tronqué).
  */
 export async function selectFights(uid: string, o: FightFilter) {
   let q: FirebaseFirestore.Query = getFirestore().collection("fights").where("ownerUid", "==", uid);
   if (o.leekName) q = q.where("usNames", "array-contains", o.leekName);
   else if (Number.isInteger(o.farmerId)) q = q.where("farmerId", "==", o.farmerId);
   else throw new Error("selectFights : poireau ou compte requis");
+  // Sorte filtrée avant la limite de lecture : sinon 500 combats solo récents masqueraient tous les combats fermier.
+  if (o.kind) q = q.where("type", "==", KIND_TYPE[o.kind]);
   if (o.since != null) q = q.where("date", ">=", o.since);
   const scan = o.scan ?? SCAN;
   const snap = await q.orderBy("date", "desc").limit(scan).get();

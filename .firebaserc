@@ -1,1 +1,11 @@
-{ "projects": { "default": "leekwars-ais-prod" } }
+{
+  "projects": { "default": "leekwars-ais-prod" },
+  "targets": {
+    "leekwars-ais-prod": {
+      "hosting": {
+        "app": ["leekwars-ais-prod"],
+        "lecteur": ["leekwars-ais-prod-lecteur"]
+      }
+    }
+  }
+}

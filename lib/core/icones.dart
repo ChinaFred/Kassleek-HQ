@@ -33,6 +33,9 @@ abstract final class HqIcons {
   /// Voir sur Leek Wars.
   static const voirSurLeekWars = Icons.open_in_new;
 
+  /// Voir le combat dans le lecteur officiel de Leek Wars, dans HQ.
+  static const voirCombat = Icons.smart_display_outlined;
+
   /// Voir sur GitHub (run du workflow de déploiement).
   static const voirSurGithub = Icons.open_in_new;
 

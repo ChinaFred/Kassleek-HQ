@@ -11,7 +11,7 @@ le code revient au `developpeur`. Tu réponds en français.
 ## Contexte
 
 Poste de pilotage multi-comptes pour un joueur : beaucoup de données (poireaux par équipe, inventaires,
-statistiques), des actions de masse (déploiement, équipement, lancement de combats), pas de rejeu graphique.
+statistiques), des actions de masse (déploiement, équipement, lancement de combats), pas de rejeu écrit par HQ (le lecteur officiel affiche le combat).
 Plateformes : celles retenues dans `CLAUDE.md` ; sinon demande-les avant de concevoir.
 
 ## Ce que tu vérifies

@@ -1,7 +1,7 @@
 # Kass'leek HQ
 
 App Flutter/Dart de pilotage multi-comptes Leek Wars : déploiement des IA, équipement, combats, statistiques,
-recommandations par IA. Pas de rejeu graphique des combats. Réponses en français.
+recommandations par IA. Pas de rejeu écrit par HQ : un combat s'affiche par le lecteur officiel de Leek Wars, programme séparé sous GPL v3 dans `lecteur/` (jamais importé par l'app), servi par un second site Hosting (ADR-004). Réponses en français.
 
 ## Plateformes et pile
 
@@ -13,7 +13,7 @@ côté serveur et jamais renvoyés. Manuel du dépôt d'IA : `docs/manuel-depot-
 
 ## Séparation des dépôts
 
-- Ici : uniquement le code de l'app.
+- Ici : uniquement le code de l'app, plus le lecteur de combat `lecteur/` (programme séparé, ADR-004).
 - Hors de ce dépôt : sources des IA (`leekwars-ais`, ou le dépôt d'IA choisi par chaque utilisateur) et scripts garden
   (Python), appelés par l'app.
 

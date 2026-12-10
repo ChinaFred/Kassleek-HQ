@@ -21,7 +21,8 @@ export const ping = onCall(async (req) => {
 export { explainStats, setClaudeKey } from "./claude";
 export { setMember } from "./members";
 export { recommend, decideRecommendation } from "./recommend";
-export { lwImage } from "./images";
+export { lwImage, lwAsset } from "./images";
+export { fightForPlayer } from "./fightForPlayer";
 export { buyItem } from "./market";
 export { leekAiSettings, requestAiChange, themedSpeech } from "./aiSettings";
 export { reviewFights, reviewIssue } from "./review";

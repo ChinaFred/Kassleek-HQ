@@ -64,6 +64,13 @@ export async function saveTestRaw(fight: any, logs: unknown, mark: TestMark, sou
   }
 }
 
+/** Détail rangé d'un combat (`fight/get`), sans ses journaux, ou null s'il n'est pas rangé. */
+export async function loadRawFight(fightId: number): Promise<any | null> {
+  const doc = await getFirestore().doc(`fightRaw/${fightId}`).get();
+  const bytes = doc.exists ? doc.get("fight") : null;
+  return bytes ? unpack(bytes) : null;
+}
+
 /** Détail et journaux rangés d'un combat, ou null s'il n'est pas rangé. */
 export async function loadRaw(fightId: number) {
   const ref = getFirestore().doc(`fightRaw/${fightId}`);

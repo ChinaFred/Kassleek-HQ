@@ -16,6 +16,107 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  lecteur:
+    # Lecteur de combat officiel de Leek Wars (dossier lecteur/, programme séparé sous GPL v3, ADR-004), construit en
+    # parallèle de l'app. Job à part, sur une autre machine, sans secret et avec un jeton en lecture seule non conservé :
+    # ni lecteur/build.sh ni les dépendances npm du client officiel ne voient les secrets de HQ, ni ne peuvent toucher aux
+    # fichiers ou à l'environnement du job `deploy`. Build en échec : avertissement, et l'app se déploie quand même.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    continue-on-error: true
+    timeout-minutes: 25
+    outputs:
+      built: ${{ steps.build.outputs.built }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Construire le lecteur (lecteur/build.sh)
+        id: build
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          set -uo pipefail
+          built=false
+          trap 'echo "built=$built" >> "$GITHUB_OUTPUT"' EXIT
+          if ! timeout 1200 bash lecteur/build.sh; then
+            echo "::warning::lecteur/build.sh en échec : lecteur de combat non déployé, l'app se déploie quand même."
+            exit 0
+          fi
+          out=lecteur/dist-lecteur
+          if [ ! -f "$out/lecteur.html" ] || [ ! -f "$out/gamedata.json" ]; then
+            echo "::warning::$out sans lecteur.html ou gamedata.json : lecteur non déployé."
+            exit 0
+          fi
+          # /image et /sound sont relayés par lwAsset : un fichier statique au même chemin passerait devant le relais.
+          if [ -e "$out/image" ] || [ -e "$out/sound" ]; then
+            echo "::warning::$out contient image/ ou sound/ (servis par le relais) : lecteur non déployé."
+            exit 0
+          fi
+          echo "Lecteur construit : $(du -sh "$out" | cut -f1)."
+          built=true
+
+      - uses: actions/upload-artifact@v4
+        if: steps.build.outputs.built == 'true'
+        with:
+          name: lecteur
+          path: lecteur/dist-lecteur
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy-lecteur:
+    # Après l'app (le relais lwAsset doit être en ligne) : crée le site du lecteur s'il manque, puis le déploie.
+    # Un échec ici laisse l'app telle que le job `deploy` l'a mise en ligne.
+    needs: [deploy, lecteur]
+    if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.lecteur.outputs.built == 'true' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      PROJECT_ID: leekwars-ais-prod
+      SITE_ID: leekwars-ais-prod-lecteur
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: lecteur
+          path: lecteur/dist-lecteur
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Site Hosting du lecteur (créé si absent)
+        # Création refusée (droits, identifiant pris par un autre projet) : avertissement, le lecteur est sauté.
+        id: site
+        run: |
+          set -uo pipefail
+          FB="npx --yes firebase-tools@14"; P="--project $PROJECT_ID --non-interactive"
+          if $FB hosting:sites:get "$SITE_ID" $P >/dev/null 2>&1; then
+            echo "Site $SITE_ID présent."
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          elif out=$($FB hosting:sites:create "$SITE_ID" $P 2>&1); then
+            echo "Site $SITE_ID créé."
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Création du site $SITE_ID refusée : lecteur non déployé. $(tail -3 <<<"$out" | tr '\n' ' ')"
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Déployer le lecteur (Hosting, cible lecteur)
+        if: steps.site.outputs.ok == 'true'
+        run: npx --yes firebase-tools@14 deploy --only hosting:lecteur --project "$PROJECT_ID" --non-interactive --force
+
   deploy:
     runs-on: ubuntu-latest
     env:
@@ -287,8 +388,9 @@ jobs:
               commit: $c, built_at: $t, notes: ($n | split("\n") | map(select(length > 0)))}' > build/web/apk_release.json
           echo "APK $name build $build : $((size / 1000000)) Mo."
 
-      - name: Déployer (Functions, règles Firestore, Hosting)
-        run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting --project "$PROJECT_ID" --non-interactive --force
+      - name: Déployer (Functions, règles Firestore, Hosting de l'app)
+        # Cible `app` seule : le site du lecteur est déployé par le job `deploy-lecteur`, s'il a été construit.
+        run: npx --yes firebase-tools@14 deploy --only functions,firestore,hosting:app --project "$PROJECT_ID" --non-interactive --force
 
       - name: Poser le claim admin
         if: vars.ADMIN_EMAIL != ''

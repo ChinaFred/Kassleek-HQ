@@ -14,7 +14,7 @@ Tu développes Kass'leek HQ (Flutter/Dart). Les règles communes sont dans `CLAU
   Une fonctionnalité = un dossier `lib/features/<nom>/`. On ne factorise qu'à la troisième répétition.
 - Aucun `catch` silencieux : l'erreur s'affiche à l'écran ou se journalise. Pas de valeur de repli inventée.
 - Les scripts garden (Python) et les sources des IA restent dans leurs dépôts : l'app les appelle, ne les copie pas.
-- Pas de rejeu graphique des combats.
+- Pas de rejeu écrit par HQ : le combat s'affiche par le lecteur officiel (`lecteur/`, programme séparé sous GPL v3, jamais importé par l'app).
 - Une dépendance ajoutée se justifie en une ligne dans ta réponse.
 
 ## Tests (minimum utile)

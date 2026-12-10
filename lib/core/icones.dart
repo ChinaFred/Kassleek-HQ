@@ -33,6 +33,15 @@ abstract final class HqIcons {
   /// Voir sur Leek Wars.
   static const voirSurLeekWars = Icons.open_in_new;
 
+  /// Voir sur GitHub (run du workflow de déploiement).
+  static const voirSurGithub = Icons.open_in_new;
+
+  /// Vérifier sur Leek Wars ce que le site annonce (lecture, sans écriture).
+  static const verifierEnLigne = Icons.fact_check;
+
+  /// Redéployer une version déjà publiée, relancer un déploiement.
+  static const redeployer = Icons.history;
+
   /// Ouvrir un ticket.
   static const ticket = Icons.send;
 

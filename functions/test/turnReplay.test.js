@@ -8,8 +8,9 @@ const assert = require("node:assert");
 const { crc32, deflateRawSync } = require("node:zlib");
 const {
   readZipEntry, ZipError, checkTurnReplay, resultOfArtifact, replayForClaude, reviewInput, findRun, turnsParam, leekCandidates,
-  MAX_JSON_BYTES, MAX_ZIP_BYTES, CLAUDE_TURNS,
+  dispatchRefusal, storedResult, MAX_JSON_BYTES, MAX_ZIP_BYTES, MAX_STORED_CHARS, CLAUDE_TURNS,
 } = require("../lib/turnReplay.js");
+const { HttpsError } = require("firebase-functions/v2/https");
 const fixture = require("./fixtures/rejeu-55193168.json");
 
 const FIGHT = 55193168;
@@ -221,15 +222,31 @@ test("revue : sans rejeu, données identiques ; rejeux retirés du dernier au pr
   assert.deepStrictEqual(reviewInput(base, [r], 10), { input: JSON.stringify(base), rejeux: 0 });
 });
 
-test("suivi : run retrouvé par son titre ; tours et poireaux de la demande validés", () => {
+test("suivi : run retrouvé par son titre, sa branche, son chemin et sa date ; tours et poireaux de la demande validés", () => {
+  const since = Date.parse("2026-12-10T10:00:00Z");
+  const run = (id, title, extra = {}) => ({
+    id, display_title: title, status: "queued", head_branch: "main", path: ".github/workflows/rejeu-tour.yml",
+    created_at: "2026-12-10T10:00:05Z", ...extra,
+  });
   const runs = [
-    { id: 1, display_title: "Rejeu abcd1 · combat 9", status: "completed" },
-    { id: 2, display_title: "Rejeu abcd · combat 9", status: "in_progress" },
-    { id: 3, display_title: "Déploiement" },
+    run(1, "Rejeu abcd1 · combat 9"),
+    run(2, "Rejeu abcd · combat 9"),
+    run(3, "Déploiement"),
   ];
-  assert.strictEqual(findRun(runs, "abcd").id, 2);
-  assert.strictEqual(findRun(runs, "zz"), null);
-  assert.strictEqual(findRun(undefined, "abcd"), null);
+  assert.strictEqual(findRun(runs, "abcd", "main", since).id, 2);
+  assert.strictEqual(findRun(runs, "zz", "main", since), null);
+  assert.strictEqual(findRun(undefined, "abcd", "main", since), null);
+  // Autre branche, autre workflow, run antérieur à la demande (au-delà de la marge d'horloge) : refusés.
+  assert.strictEqual(findRun([run(4, "Rejeu abcd · combat 9", { head_branch: "piege" })], "abcd", "main", since), null);
+  assert.strictEqual(findRun([run(5, "Rejeu abcd · combat 9", { path: ".github/workflows/autre.yml" })], "abcd", "main", since), null);
+  assert.strictEqual(findRun([run(6, "Rejeu abcd · combat 9", { path: undefined })], "abcd", "main", since), null);
+  assert.strictEqual(findRun([run(7, "Rejeu abcd · combat 9", { created_at: "2026-12-10T09:58:59Z" })], "abcd", "main", since), null);
+  assert.strictEqual(findRun([run(8, "Rejeu abcd · combat 9", { created_at: undefined })], "abcd", "main", since), null);
+  // Dans la marge d'horloge, chemin suffixé par la référence : acceptés.
+  assert.strictEqual(findRun([run(9, "Rejeu abcd · combat 9", { created_at: "2026-12-10T09:59:30Z", path: ".github/workflows/rejeu-tour.yml@main" })], "abcd", "main", since).id, 9);
+  // Deux runs au même titre : le plus ancien, quel que soit l'ordre de la liste.
+  const twins = [run(11, "Rejeu abcd · combat 9", { created_at: "2026-12-10T10:01:00Z" }), run(12, "Rejeu abcd · combat 9", { created_at: "2026-12-10T10:00:10Z" })];
+  assert.strictEqual(findRun(twins, "abcd", "main", since).id, 12);
   assert.strictEqual(turnsParam(undefined), "");
   assert.strictEqual(turnsParam([7, 3, 7]), "3,7");
   assert.throws(() => turnsParam("3,7"));
@@ -238,4 +255,27 @@ test("suivi : run retrouvé par son titre ; tours et poireaux de la demande vali
   assert.throws(() => turnsParam(Array.from({ length: 101 }, (_, i) => i + 1)));
   assert.deepStrictEqual(leekCandidates({ leekId: 5, us: [{ id: 5 }, { id: 8 }, { id: -1 }, {}] }), [5, 8]);
   assert.deepStrictEqual(leekCandidates({}), []);
+});
+
+test("déclenchement : refus certains distingués (workflow absent, entrées différentes, jeton) ; autres erreurs comptées", () => {
+  const gh = (status, msg) => new HttpsError(status === 404 || status === 403 ? "permission-denied" : "unavailable", `GitHub refuse (${status}) : ${msg}`);
+  assert.strictEqual(dispatchRefusal(gh(404, "Not Found")), "no-workflow");
+  assert.strictEqual(dispatchRefusal(gh(422, "Workflow does not have 'workflow_dispatch' trigger")), "no-workflow");
+  assert.strictEqual(dispatchRefusal(gh(422, 'Unexpected inputs provided: ["ref"]')), "workflow-inputs");
+  assert.strictEqual(dispatchRefusal(gh(422, "Required input 'fight' not provided")), "workflow-inputs");
+  assert.strictEqual(dispatchRefusal(gh(422, "No ref found for: main")), "other");
+  assert.strictEqual(dispatchRefusal(gh(403, "Resource not accessible by personal access token")), "denied");
+  assert.strictEqual(dispatchRefusal(new HttpsError("permission-denied", "Jeton GitHub refusé ou expiré : remplace-le (menu ⋮ › Mon dépôt d'IA).")), "denied");
+  assert.strictEqual(dispatchRefusal(gh(500, "Server Error")), null);
+  assert.strictEqual(dispatchRefusal(new HttpsError("unavailable", "GitHub ne répond pas : réessaie plus tard.")), null);
+  assert.strictEqual(dispatchRefusal(new Error("(404)")), null);
+});
+
+test("rangement : résultat refusé au-delà de 200 000 caractères", () => {
+  const result = (n) => ({ format: "rejeu-tour/1", combat: { id: 1, date: null }, version: { ref: null, commit: null }, poireaux: [], limites: ["x".repeat(n)], tronque: null });
+  const small = storedResult(result(10));
+  assert.deepStrictEqual(JSON.parse(small.text), result(10));
+  const big = storedResult(result(MAX_STORED_CHARS));
+  assert.match(big.error, /trop volumineux/);
+  assert.strictEqual(big.text, undefined);
 });

@@ -1,7 +1,7 @@
 import { crc32, inflateRawSync } from "node:zlib";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onDocumentCreated } from "firebase-functions/v2/firestore";
-import { getFirestore, FieldValue, DocumentReference } from "firebase-admin/firestore";
+import { getFirestore, FieldValue, DocumentReference, Timestamp } from "firebase-admin/firestore";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { LEEKWARS_GITHUB_TOKEN, Repo, enc, gh, ghDownload, requireRepo } from "./github";
@@ -12,7 +12,7 @@ import { LEEKWARS_GITHUB_TOKEN, Repo, enc, gh, ghDownload, requireRepo } from ".
  * divergence (`resultat.json`, format `rejeu-tour/1`, dans l'artefact `rejeu-<demande>`). Calcul gratuit, sans Claude.
  * - `startTurnReplay` : contrôle du combat (comme `analyzeFight`), poireau déduit du combat rangé, plafond du jour et verrou
  *   par combat dans une transaction, déclenchement du workflow, puis `turnReplays/{demande}` en attente.
- * - `followTurnReplay` (déclencheur, comme `playTestSeries`) : retrouve le run par son titre, attend sa fin, lit l'artefact
+ * - `followTurnReplay` (déclencheur, comme `playTestSeries`) : retrouve le run (`findRun` : titre, branche, chemin, date), attend sa fin, lit l'artefact
  *   (zip lu ici, `readZipEntry`), valide et borne le résultat (`checkTurnReplay`), puis le range dans le document.
  * L'app suit le document (`StreamBuilder`) : aucune callable n'attend le run. Le résultat validé alimente aussi la revue des
  * combats par Claude (`replaysForReview`). Fonctions pures testées par `test/turnReplay.test.js`.
@@ -27,14 +27,23 @@ const LOCK_MS = 12 * 60_000;
 /** Taille maximale de l'archive téléchargée, puis du `resultat.json` décompressé. */
 export const MAX_ZIP_BYTES = 200_000;
 export const MAX_JSON_BYTES = 100_000;
-/** Suivi du run : relu toutes les 10 s ; arrêt propre avant la limite de 540 s du déclencheur. */
+/** Taille maximale du résultat validé rangé en texte (caractères) : au pire 600 Ko en UTF-8, sous la limite d'un document. */
+export const MAX_STORED_CHARS = 200_000;
+/**
+ * Suivi du run : relu toutes les 10 s. Échéance à 420 s, testée à chaque tour de boucle et avant le téléchargement : au-delà,
+ * il reste au plus un appel, une pause et trois requêtes GitHub (20 s chacune), sous la limite de 540 s du déclencheur.
+ */
 const POLL_MS = 10_000;
-const DEADLINE_MS = 480_000;
+const DEADLINE_MS = 420_000;
 /** Délai pour que GitHub montre le run déclenché. */
 const RUN_APPEAR_MS = 120_000;
+/** Marge d'horloge entre le serveur et GitHub pour dater un run. */
+export const RUN_CLOCK_MARGIN_MS = 60_000;
+const WORKFLOW_PATH = `.github/workflows/${WORKFLOW_FILE}`;
 const ARTIFACT_ENTRY = "resultat.json";
 
 const NO_WORKFLOW = "Le dépôt d'IA n'a pas encore le workflow « Rejeu d'un tour » (.github/workflows/rejeu-tour.yml sur sa branche par défaut).";
+const NO_INPUTS = "Le workflow « Rejeu d'un tour » du dépôt d'IA n'attend pas les entrées envoyées par HQ (fight, turns, leek, demande) : mets-le à jour.";
 
 // ---- Archive de l'artefact ----
 
@@ -225,6 +234,15 @@ export function resultOfArtifact(zip: Buffer, fightId: number): { result: TurnRe
   return checkTurnReplay(raw, fightId);
 }
 
+/** Texte JSON rangé dans le document, refusé au-delà de `MAX_STORED_CHARS` caractères. */
+export function storedResult(result: TurnReplayResult): { text: string } | { error: string } {
+  const text = JSON.stringify(result);
+  if (text.length > MAX_STORED_CHARS) {
+    return { error: `Résultat du rejeu trop volumineux (${text.length} caractères, ${MAX_STORED_CHARS} au plus) : rejoue moins de tours.` };
+  }
+  return { text };
+}
+
 // ---- Résumé pour Claude ----
 
 /** Tours divergents gardés par rejeu dans le contexte de Claude. */
@@ -290,24 +308,35 @@ export function reviewInput(base: Record<string, unknown>, rejeux: unknown[], ma
 /** Rejeux gardés dans une revue. */
 const REVIEW_REPLAYS = 3;
 
+/** Combats lus par requête `in` (limite de Firestore). */
+const IN_CHUNK = 30;
+
 /**
  * Derniers rejeux réussis de l'appelant pour les combats `fightIds` (un par combat, les plus récents, 3 au plus), résumés pour
- * Claude. Deux égalités sans orderBy : aucun index composite. Liste vide s'il n'y en a pas.
+ * Claude. Seuls les rejeux de ces combats sont lus (`fightId in`, par paquets de 30), sans leur résultat (`select`) ; le
+ * résultat n'est lu que pour les rejeux retenus. Égalités et `in` sans orderBy : aucun index composite. Liste vide s'il n'y
+ * en a pas.
  */
 export async function replaysForReview(uid: string, fightIds: number[]) {
-  const wanted = new Set(fightIds);
-  const snap = await getFirestore().collection("turnReplays").where("ownerUid", "==", uid).where("status", "==", "done").get();
+  const ids = [...new Set(fightIds)].filter((id) => Number.isSafeInteger(id) && id > 0);
+  const col = getFirestore().collection("turnReplays");
+  const docs: FirebaseFirestore.QueryDocumentSnapshot[] = [];
+  for (let i = 0; i < ids.length; i += IN_CHUNK) {
+    const snap = await col.where("ownerUid", "==", uid).where("status", "==", "done")
+      .where("fightId", "in", ids.slice(i, i + IN_CHUNK)).select("fightId", "createdAt").get();
+    docs.push(...snap.docs);
+  }
   const at = (d: FirebaseFirestore.QueryDocumentSnapshot) => d.get("createdAt")?.toMillis?.() ?? 0;
   const seen = new Set<number>();
   const out: ReturnType<typeof replayForClaude>[] = [];
-  for (const d of snap.docs.filter((x) => wanted.has(Number(x.get("fightId")))).sort((a, b) => at(b) - at(a))) {
+  for (const d of docs.sort((a, b) => at(b) - at(a))) {
     const fightId = Number(d.get("fightId"));
     if (seen.has(fightId) || out.length >= REVIEW_REPLAYS) continue;
     seen.add(fightId);
     // Résultat déjà validé au rangement ; revalidé ici (document écrit par le serveur, mais format suivi).
     let raw: unknown;
     try {
-      raw = JSON.parse(String(d.get("resultat") ?? ""));
+      raw = JSON.parse(String((await d.ref.get()).get("resultat") ?? ""));
     } catch (e: any) {
       console.error(`Rejeu ${d.id} : résultat rangé illisible`, e?.message ?? e);
       continue;
@@ -339,17 +368,50 @@ export function leekCandidates(fight: { leekId?: unknown; us?: unknown }): numbe
   return [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))];
 }
 
-/** Run de la demande dans une liste de runs (`display_title` : « Rejeu <demande> · combat <id> »), ou null. */
-export function findRun(runs: unknown, demande: string): { id: number; status: string; conclusion: string | null; html_url: string } | null {
+type Run = { id: number; status: string; conclusion: string | null; html_url: string };
+
+/**
+ * Run de la demande dans une liste de runs, ou null. Retenu seulement s'il porte le titre de la demande (« Rejeu <demande> ·
+ * combat <id> »), tourne sur `branch` (branche par défaut déclenchée), vient de `.github/workflows/rejeu-tour.yml` et n'est
+ * pas antérieur à `since` (ms, création de la demande) au-delà de la marge d'horloge. Plusieurs : le plus ancien (le premier
+ * déclenché ; un titre copié par un autre run vient après).
+ */
+export function findRun(runs: unknown, demande: string, branch: string, since: number): Run | null {
   const list = Array.isArray(runs) ? runs : [];
-  return list.find((r: any) => typeof r?.display_title === "string" && r.display_title.startsWith(`Rejeu ${demande} `) && Number.isSafeInteger(r?.id)) ?? null;
+  const created = (r: any) => (typeof r?.created_at === "string" ? Date.parse(r.created_at) : NaN);
+  const ok = list.filter((r: any) =>
+    Number.isSafeInteger(r?.id) &&
+    typeof r?.display_title === "string" && r.display_title.startsWith(`Rejeu ${demande} `) &&
+    r?.head_branch === branch &&
+    // Le chemin d'un run peut porter la référence (« …/rejeu-tour.yml@main »).
+    typeof r?.path === "string" && (r.path === WORKFLOW_PATH || r.path.startsWith(`${WORKFLOW_PATH}@`)) &&
+    created(r) >= since - RUN_CLOCK_MARGIN_MS);
+  return ok.sort((a: any, b: any) => created(a) - created(b) || a.id - b.id)[0] ?? null;
+}
+
+/**
+ * Refus certain du déclenchement d'après l'erreur de `gh` (« GitHub refuse (<statut>) : <message GitHub> ») : workflow absent
+ * (404) ou sans déclenchement manuel (422), entrées différentes de celles envoyées (422 « Unexpected inputs », « Required
+ * input »), jeton refusé (401, 403). `null` : autre erreur (rien ne dit que le run n'a pas été lancé).
+ */
+export function dispatchRefusal(e: unknown): "no-workflow" | "workflow-inputs" | "denied" | "other" | null {
+  if (!(e instanceof HttpsError)) return null;
+  if (/\(404\)/.test(e.message)) return "no-workflow";
+  if (/\(422\)/.test(e.message)) {
+    if (/input/i.test(e.message)) return "workflow-inputs";
+    if (/workflow_dispatch/i.test(e.message)) return "no-workflow";
+    return "other";
+  }
+  // `gh` : 401 et 403 seulement en « permission-denied » (404 traité plus haut).
+  return e.code === "permission-denied" ? "denied" : null;
 }
 
 /**
  * `startTurnReplay({fightId, turns?})` : rejoue un combat classé de l'appelant avec la version actuelle de son dépôt d'IA.
  * Rend `{id}` (document `turnReplays/{id}`, suivi par l'app) ; un rejeu déjà en cours pour ce combat est rendu tel quel
  * (`enCours: true`), sans nouveau run. Refus : combat inconnu ou pas terminé, aucun poireau de l'appelant, pas de dépôt,
- * plafond du jour, workflow absent du dépôt (`details.reason: "no-workflow"`).
+ * plafond du jour, workflow absent du dépôt (`details.reason: "no-workflow"`) ou aux entrées différentes (`"workflow-inputs"`).
+ * Un refus certain du déclenchement (`dispatchRefusal`) rend la place du jour.
  */
 export const startTurnReplay = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
@@ -383,24 +445,35 @@ export const startTurnReplay = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
     return null;
   });
   if (running) return { id: running, enCours: true };
+  const requestedAt = Date.now();
+  let branch: string;
   try {
     const info = await gh(repo, "");
+    branch = String(info?.default_branch ?? "");
+    if (!branch) throw new HttpsError("unavailable", "Branche par défaut du dépôt d'IA illisible sur GitHub.");
+    // Le workflow n'a plus d'entrée `ref` : GitHub refuse (422) toute entrée inconnue.
     await gh(repo, `/actions/workflows/${WORKFLOW_FILE}/dispatches`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ref: info.default_branch, inputs: { fight: String(fightId), turns, leek: String(leekId), ref: "", demande: ref.id } }),
+      body: JSON.stringify({ ref: branch, inputs: { fight: String(fightId), turns, leek: String(leekId), demande: ref.id } }),
     });
   } catch (e: any) {
     await lock.delete().catch((w: any) => console.error(`Rejeu du combat ${fightId} : verrou non levé`, w?.message ?? w));
-    // 404 : workflow absent de la branche par défaut ; 422 : workflow sans déclenchement manuel ou entrées différentes.
-    if (e instanceof HttpsError && /\((404|422)\)/.test(e.message)) {
-      throw new HttpsError("failed-precondition", NO_WORKFLOW, { reason: "no-workflow" });
+    const refusal = dispatchRefusal(e);
+    // Refus certain : aucun run lancé, la place du jour est rendue. Sinon (GitHub injoignable…) elle reste comptée.
+    if (refusal) {
+      await quota.update({ count: FieldValue.increment(-1) })
+        .catch((w: any) => console.error(`Rejeu du combat ${fightId} : place du jour non rendue`, w?.message ?? w));
+    }
+    if (refusal === "no-workflow") throw new HttpsError("failed-precondition", NO_WORKFLOW, { reason: "no-workflow" });
+    if (refusal === "workflow-inputs") {
+      throw new HttpsError("failed-precondition", `${NO_INPUTS} ${e.message}`, { reason: "workflow-inputs" });
     }
     throw e;
   }
   await ref.set({
-    ownerUid: uid, fightId, leekId, turns, repo: repo.name, admin, status: "pending", error: null,
-    createdAt: FieldValue.serverTimestamp(),
+    ownerUid: uid, fightId, leekId, turns, repo: repo.name, branch, admin, status: "pending", error: null,
+    requestedAt: Timestamp.fromMillis(requestedAt), createdAt: FieldValue.serverTimestamp(),
   });
   return { id: ref.id, enCours: false };
 });
@@ -419,14 +492,17 @@ async function follow(ref: DocumentReference, s: FirebaseFirestore.DocumentData)
     return fail(e instanceof HttpsError ? e.message : "Dépôt d'IA illisible.");
   }
   if (repo.name !== s.repo) return fail("Dépôt d'IA changé pendant le rejeu : relance la comparaison.");
-  let run: ReturnType<typeof findRun> = null;
+  const branch = typeof s.branch === "string" ? s.branch : "";
+  const since = s.requestedAt?.toMillis?.();
+  if (!branch || typeof since !== "number") return fail("Demande de rejeu illisible (branche ou date absente) : relance la comparaison.");
+  const late = () => Date.now() - started > DEADLINE_MS;
+  const LATE = "Le rejeu n'a pas fini en 7 minutes : vois le run sur GitHub, puis relance la comparaison.";
+  let run: Run | null = null;
   while (!run || run.status !== "completed") {
-    if (Date.now() - started > DEADLINE_MS) {
-      return fail("Le rejeu n'a pas fini en 8 minutes : vois le run sur GitHub, puis relance la comparaison.");
-    }
+    if (late()) return fail(LATE);
     if (!run) {
-      const runs = await gh(repo, `/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&per_page=20`);
-      run = findRun(runs?.workflow_runs, id);
+      const runs = await gh(repo, `/actions/workflows/${WORKFLOW_FILE}/runs?event=workflow_dispatch&branch=${enc(branch)}&per_page=20`);
+      run = findRun(runs?.workflow_runs, id, branch, since);
       if (run) await ref.update({ runUrl: String(run.html_url ?? "") });
       else if (Date.now() - started > RUN_APPEAR_MS) return fail("GitHub n'a pas lancé le rejeu : vois l'onglet Actions du dépôt d'IA.");
     } else {
@@ -441,11 +517,16 @@ async function follow(ref: DocumentReference, s: FirebaseFirestore.DocumentData)
   }
   if (art.expired === true) return fail("Résultat du rejeu expiré sur GitHub : relance la comparaison.");
   if (Number(art.size_in_bytes) > MAX_ZIP_BYTES) return fail(`Résultat du rejeu trop gros (${MAX_ZIP_BYTES} octets au plus).`);
+  // Échéance avant le téléchargement : la fonction doit encore pouvoir ranger `done` ou `error` avant d'être arrêtée.
+  if (late()) return fail(LATE);
   const checked = resultOfArtifact(await ghDownload(repo, `/actions/artifacts/${art.id}/zip`, MAX_ZIP_BYTES), Number(s.fightId));
   if ("error" in checked) return fail(checked.error);
-  // Rangé en texte JSON (≤ 100 Ko, sous la limite d'un document) : pas d'index par champ, lu tel quel par l'app.
+  const stored = storedResult(checked.result);
+  if ("error" in stored) return fail(stored.error);
+  // Rangé en texte JSON (`storedResult` : 200 000 caractères au plus, sous la limite d'un document) : pas d'index par
+  // champ, lu tel quel par l'app.
   await ref.update({
-    status: "done", error: null, resultat: JSON.stringify(checked.result), commit: checked.result.version.commit,
+    status: "done", error: null, resultat: stored.text, commit: checked.result.version.commit,
     endedAt: FieldValue.serverTimestamp(),
   });
 }

@@ -138,8 +138,9 @@ String ressourcesComparees(TourCompare t) {
   return '${une('PT', t.ptJoue, t.ptRejoue, t.ptMax)} · ${une('PM', t.pmJoue, t.pmRejoue, t.pmMax)}';
 }
 
-/// Un rejeu en attente depuis plus longtemps est considéré comme perdu : la comparaison peut être relancée.
-const _attenteMax = Duration(minutes: 15);
+/// Un rejeu en attente depuis plus longtemps est considéré comme perdu : la comparaison peut être relancée. Aligné sur le
+/// verrou par combat du serveur (12 min, `LOCK_MS` de `startTurnReplay`), qui n'en rend plus l'identifiant au-delà.
+const _attenteMax = Duration(minutes: 12);
 
 /// « Comparer avec la version actuelle » (suites de la page d'analyse) : le workflow du dépôt d'IA rejoue le combat avec la
 /// tête de sa branche par défaut (`startTurnReplay`), puis HQ montre les tours où la version actuelle aurait joué autrement.
@@ -232,7 +233,7 @@ class _ComparaisonVersionState extends State<ComparaisonVersion> {
               else if (d['status'] == 'pending')
                 _texte(
                   context,
-                  'Le dernier rejeu n\'a pas répondu en ${_attenteMax.inMinutes} minutes : relance la comparaison.',
+                  'Le dernier rejeu a expiré (pas de réponse en ${_attenteMax.inMinutes} minutes) : relance la comparaison.',
                   erreur: true,
                 )
               else if (d['status'] == 'error')

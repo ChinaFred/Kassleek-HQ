@@ -31,3 +31,17 @@ test("rejeu : refus de Leek Wars traduits, avec ou sans préfixe error_fight_", 
   assert.strictEqual(challengeRefusal("error_fight_opponent_is_your_account").reason, "own-opponent");
   assert.strictEqual(challengeRefusal("autre_chose").reason, "leekwars");
 });
+
+test("rejeu : place du plafond rendue seulement sur refus certain (identifiants, 4xx), jamais sur issue incertaine", () => {
+  const { surelyNotLaunched } = require("../lib/replay.js");
+  const { LwError, NoCredentials, CredentialsRefused } = require("../lib/session.js");
+  const { HttpsError } = require("firebase-functions/v2/https");
+  assert.strictEqual(surelyNotLaunched(new NoCredentials("x")), true);
+  assert.strictEqual(surelyNotLaunched(new CredentialsRefused("x")), true);
+  assert.strictEqual(surelyNotLaunched(new LwError(400, "not_enough_challenges")), true);
+  assert.strictEqual(surelyNotLaunched(new LwError(429, "HTTP 429")), true);
+  // Panne de Leek Wars, délai dépassé ou réseau coupé (`lwSend`), réponse inattendue : le défi a peut-être été créé.
+  assert.strictEqual(surelyNotLaunched(new LwError(502, "HTTP 502")), false);
+  assert.strictEqual(surelyNotLaunched(new Error("Leek Wars ne répond pas (garden/start-solo-challenge) : réessaie plus tard.")), false);
+  assert.strictEqual(surelyNotLaunched(new HttpsError("internal", "Réponse inattendue de Leek Wars au lancement du défi.")), false);
+});

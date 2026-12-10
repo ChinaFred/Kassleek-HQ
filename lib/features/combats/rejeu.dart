@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/icones.dart';
 import '../../core/server.dart';
@@ -106,7 +107,7 @@ class _RejeuEnDefiState extends State<RejeuEnDefi> {
     try {
       final d = await FirebaseFirestore.instance.doc('fights/$id').get();
       if (d.data()?['status'] != 'pending') return;
-      await callServer('refreshFights');
+      await callServer('refreshFights', {'fightId': id});
     } catch (e) {
       debugPrint('Relevé du défi $id : $e');
     }
@@ -128,10 +129,33 @@ class _RejeuEnDefiState extends State<RejeuEnDefi> {
     );
   }
 
+  /// Page du poireau sur Leek Wars (ses derniers combats, défis compris), sinon le potager.
+  Future<void> _voirSurLeekWars() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final url = switch (widget.f['us']) {
+      [{'id': final num leekId}, ...] =>
+        'https://leekwars.com/leek/${leekId.toInt()}',
+      _ => 'https://leekwars.com/garden',
+    };
+    final ok = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!ok) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Impossible d\'ouvrir Leek Wars.')),
+      );
+    }
+  }
+
   Widget _suite(BuildContext context) {
     final theme = Theme.of(context);
     final id = _lance;
     if (id == null) {
+      // Issue incertaine : le défi a peut-être été lancé ; pas de nouvel essai proposé avant une vérification sur Leek Wars.
+      final incertain =
+          _erreur is ServerException &&
+          (_erreur as ServerException).reason == 'uncertain';
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -144,7 +168,7 @@ class _RejeuEnDefiState extends State<RejeuEnDefi> {
                   )
                 : const Icon(HqIcons.rejouerEnDefi, size: 18),
             label: Text(_enCours ? 'Lancement du défi…' : 'Rejouer en défi'),
-            onPressed: _enCours ? null : _rejouer,
+            onPressed: _enCours || incertain ? null : _rejouer,
           ),
           if (_erreur != null)
             Padding(
@@ -158,6 +182,12 @@ class _RejeuEnDefiState extends State<RejeuEnDefi> {
                   color: theme.colorScheme.error,
                 ),
               ),
+            ),
+          if (incertain)
+            TextButton.icon(
+              icon: const Icon(HqIcons.voirSurLeekWars, size: 18),
+              label: const Text('Voir sur Leek Wars'),
+              onPressed: _voirSurLeekWars,
             ),
         ],
       );

@@ -181,11 +181,14 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
   };
 }
 
-/** Met à jour les combats lancés par l'appelant et pas encore terminés. */
+/** Met à jour les combats lancés par l'appelant et pas encore terminés ; avec `fightId`, ce seul combat (suivi d'un rejeu). */
 export const refreshFights = onCall({ timeoutSeconds: 120, secrets: [ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
+  const raw = req.data?.fightId;
+  const fightId = raw == null ? undefined : Number(raw);
+  if (fightId !== undefined && (!Number.isInteger(fightId) || fightId <= 0)) throw new HttpsError("invalid-argument", "Combat inconnu.");
   // Tranche de 40 s : l'app rappelle tant qu'il reste des combats en attente (jamais de dépassement du délai).
-  return refreshPending(uid, Date.now() + 40_000);
+  return refreshPending(uid, Date.now() + 40_000, undefined, fightId);
 });
 
 /** Combats en attente relus par appel, les plus anciens d'abord. */
@@ -213,16 +216,24 @@ export const pendingMore = (listed: number, size: number, settled: number, batch
   listed < size || (size >= batch && settled > 0);
 
 /**
- * Relève les combats lancés depuis l'app par `uid` (ceux du compte `farmerId` seulement, s'il est donné) et terminés sur
- * Leek Wars, les plus anciens d'abord, jusqu'à `deadline` (ms). Rend : `done` rangés, `pending` encore en attente, `listed`
+ * Relève les combats lancés depuis l'app par `uid` (ceux du compte `farmerId` seulement, ou le seul combat `fightId`, s'ils
+ * sont donnés) et terminés sur Leek Wars, les plus anciens d'abord, jusqu'à `deadline` (ms). Rend : `done` rangés, `pending` encore en attente, `listed`
  * relus, `running` pas encore terminés. Appelé par l'app (refreshFights, syncFights) et toutes les 10 minutes par le serveur.
  */
-export async function refreshPending(uid: string, deadline: number, farmerId?: number) {
+export async function refreshPending(uid: string, deadline: number, farmerId?: number, fightId?: number) {
   const db = getFirestore();
-  let q: FirebaseFirestore.Query = db.collection("fights").where("ownerUid", "==", uid);
-  if (farmerId != null) q = q.where("farmerId", "==", farmerId);
-  const pending = await q.where("status", "==", "pending").orderBy("launchedAt", "asc").limit(PENDING_BATCH).get();
-  if (pending.empty) return { done: 0, pending: 0, listed: 0, running: 0, more: false };
+  const pending = { docs: [] as FirebaseFirestore.DocumentSnapshot[], size: 0 };
+  if (fightId != null) {
+    // Un seul combat, s'il est à l'appelant et encore en attente.
+    const one = await db.doc(`fights/${fightId}`).get();
+    if (one.get("ownerUid") === uid && one.get("status") === "pending") pending.docs.push(one);
+  } else {
+    let q: FirebaseFirestore.Query = db.collection("fights").where("ownerUid", "==", uid);
+    if (farmerId != null) q = q.where("farmerId", "==", farmerId);
+    pending.docs = (await q.where("status", "==", "pending").orderBy("launchedAt", "asc").limit(PENDING_BATCH).get()).docs;
+  }
+  pending.size = pending.docs.length;
+  if (!pending.size) return { done: 0, pending: 0, listed: 0, running: 0, more: false };
   const mine = await db.collection("accounts").where("ownerUid", "==", uid).get();
   const ourFarmers = new Set(mine.docs.map((d) => d.get("farmerId") as number));
   // Comptes sans session possible : mot de passe refusé (marqué) ou refusé / absent pendant cette tranche. Pas de repli pour eux.

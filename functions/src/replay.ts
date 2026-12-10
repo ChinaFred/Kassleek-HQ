@@ -2,9 +2,10 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { deployingMessage } from "./deployLock";
 import { lwGet } from "./leekwars";
-import { lwAuth, LwError, NoCredentials } from "./session";
+import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
-import { requireMember } from "./access";
+import { requireMember, ownedDoc } from "./access";
+import { credentialsMarked } from "./fights";
 import { kindOf, ourSide } from "./fightSet";
 import { unpack } from "./rawStore";
 
@@ -77,9 +78,24 @@ async function fightOf(id: number): Promise<any> {
 }
 
 /**
+ * Le défi n'a sûrement pas été créé : identifiants absents ou refusés (aucune requête envoyée), ou refus 4xx de Leek Wars.
+ * Seul ce cas rend la place du plafond. Délai dépassé, réseau coupé, 5xx ou réponse inattendue : issue incertaine, rien rendu.
+ */
+export const surelyNotLaunched = (e: unknown): boolean =>
+  e instanceof NoCredentials || e instanceof CredentialsRefused || (e instanceof LwError && e.status >= 400 && e.status < 500);
+
+/** Verrou par combat d'origine : un second rejeu du même combat est refusé pendant ce délai. */
+const LOCK_MS = 5 * 60_000;
+
+const credentialsMessage = "Leek Wars refuse le mot de passe de ce compte : mets-le à jour dans HQ.";
+
+/**
  * `replayChallenge({fightId})` : rejoue en défi un combat solo de l'appelant. Poireau, adversaire, seed et côté sont déduits
- * du combat rangé, jamais reçus de l'app. Plafond de 20 défis par jour et par membre (rendu si Leek Wars refuse). Rend
- * `{fightId}` du défi lancé. Refus : `failed-precondition` avec `details.reason` (`replayPlan`, `challengeRefusal`, `deploying`).
+ * du combat rangé, jamais reçus de l'app ; le poireau et son compte sont revérifiés comme ceux de l'appelant. Plafond de 20
+ * défis par jour et par membre (rendu seulement sur refus certain, `surelyNotLaunched`) et verrou de 5 min par combat
+ * d'origine, posés dans la même transaction. Rend `{fightId}` du défi lancé. Refus : `failed-precondition` avec
+ * `details.reason` (`replayPlan`, `challengeRefusal`, `deploying`, `credentials`, `busy`) ; issue incertaine : `unknown`
+ * avec `reason: "uncertain"` (vérifier sur Leek Wars avant de relancer).
  */
 export const replayChallenge = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 60 }, async (req) => {
   const uid = await requireMember(req);
@@ -89,7 +105,6 @@ export const replayChallenge = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds:
   const doc = await db.doc(`fights/${id}`).get();
   if (!doc.exists || doc.get("ownerUid") !== uid) throw new HttpsError("not-found", "Combat inconnu.");
   if (doc.get("status") !== "done") throw new HttpsError("failed-precondition", "Combat pas encore terminé.");
-  const farmerId = Number(doc.get("farmerId"));
   let fight: any;
   try {
     fight = await fightOf(id);
@@ -99,15 +114,26 @@ export const replayChallenge = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds:
   }
   const plan = replayPlan(fight, doc.get("us"));
   if ("reason" in plan) throw new HttpsError("failed-precondition", plan.message, { reason: plan.reason });
+  // Le poireau déduit et son compte doivent être à l'appelant ; le compte est celui du poireau (comme `targetOf`).
+  const leek = await ownedDoc(`leeks/${plan.leekId}`, uid, "Poireau inconnu : lance une synchro.");
+  const farmerId = Number(leek.farmerId);
+  const account = await ownedDoc(`accounts/${farmerId}`, uid, "Compte inconnu.");
+  if (credentialsMarked(account)) throw new HttpsError("failed-precondition", credentialsMessage, { reason: "credentials" });
   const busy = await deployingMessage(farmerId);
   if (busy) throw new HttpsError("failed-precondition", busy, { reason: "deploying" });
   const quota = db.doc(`usage/replays-${uid}-${new Date().toISOString().slice(0, 10)}`);
+  const lock = db.doc(`usage/replay-${uid}-${id}`);
   await db.runTransaction(async (t) => {
-    const used = Number((await t.get(quota)).get("count") ?? 0);
+    const [q, l] = await Promise.all([t.get(quota), t.get(lock)]);
+    if (Number(l.get("until") ?? 0) > Date.now()) {
+      throw new HttpsError("failed-precondition", "Un rejeu de ce combat vient d'être lancé.", { reason: "busy" });
+    }
+    const used = Number(q.get("count") ?? 0);
     if (used >= DAILY_REPLAYS) {
       throw new HttpsError("resource-exhausted", `Limite de ${DAILY_REPLAYS} rejeux en défi par jour atteinte.`, { reason: "quota" });
     }
     t.set(quota, { count: used + 1, uid }, { merge: true });
+    t.set(lock, { until: Date.now() + LOCK_MS, uid });
   });
   let fightId: number;
   try {
@@ -117,27 +143,51 @@ export const replayChallenge = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds:
     // Le client officiel lit `fight`, la description de l'API annonce `fight_id`.
     fightId = Number(res?.fight ?? res?.fight_id ?? res?.id);
     if (!Number.isInteger(fightId) || fightId <= 0) {
-      console.error(`Rejeu du combat ${id} : réponse inattendue`, JSON.stringify(res)?.slice(0, 300));
-      throw new HttpsError("internal", "Réponse inattendue de Leek Wars au lancement du défi.", { reason: "leekwars" });
+      // Clés seulement : le contenu de la réponse n'est pas journalisé.
+      const keys = res && typeof res === "object" ? Object.keys(res).join(",") : typeof res;
+      console.error(`Rejeu du combat ${id} : réponse inattendue, clés`, keys);
+      throw new HttpsError("internal", "Réponse inattendue de Leek Wars au lancement du défi.");
     }
   } catch (e: any) {
-    // Défi pas lancé : plafond du jour rendu.
+    console.error(`Rejeu du combat ${id} refusé`, e?.message ?? e);
+    if (!surelyNotLaunched(e)) {
+      // Leek Wars a peut-être créé le défi : ni plafond rendu, ni verrou levé.
+      throw new HttpsError("unknown", "Leek Wars n'a pas confirmé le lancement du défi : vérifie sur Leek Wars avant de relancer.",
+        { reason: "uncertain" });
+    }
+    // Défi pas lancé : plafond du jour rendu, verrou levé.
     await quota.update({ count: FieldValue.increment(-1) })
       .catch((w: any) => console.error(`Rejeu du combat ${id} : plafond non rendu`, w?.message ?? w));
-    console.error(`Rejeu du combat ${id} refusé`, e?.message ?? e);
-    if (e instanceof HttpsError) throw e;
+    await lock.delete().catch((w: any) => console.error(`Rejeu du combat ${id} : verrou non levé`, w?.message ?? w));
     if (e instanceof LwError) {
       const r = challengeRefusal(e.code);
       throw new HttpsError("failed-precondition", r.message, { reason: r.reason, code: e.code });
     }
-    if (e instanceof NoCredentials) throw new HttpsError("failed-precondition", e.message, { reason: "credentials" });
-    throw new HttpsError("unavailable", String(e?.message ?? e), { reason: "leekwars" });
+    if (e instanceof CredentialsRefused) {
+      // Marque lue par la synchro, l'archivage et `refreshPending` (effacée à la mise à jour du mot de passe).
+      await db.doc(`accounts/${farmerId}`).set({ credentialsRefusedAt: FieldValue.serverTimestamp() }, { merge: true })
+        .catch((w: any) => console.error(`Compte ${farmerId} : refus du mot de passe non marqué`, w?.message ?? w));
+      throw new HttpsError("failed-precondition", credentialsMessage, { reason: "credentials" });
+    }
+    throw new HttpsError("failed-precondition", String(e?.message ?? e), { reason: "credentials" }); // NoCredentials
   }
   // Rangé comme un combat lancé depuis l'app : `refreshPending` le relève et y fusionne son résumé.
-  await db.doc(`fights/${fightId}`).set({
-    id: fightId, ownerUid: uid, farmerId, leekId: plan.leekId, leekName: String(doc.get("usNames")?.[0] ?? doc.get("leekName") ?? plan.leekId),
-    kind: "solo", compositionId: null, status: "pending", launchedAt: FieldValue.serverTimestamp(), source: "app",
-    replayOf: id, seed: plan.seed, side: plan.side,
-  });
+  const ref = db.doc(`fights/${fightId}`);
+  const extra = { replayOf: id, seed: plan.seed, side: plan.side };
+  try {
+    await ref.create({
+      id: fightId, ownerUid: uid, farmerId, leekId: plan.leekId, leekName: String(doc.get("usNames")?.[0] ?? doc.get("leekName") ?? plan.leekId),
+      kind: "solo", compositionId: null, status: "pending", launchedAt: FieldValue.serverTimestamp(), source: "app", ...extra,
+    });
+  } catch (e: any) {
+    if (!alreadyExists(e)) throw e;
+    // Déjà rangé (archivage passé avant) : seulement les champs du rejeu, et seulement sur un combat de l'appelant.
+    const existing = await ref.get();
+    if (existing.get("ownerUid") === uid) await ref.update(extra);
+    else console.error(`Rejeu du combat ${id} : défi ${fightId} déjà rangé pour un autre membre, laissé tel quel`);
+  }
   return { fightId };
 });
+
+/** Erreur Firestore « le document existe déjà » (`create`). */
+const alreadyExists = (e: any): boolean => e?.code === 6 || /ALREADY_EXISTS/.test(String(e?.message));

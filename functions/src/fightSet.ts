@@ -18,6 +18,9 @@ export function kindOf(f: { type?: unknown } | null | undefined): FightKind | nu
 }
 
 const BATTLE_ROYALE = 3;
+/** Contextes Leek Wars hors statistiques : 0 test, 1 défi (talent inchangé, adversaire choisi, rejeux en défi compris). */
+const TEST_CONTEXT = 0;
+const CHALLENGE_CONTEXT = 1;
 /** Type Leek Wars de chaque sorte (inverse de `kindOf`), pour filtrer dans la requête. */
 const KIND_TYPE: Record<FightKind, number> = { solo: 0, farmer: 1, team: 2 };
 
@@ -40,6 +43,8 @@ export type FightFilter = {
   scan?: number;
   /** Combats de test (contexte 0) gardés. Exclus par défaut. */
   withTests?: boolean;
+  /** Défis (contexte 1) gardés. Exclus par défaut : ils ne comptent pas comme des combats classés. */
+  withChallenges?: boolean;
   /** Battle royales exclues. */
   withoutBattleRoyale?: boolean;
   /** Combats contre l'un de ces poireaux exclus (nos propres poireaux, pour l'évolution des versions). */
@@ -47,12 +52,13 @@ export type FightFilter = {
 };
 
 /** Raisons d'écart qui sont des exclusions (comptées dans `excluded`), par opposition au périmètre demandé. */
-const EXCLUSIONS = new Set(["test", "battle-royale", "against-own"]);
+const EXCLUSIONS = new Set(["test", "challenge", "battle-royale", "against-own"]);
 
 /** Raison pour laquelle un combat (données du document `fights/{id}`) n'est pas retenu, ou null s'il l'est. */
 export function rejectReason(f: any, o: FightFilter): string | null {
   if (f?.status !== "done") return "not-done";
-  if (!o.withTests && f.context === 0) return "test";
+  if (!o.withTests && f.context === TEST_CONTEXT) return "test";
+  if (!o.withChallenges && f.context === CHALLENGE_CONTEXT) return "challenge";
   if (o.withoutBattleRoyale && f.type === BATTLE_ROYALE) return "battle-royale";
   if (o.notAgainst?.length) {
     const ours = new Set(o.notAgainst);
@@ -70,7 +76,7 @@ const SCAN = 500;
 /**
  * Combats terminés de l'appelant, du plus récent au plus ancien, retenus par `o`. Une seule requête Firestore (poireau ou
  * compte, sorte, date ; index dans `firestore.indexes.json`), le reste filtré ici par `rejectReason` : la version l'est
- * après la limite de lecture. `excluded` : combats écartés par une exclusion (test, battle royale, contre un de nos
+ * après la limite de lecture. `excluded` : combats écartés par une exclusion (test, défi, battle royale, contre un de nos
  * poireaux) ; `scanned` : documents lus, `scanFull` : la limite de lecture est atteinte (échantillon peut-être tronqué).
  */
 export async function selectFights(uid: string, o: FightFilter) {

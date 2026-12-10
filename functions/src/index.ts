@@ -33,3 +33,4 @@ export { exportFights } from "./exportFights";
 export { archiveFights, syncFights } from "./archive";
 export { syncTickets, decideTicket } from "./tickets";
 export { startTestSeries, playTestSeries } from "./testFights";
+export { replayChallenge } from "./replay";

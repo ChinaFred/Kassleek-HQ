@@ -59,4 +59,7 @@ abstract final class HqIcons {
 
   /// Préparer une répartition du capital (rien n'est dépensé).
   static const preparerCapital = Icons.playlist_add;
+
+  /// Rejouer un combat solo en défi (même seed, même côté, même adversaire).
+  static const rejouerEnDefi = Icons.restart_alt;
 }

@@ -98,14 +98,14 @@ class _StatsPageState extends State<StatsPage> {
         );
   }
 
-  /// Applique le dernier instantané reçu : liste des combats hors test (contexte 0), recalculée ici une seule fois.
+  /// Applique le dernier instantané reçu : liste des combats hors test et hors défi (`compteEnStats`), recalculée ici une seule fois.
   void _appliquer() {
     final s = _recu;
     if (s == null || !mounted) return;
     setState(() {
       _combats = [
         for (final d in s.docs)
-          if (d.data() case final f when f['context'] != 0) f,
+          if (d.data() case final f when compteEnStats(f)) f,
       ];
     });
   }

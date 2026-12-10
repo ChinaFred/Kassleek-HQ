@@ -140,32 +140,40 @@ void main() {
     },
   );
 
-  test('filtres : test exclu, type exact, période, poireau, tri par date', () {
-    final all = [
-      combat('win', jour: 30),
-      combat('win', jour: 5),
-      combat('win', jour: 29, context: 0),
-      combat('win', jour: 29, type: 1),
-      combat('win', jour: 28, leek: 'B'),
-    ];
-    final now = DateTime.utc(2026, 12, 31);
-    expect(filtrer(all, type: 0, jours: 30, now: now).length, 3);
-    expect(filtrer(all, type: 0, jours: 10, now: now).length, 2);
-    expect(filtrer(all, type: 0, now: now).first['date'], all[1]['date']);
-    expect(filtrer(all, type: 0, leek: 'B', now: now).length, 1);
-    expect(filtrer(all, type: 1, now: now).length, 1);
-    // Tous : solo, fermier et équipe ; battle royale et test exclus.
-    expect(
-      filtrer([...all, combat('win', type: 3)], type: null, now: now).length,
-      4,
-    );
-    expect(messageFiltreVide(type: null), 'Aucun combat.');
-    expect(
-      messageFiltreVide(type: 0, jours: 30),
-      'Aucun combat solo sur 30 jours. Élargis la période.',
-    );
-    expect(messageFiltreVide(type: 2, leek: 'B'), 'Aucun combat équipe de B.');
-  });
+  test(
+    'filtres : test et défi exclus, type exact, période, poireau, tri par date',
+    () {
+      final all = [
+        combat('win', jour: 30),
+        combat('win', jour: 5),
+        combat('win', jour: 29, context: 0),
+        // Défi (rejeu en défi compris) : hors statistiques, comme un test.
+        combat('win', jour: 29, context: 1),
+        combat('win', jour: 29, type: 1),
+        combat('win', jour: 28, leek: 'B'),
+      ];
+      final now = DateTime.utc(2026, 12, 31);
+      expect(filtrer(all, type: 0, jours: 30, now: now).length, 3);
+      expect(filtrer(all, type: 0, jours: 10, now: now).length, 2);
+      expect(filtrer(all, type: 0, now: now).first['date'], all[1]['date']);
+      expect(filtrer(all, type: 0, leek: 'B', now: now).length, 1);
+      expect(filtrer(all, type: 1, now: now).length, 1);
+      // Tous : solo, fermier et équipe ; battle royale et test exclus.
+      expect(
+        filtrer([...all, combat('win', type: 3)], type: null, now: now).length,
+        4,
+      );
+      expect(messageFiltreVide(type: null), 'Aucun combat.');
+      expect(
+        messageFiltreVide(type: 0, jours: 30),
+        'Aucun combat solo sur 30 jours. Élargis la période.',
+      );
+      expect(
+        messageFiltreVide(type: 2, leek: 'B'),
+        'Aucun combat équipe de B.',
+      );
+    },
+  );
 
   test('poireaux par nombre de combats, puis par nom', () {
     expect(

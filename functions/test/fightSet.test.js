@@ -61,6 +61,13 @@ test("sélection : exclusions nommées et périmètre", () => {
   assert.strictEqual(rejectReason(f, { since: 101 }), "since");
 });
 
+test("sélection : un défi (contexte 1, rejeu en défi compris) n'est pas compté comme un combat classé", () => {
+  const defi = { status: "done", context: 1, type: 0, date: 100, them: [], replayOf: 55193168 };
+  assert.strictEqual(rejectReason(defi, {}), "challenge");
+  assert.strictEqual(rejectReason(defi, { withChallenges: true }), null);
+  assert.strictEqual(rejectReason({ ...defi, context: 3 }, {}), null); // tournoi : gardé
+});
+
 test("talents des fermiers : rangés depuis report.farmer1/farmer2 selon notre camp, null en défi", () => {
   const classe = {
     id: 9, type: 1, context: 2, winner: 2, date: 1,

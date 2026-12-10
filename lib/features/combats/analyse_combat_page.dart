@@ -12,6 +12,7 @@ import '../../core/versions.dart';
 import '../reglages/menu_compte.dart';
 import '../stats/stats.dart' show versionRapport;
 import 'fight_tile.dart';
+import 'rejeu.dart';
 
 /// Lecture d'un combat en phrases simples, tirée des indicateurs (`fight/get`) et du rapport du journal de l'IA
 /// (`analyzeFight`). Fonction pure, testée par `test/analyse_combat_test.dart`.
@@ -526,6 +527,7 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
                 launchUrl(Uri.parse('https://leekwars.com/fight/${f['id']}')),
           ),
         ),
+        if (!widget.adversaire) RejeuEnDefi(f),
       ],
     );
   }

@@ -11,6 +11,7 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../reglages/menu_compte.dart';
+import '../stats/stats.dart' show compteEnStats;
 import 'poireau_page.dart';
 
 /// Comptes suivis, et leurs poireaux regroupés par équipe.
@@ -395,13 +396,13 @@ const _derniers = 20;
 /// Bilan des derniers combats d'un poireau : combats retenus (`n`, au plus [_derniers]) et leurs V / N / D.
 typedef _Vnd = ({int n, int wins, int draws, int losses});
 
-/// Bilan des [_derniers] combats terminés (hors combats de test) de chacun des poireaux nommés dans `fights`, lus du
+/// Bilan des [_derniers] combats terminés (hors combats de test et défis) de chacun des poireaux nommés dans `fights`, lus du
 /// plus récent au plus ancien, toutes sortes confondues. Un résultat inconnu occupe sa place parmi les combats, mais
 /// n'est compté ni en victoire, ni en nul, ni en défaite.
 Map<String, _Vnd> _bilans(Iterable<Map> fights) {
   final out = <String, _Vnd>{};
   for (final f in fights) {
-    if (f['status'] != 'done' || f['context'] == 0) continue;
+    if (f['status'] != 'done' || !compteEnStats(f)) continue;
     final r = f['result'];
     for (final name in ((f['usNames'] as List?) ?? const []).toSet()) {
       final b = out['$name'] ?? (n: 0, wins: 0, draws: 0, losses: 0);

@@ -172,6 +172,8 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
   const result = f.winner === 0 ? "draw" : our == null ? null : f.winner === our ? "win" : "loss";
   return {
     id: f.id, date: f.date, type: f.type, context: f.context, winner: f.winner, duration: f.report?.duration ?? null,
+    // Graine du combat : un combat solo se rejoue en défi à l'identique (`replay.ts`).
+    seed: Number.isInteger(f.seed) ? f.seed : null,
     result, us: our ? side(our) : [], them: our ? side(other) : [],
     usNames: our ? side(our).map((l: any) => l.name) : [], // historique d'un poireau (requête array-contains)
     // Combat fermier : talent des fermiers avant le combat (classé ; null en défi), base du score attendu (`fightSet.tally`).

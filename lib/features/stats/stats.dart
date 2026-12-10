@@ -147,7 +147,11 @@ const typesCombat = {0: 'solo', 1: 'fermier', 2: 'équipe'};
 /// Libellé d'un filtre de type pour Claude et l'écran : « tous » (null), « solo », « fermier », « équipe ».
 String libelleType(int? type) => type == null ? 'tous' : typesCombat[type]!;
 
-/// Combats retenus par les filtres, triés par date croissante : combats de test (context 0) exclus, type exact (null :
+/// Combat compté dans les statistiques : ni combat de test (contexte 0), ni défi (contexte 1 : talent inchangé, adversaire
+/// choisi, rejeux en défi compris). Même règle que `rejectReason` du serveur (`functions/src/fightSet.ts`).
+bool compteEnStats(Map f) => f['context'] != 0 && f['context'] != 1;
+
+/// Combats retenus par les filtres, triés par date croissante : combats de test (context 0) et défis (context 1) exclus, type exact (null :
 /// solo, fermier et équipe, battle royale exclue), `jours` derniers jours (null = tout), poireau présent dans notre camp
 /// (null = tous), version d'IA (clé [cleVersion], null = toutes).
 List<Map<String, dynamic>> filtrer(
@@ -161,7 +165,7 @@ List<Map<String, dynamic>> filtrer(
 }) {
   final depuis = jours == null ? null : now.subtract(Duration(days: jours));
   final out = all.where((f) {
-    if (f['context'] == 0) return false;
+    if (!compteEnStats(f)) return false;
     if (type == null
         ? !typesCombat.containsKey(f['type'])
         : f['type'] != type) {

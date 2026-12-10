@@ -4,6 +4,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
+import { withClaudeRun } from "./claudeRun";
 import { effectValue, itemValues, RULES } from "./gameRules";
 import { checkStatsInput } from "./statsInsights";
 import { effectText, MAX_THREAD_CHARS, parse } from "./advice";
@@ -404,13 +405,16 @@ const answerText = (m: any) => JSON.stringify({
   verdict: m.verdict, reponse: m.reponse, faits: m.faits ?? [], limites: m.limites ?? [], suites: m.suites ?? [],
 });
 
+/** Délai de `askStatsQuestion` (s). */
+const STATS_TIMEOUT_S = 300;
+
 /**
  * Question stratégique (poste `question-stats`, plafond du jour commun). Sans `threadId`, ouvre un fil : contexte
  * construit et figé ici (sorte `kind` et version `version` du fil, voir `checkQuestionInput`), fil rangé seulement si la
  * réponse arrive. Avec `threadId`, propriétaire vérifié, 10 questions au plus ; la question est réservée avant l'appel et
  * rendue si l'appel échoue.
  */
-export const askStatsQuestion = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
+export const askStatsQuestion = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: STATS_TIMEOUT_S }, async (req) => {
   const uid = await requireMember(req);
   const c = checkQuestionInput(req.data);
   if (!c.ok) throw new HttpsError("invalid-argument", c.error);
@@ -435,52 +439,62 @@ export const askStatsQuestion = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
   const questionDoc = (seq: number) => ({ seq, role: "me", kind: "question", text: c.question, createdAt: FieldValue.serverTimestamp() });
 
   if (c.threadId == null) {
-    const context = await buildContext(uid, c.leekNames, c.scope, c.filters, c.input, c.kind, c.version);
-    const { msg, answer } = await ask(context, []);
+    // Premier appel d'un fil : un à la fois par utilisateur (marqueur `stats-new`, voir claudeRun.ts). Le marqueur porte
+    // l'identifiant du fil à venir et la question : l'écran qui revient pendant l'appel ouvre ce fil à l'arrivée de la réponse.
     const ref = db.collection("statsThreads").doc();
-    const batch = db.batch();
-    batch.set(ref, {
-      ownerUid: uid, scope: c.scope, filtres: c.filters, kind: c.kind, version: c.version, leekNames: c.leekNames, context, questions: 1,
-      maxQuestions: MAX_QUESTIONS, seq: 2, model: msg.model, costItem: "question-stats",
-      createdAt: FieldValue.serverTimestamp(), lastAt: FieldValue.serverTimestamp(),
+    const run = {
+      label: "la première question d'un fil", timeoutSeconds: STATS_TIMEOUT_S, extra: { threadId: ref.id, question: c.question },
+    };
+    return withClaudeRun(uid, "stats-new", run, async () => {
+      const context = await buildContext(uid, c.leekNames, c.scope, c.filters, c.input, c.kind, c.version);
+      const { msg, answer } = await ask(context, []);
+      const batch = db.batch();
+      batch.set(ref, {
+        ownerUid: uid, scope: c.scope, filtres: c.filters, kind: c.kind, version: c.version, leekNames: c.leekNames, context, questions: 1,
+        maxQuestions: MAX_QUESTIONS, seq: 2, model: msg.model, costItem: "question-stats",
+        createdAt: FieldValue.serverTimestamp(), lastAt: FieldValue.serverTimestamp(),
+      });
+      batch.set(ref.collection("messages").doc(), questionDoc(0));
+      batch.set(ref.collection("messages").doc(), answerDoc(1, msg, answer));
+      await batch.commit();
+      return { threadId: ref.id, questions: 1, answer };
     });
-    batch.set(ref.collection("messages").doc(), questionDoc(0));
-    batch.set(ref.collection("messages").doc(), answerDoc(1, msg, answer));
-    await batch.commit();
-    return { threadId: ref.id, questions: 1, answer };
   }
 
   const id = c.threadId;
   const ref = db.doc(`statsThreads/${id}`);
-  const { thread, seq } = await db.runTransaction(async (t) => {
-    const th = (await t.get(ref)).data();
-    if (!th || th.ownerUid !== uid) throw new HttpsError("not-found", "Fil inconnu.");
-    if ((th.questions ?? 0) >= MAX_QUESTIONS) {
-      throw new HttpsError("resource-exhausted", `${MAX_QUESTIONS} questions posées sur ce fil : ouvre un nouveau fil.`);
+  // Une question à la fois par fil (marqueur `stats-{id}`), posé avant la réservation de la question.
+  return withClaudeRun(uid, `stats-${id}`, { label: "ce fil", timeoutSeconds: STATS_TIMEOUT_S }, async () => {
+    const { thread, seq } = await db.runTransaction(async (t) => {
+      const th = (await t.get(ref)).data();
+      if (!th || th.ownerUid !== uid) throw new HttpsError("not-found", "Fil inconnu.");
+      if ((th.questions ?? 0) >= MAX_QUESTIONS) {
+        throw new HttpsError("resource-exhausted", `${MAX_QUESTIONS} questions posées sur ce fil : ouvre un nouveau fil.`);
+      }
+      t.update(ref, { questions: FieldValue.increment(1), seq: FieldValue.increment(2) });
+      return { thread: th, seq: th.seq as number };
+    });
+    try {
+      const fil = await ref.collection("messages").orderBy("seq").get();
+      const history: Anthropic.Beta.BetaMessageParam[] = [];
+      for (const d of fil.docs) {
+        const m = d.data();
+        if (m.kind === "question") history.push({ role: "user", content: String(m.text ?? "") });
+        if (m.kind === "reponse") history.push({ role: "assistant", content: answerText(m) });
+      }
+      const { msg, answer } = await ask(thread.context, history);
+      const batch = db.batch();
+      batch.set(ref.collection("messages").doc(), questionDoc(seq));
+      batch.set(ref.collection("messages").doc(), answerDoc(seq + 1, msg, answer));
+      batch.update(ref, { lastAt: FieldValue.serverTimestamp() });
+      await batch.commit();
+      return { threadId: id, questions: (thread.questions ?? 0) + 1, answer };
+    } catch (e) {
+      // Question non aboutie avant l'appel à Claude : elle ne compte pas dans le fil. Après une réponse facturée, elle reste comptée.
+      if (billed) throw e;
+      await ref.update({ questions: FieldValue.increment(-1) }).catch((w: any) =>
+        console.error(`Fil de statistiques ${id} : question non décomptée`, w?.message ?? w));
+      throw e;
     }
-    t.update(ref, { questions: FieldValue.increment(1), seq: FieldValue.increment(2) });
-    return { thread: th, seq: th.seq as number };
   });
-  try {
-    const fil = await ref.collection("messages").orderBy("seq").get();
-    const history: Anthropic.Beta.BetaMessageParam[] = [];
-    for (const d of fil.docs) {
-      const m = d.data();
-      if (m.kind === "question") history.push({ role: "user", content: String(m.text ?? "") });
-      if (m.kind === "reponse") history.push({ role: "assistant", content: answerText(m) });
-    }
-    const { msg, answer } = await ask(thread.context, history);
-    const batch = db.batch();
-    batch.set(ref.collection("messages").doc(), questionDoc(seq));
-    batch.set(ref.collection("messages").doc(), answerDoc(seq + 1, msg, answer));
-    batch.update(ref, { lastAt: FieldValue.serverTimestamp() });
-    await batch.commit();
-    return { threadId: id, questions: (thread.questions ?? 0) + 1, answer };
-  } catch (e) {
-    // Question non aboutie avant l'appel à Claude : elle ne compte pas dans le fil. Après une réponse facturée, elle reste comptée.
-    if (billed) throw e;
-    await ref.update({ questions: FieldValue.increment(-1) }).catch((w: any) =>
-      console.error(`Fil de statistiques ${id} : question non décomptée`, w?.message ?? w));
-    throw e;
-  }
 });

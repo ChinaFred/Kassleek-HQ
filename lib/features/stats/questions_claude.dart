@@ -1,11 +1,14 @@
 import '../../core/icones.dart';
 
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/appel_claude.dart';
 import '../../core/bulle.dart';
 import '../../core/etats.dart';
 import '../../core/pastilles.dart';
@@ -67,7 +70,23 @@ class Perimetre {
 
 /// État du fil en cours, gardé par l'écran Statistiques : question en saisie, fil ouvert, envoi, erreur.
 class QuestionsStats extends ChangeNotifier {
+  QuestionsStats() {
+    _suivi = suivreAppelClaude('stats-new').listen(
+      _marqueur,
+      // Déjà journalisée par suivreAppelClaude ; le serveur refuse de toute façon un second premier appel.
+      onError: (Object e) {
+        erreur = 'Lecture de l\'appel en cours impossible : $e';
+        notifyListeners();
+      },
+    );
+  }
+
+  late final StreamSubscription<AppelClaude?> _suivi;
   final question = TextEditingController();
+
+  /// Première question d'un fil partie avant l'arrivée sur l'écran (marqueur `stats-new` du serveur) : à sa réponse, le
+  /// fil attendu devient le fil ouvert, au lieu d'apparaître dans les fils précédents.
+  AppelClaude? repris;
 
   /// Panneau du fil ouvert à droite (grand écran).
   final panneau = ValueNotifier(false);
@@ -96,7 +115,9 @@ class QuestionsStats extends ChangeNotifier {
   /// Envoie la question du champ, après confirmation du coût. Le champ garde la question en cas d'erreur.
   Future<void> envoyer(BuildContext context, Perimetre courant) async {
     final q = question.text.trim();
-    if (q.isEmpty || busy || posees >= maxQuestionsFil) return;
+    if (q.isEmpty || busy || repris != null || posees >= maxQuestionsFil) {
+      return;
+    }
     if (threadId == null && courant.vide) return;
     final p = fige ?? courant;
     final ok = await confirmerAppelClaude(
@@ -143,8 +164,63 @@ class QuestionsStats extends ChangeNotifier {
     }
   }
 
+  void _marqueur(AppelClaude? a) {
+    // Notre propre envoi : `envoyer` reçoit la réponse.
+    if (busy) return;
+    if (a != null) {
+      if (threadId == null && a.threadId != null) {
+        repris = a;
+        notifyListeners();
+      }
+      return;
+    }
+    final r = repris;
+    if (r != null) _adopter(r);
+  }
+
+  /// Marqueur levé : le fil existe si la réponse est arrivée ; il devient le fil ouvert, avec son périmètre figé.
+  Future<void> _adopter(AppelClaude r) async {
+    try {
+      // Requête plutôt que lecture directe : la règle `mine()` refuse la lecture d'un fil absent (réponse non arrivée).
+      final q = await mine('statsThreads')
+          .where(FieldPath.documentId, isEqualTo: r.threadId)
+          .limit(1)
+          .get();
+      final d = q.docs.firstOrNull?.data();
+      if (repris != r) return;
+      if (d == null) {
+        erreur =
+            'La question « ${r.question ?? ''} » n\'a pas abouti : repose-la.';
+      } else if (threadId == null) {
+        threadId = r.threadId;
+        posees = (d['questions'] as num?)?.toInt() ?? 1;
+        fige = Perimetre(
+          scope: '${d['scope'] ?? ''}',
+          filtres: {
+            for (final e in ((d['filtres'] as Map?) ?? const {}).entries)
+              '${e.key}': '${e.value}',
+          },
+          kind: d['kind'] as String?,
+          version: d['version'] as String?,
+          leekNames: [
+            for (final n in (d['leekNames'] as List?) ?? const []) '$n',
+          ],
+          // Fil déjà ouvert : ses données sont figées par le serveur, le résumé n'est plus envoyé.
+          resume: () => const {},
+          vide: false,
+        );
+      }
+    } catch (e) {
+      debugPrint('Fil ${r.threadId} illisible : $e');
+      erreur = 'Lecture du fil impossible : $e';
+    }
+    repris = null;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
+    _suivi.cancel();
     question.dispose();
     panneau.dispose();
     super.dispose();
@@ -287,7 +363,7 @@ class ChampQuestion extends StatelessWidget {
                 );
               }
               final sansCombat = ctrl.threadId == null && courant.vide;
-              final actif = !ctrl.busy && !sansCombat;
+              final actif = !ctrl.busy && ctrl.repris == null && !sansCombat;
               return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -309,7 +385,13 @@ class ChampQuestion extends StatelessWidget {
                   const SizedBox(width: 8),
                   FilledButton(
                     onPressed: actif ? onEnvoyer : null,
-                    child: Text(ctrl.busy ? 'Envoi…' : 'Envoyer'),
+                    child: Text(
+                      ctrl.busy
+                          ? 'Envoi…'
+                          : ctrl.repris != null
+                          ? 'Claude travaille encore…'
+                          : 'Envoyer',
+                    ),
                   ),
                 ],
               );
@@ -419,7 +501,7 @@ class FilQuestions extends StatelessWidget {
                 leekNames: p.leekNames,
                 ids: ids,
               )
-            else if (!ctrl.busy && ctrl.erreur == null)
+            else if (!ctrl.busy && ctrl.repris == null && ctrl.erreur == null)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Text(
@@ -428,20 +510,29 @@ class FilQuestions extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
               ),
-            if (ctrl.busy && ctrl.enCours != null) ...[
-              Bulle(bot: false, child: SelectableText(ctrl.enCours!)),
-              const Bulle(
+            if ((ctrl.busy && ctrl.enCours != null) || ctrl.repris != null) ...[
+              Bulle(
+                bot: false,
+                child: SelectableText(
+                  ctrl.busy ? ctrl.enCours! : ctrl.repris!.question ?? '',
+                ),
+              ),
+              Bulle(
                 bot: true,
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    SizedBox(
+                    const SizedBox(
                       width: 16,
                       height: 16,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                    SizedBox(width: 8),
-                    Text('Claude réfléchit…'),
+                    const SizedBox(width: 8),
+                    Text(
+                      ctrl.busy
+                          ? 'Claude réfléchit…'
+                          : 'Claude travaille encore…',
+                    ),
                   ],
                 ),
               ),
@@ -475,7 +566,11 @@ class FilQuestions extends StatelessWidget {
               courant: courant,
               onEnvoyer: () => ctrl.envoyer(context, courant),
             ),
-            FilsPrecedents(scope: courant.scope, sauf: ctrl.threadId, ids: ids),
+            FilsPrecedents(
+              scope: courant.scope,
+              sauf: ctrl.threadId ?? ctrl.repris?.threadId,
+              ids: ids,
+            ),
           ],
         );
       },

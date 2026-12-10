@@ -48,7 +48,13 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/statsThreads/$(id)).data.ownerUid == request.auth.uid;
       }
     }
-    match /users/{uid} { allow read: if signedIn() && request.auth.uid == uid; }
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      // Marqueurs « appel à Claude en cours » (functions/src/claudeRun.ts) et derniers brouillons de répliques de Claude :
+      // lus par leur propriétaire, écrits par les Functions seules. Lecture par chemin : un document absent reste lisible.
+      match /claudeRuns/{key} { allow read: if signedIn() && request.auth.uid == uid; }
+      match /speechDrafts/{key} { allow read: if signedIn() && request.auth.uid == uid; }
+    }
     match /teams/{id} { allow read: if isMember(); }
     match /meta/{id} { allow read: if isMember(); }
     // Un invité lit sa propre invitation (l'app sait ainsi qu'il a accès) ; l'administrateur lit la liste.

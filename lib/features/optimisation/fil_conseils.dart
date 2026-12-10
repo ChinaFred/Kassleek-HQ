@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/appel_claude.dart';
 import '../../core/bulle.dart';
 import '../../core/etats.dart';
 import '../../core/server.dart';
@@ -177,29 +178,42 @@ class _FilConseilsState extends State<FilConseils> {
                   )
                 : Padding(
                     padding: const EdgeInsets.only(top: 8),
-                    child: ValueListenableBuilder(
-                      valueListenable: _busy,
-                      builder: (_, busy, _) => Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _question,
-                              enabled: !busy,
-                              minLines: 1,
-                              maxLines: 5,
-                              maxLength: _maxQuestion,
-                              decoration: const InputDecoration(
-                                labelText: 'Ta question',
+                    // Question envoyée avant l'arrivée sur l'écran (marqueur du serveur) : envoi bloqué jusqu'à la réponse.
+                    child: SuiviAppelClaude(
+                      cle: 'advice-${widget.id}',
+                      builder: (_, appel) => ValueListenableBuilder(
+                        valueListenable: _busy,
+                        builder: (_, busy, _) => Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _question,
+                                enabled: !busy && appel == null,
+                                minLines: 1,
+                                maxLines: 5,
+                                maxLength: _maxQuestion,
+                                decoration: InputDecoration(
+                                  labelText: 'Ta question',
+                                  helperText: !busy && appel != null
+                                      ? 'Claude travaille encore sur la question précédente.'
+                                      : null,
+                                ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: busy ? null : _send,
-                            child: Text(busy ? 'Envoi…' : 'Envoyer'),
-                          ),
-                        ],
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: busy || appel != null ? null : _send,
+                              child: Text(
+                                busy
+                                    ? 'Envoi…'
+                                    : appel != null
+                                    ? 'Claude travaille encore…'
+                                    : 'Envoyer',
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),

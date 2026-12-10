@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/appel_claude.dart';
 import '../../core/etats.dart';
 import '../../core/items.dart';
 import '../../core/pastilles.dart';
@@ -977,21 +978,30 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
                     style: theme.textTheme.titleMedium,
                   ),
                 ),
-                ValueListenableBuilder(
-                  valueListenable: _busy,
-                  builder: (_, busy, _) => FilledButton.tonalIcon(
-                    onPressed: busy || widget.vide ? null : _run,
-                    icon: busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(HqIcons.claude),
-                    label: Text(
-                      busy
-                          ? 'Claude réfléchit…'
-                          : 'Demander des constats à Claude',
+                // Décryptage lancé avant l'arrivée sur l'écran (marqueur du serveur) : bouton désactivé, les constats
+                // s'affichent à leur arrivée.
+                SuiviAppelClaude(
+                  cle: 'stats-explain',
+                  builder: (_, appel) => ValueListenableBuilder(
+                    valueListenable: _busy,
+                    builder: (_, busy, _) => FilledButton.tonalIcon(
+                      onPressed: busy || appel != null || widget.vide
+                          ? null
+                          : _run,
+                      icon: busy || appel != null
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(HqIcons.claude),
+                      label: Text(
+                        busy
+                            ? 'Claude réfléchit…'
+                            : appel != null
+                            ? 'Claude travaille encore…'
+                            : 'Demander des constats à Claude',
+                      ),
                     ),
                   ),
                 ),

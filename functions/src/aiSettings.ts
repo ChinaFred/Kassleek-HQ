@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { requireMember, ownedDoc } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
+import { withClaudeRun } from "./claudeRun";
 import { gh, requireRepo, LEEKWARS_GITHUB_TOKEN, type Repo } from "./github";
 import { closest, source } from "./recommend";
 import { kassleekBlock } from "./tickets";
@@ -13,6 +14,11 @@ const SPEECHES_PATH = "src/Toolbox/Speeches.ts";
 /** Plafond de tickets ouverts par jour et par utilisateur (profil et répliques). */
 const DAILY_ISSUES = 20;
 const MAX_LINE = 200;
+/** Délai de `themedSpeech` (s). */
+const SPEECH_TIMEOUT_S = 120;
+
+/** Dernier brouillon de répliques écrit par Claude pour un poireau et un tableau (un seul, écrasé à chaque appel). */
+export const speechDraftPath = (uid: string, leekId: number, array: string) => `users/${uid}/speechDrafts/${leekId}-${array}`;
 const MAX_LINES = 60;
 
 /** Réglages d'IA d'un poireau lus dans le dépôt de l'appelant : livre, niveaux nommés, répliques. */
@@ -170,6 +176,11 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
     await followed.update({ profilTicket: { number: issue.number, url: issue.html_url, at: FieldValue.serverTimestamp() } })
       .catch((e: any) => console.error(`Ticket ${issue.number} non rangé dans ${followed.path}`, e?.message ?? e));
   }
+  // Le changement de ce tableau est demandé : son brouillon de Claude n'est plus à reprendre.
+  if (kind === "speech") {
+    await getFirestore().doc(speechDraftPath(uid, leekId, String(req.data?.array))).delete()
+      .catch((e: any) => console.error(`Brouillon de répliques ${leekId}/${req.data?.array} non effacé`, e?.message ?? e));
+  }
   return { url: issue.html_url, number: issue.number, auto: !!block };
 });
 
@@ -180,40 +191,55 @@ reprise mot pour mot d'une réplique existante. Le nom du poireau, le thème et 
 
 /**
  * Texte thématique de `count` répliques (J11), écrit par Claude avec la clé de l'appelant (poste `speechs-poireau`). Thème par
- * défaut : le nom du poireau et ses répliques existantes. Rien n'est enregistré ni envoyé au dépôt : l'app place les lignes dans
- * l'éditeur, l'éleveur les relit avant de demander le changement.
+ * défaut : le nom du poireau et ses répliques existantes. Rien n'est envoyé au dépôt : l'app place les lignes dans l'éditeur,
+ * l'éleveur les relit avant de demander le changement. La réponse payée est aussi rangée comme brouillon
+ * (`speechDraftPath` : `lines`, `theme`, `mode` « ajouter » ou « remplacer », `createdAt`), lisible par l'éleveur seul :
+ * s'il a quitté l'écran avant la réponse, il la reprend dans l'éditeur. `requestAiChange` l'efface une fois le ticket ouvert.
  */
-export const themedSpeech = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
+export const themedSpeech = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: SPEECH_TIMEOUT_S }, async (req) => {
   const uid = await requireMember(req);
   const count = Number(req.data?.count);
   if (!Number.isInteger(count) || count < 1 || count > 30) throw new HttpsError("invalid-argument", "De 1 à 30 répliques.");
   const theme = String(req.data?.theme ?? "").trim().slice(0, 300);
-  const s = await readSettings(uid, req.auth?.token.admin === true, Number(req.data?.leekId));
-  const sp = s.speeches.find((x) => x.name === req.data?.array);
-  if (!sp) throw new HttpsError("invalid-argument", "Tableau de répliques inconnu.");
-  const msg = await callClaude(uid, {
-    costItem: "speechs-poireau",
-    system: SPEECH_SYSTEM,
-    effort: "low",
-    maxTokens: 4000,
-    content: JSON.stringify({
-      poireau: s.leekName, moment: sp.label, nombre: count,
-      theme: theme || `le nom du poireau (${s.leekName}) et ses répliques existantes`,
-      existantes: sp.lines,
-    }),
-    format: {
-      type: "object", additionalProperties: false, required: ["lines"],
-      properties: { lines: { type: "array", items: { type: "string" } } },
-    },
+  const leekId = Number(req.data?.leekId);
+  const array = String(req.data?.array ?? "");
+  if (!Number.isInteger(leekId) || leekId <= 0) throw new HttpsError("invalid-argument", "Poireau invalide.");
+  if (!/^[A-Za-z0-9_]{1,80}$/.test(array)) throw new HttpsError("invalid-argument", "Tableau de répliques inconnu.");
+  const mode = req.data?.mode === "remplacer" ? "remplacer" : "ajouter";
+  // Un texte à la fois par poireau et tableau (marqueur `speech-{leekId}-{tableau}`, voir claudeRun.ts).
+  const run = { label: "ces répliques", timeoutSeconds: SPEECH_TIMEOUT_S };
+  return withClaudeRun(uid, `speech-${leekId}-${array}`, run, async () => {
+    const s = await readSettings(uid, req.auth?.token.admin === true, leekId);
+    const sp = s.speeches.find((x) => x.name === array);
+    if (!sp) throw new HttpsError("invalid-argument", "Tableau de répliques inconnu.");
+    const msg = await callClaude(uid, {
+      costItem: "speechs-poireau",
+      system: SPEECH_SYSTEM,
+      effort: "low",
+      maxTokens: 4000,
+      content: JSON.stringify({
+        poireau: s.leekName, moment: sp.label, nombre: count,
+        theme: theme || `le nom du poireau (${s.leekName}) et ses répliques existantes`,
+        existantes: sp.lines,
+      }),
+      format: {
+        type: "object", additionalProperties: false, required: ["lines"],
+        properties: { lines: { type: "array", items: { type: "string" } } },
+      },
+    });
+    const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+    let lines: string[];
+    try {
+      lines = (JSON.parse(text).lines as unknown[]).map((l) => String(l).replace(/\s+/g, " ").replace(/@/g, "").trim()).filter((l) => l)
+        .map((l) => l.slice(0, MAX_LINE)).slice(0, count);
+    } catch (e) {
+      console.error("Réponse de Claude illisible (répliques)", e);
+      throw new HttpsError("internal", "Réponse de Claude illisible.");
+    }
+    // Brouillon rangé pour l'éleveur parti avant la réponse ; un échec ici ne fait pas perdre les lignes renvoyées.
+    await getFirestore().doc(speechDraftPath(uid, leekId, array)).set({
+      leekId, array, lines, theme, mode, createdAt: FieldValue.serverTimestamp(),
+    }).catch((e: any) => console.error(`Brouillon de répliques ${leekId}/${array} non rangé`, e?.message ?? e));
+    return { lines, usage: usageOf(msg) };
   });
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  let lines: string[];
-  try {
-    lines = (JSON.parse(text).lines as unknown[]).map((l) => String(l).replace(/\s+/g, " ").replace(/@/g, "").trim()).filter((l) => l)
-      .map((l) => l.slice(0, MAX_LINE)).slice(0, count);
-  } catch (e) {
-    console.error("Réponse de Claude illisible (répliques)", e);
-    throw new HttpsError("internal", "Réponse de Claude illisible.");
-  }
-  return { lines, usage: usageOf(msg) };
 });

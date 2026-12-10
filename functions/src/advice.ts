@@ -4,6 +4,7 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { requireMember, ownedDoc } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
+import { withClaudeRun } from "./claudeRun";
 import { catchUpAccount } from "./archive";
 import { baseStat, COSTS } from "./capital";
 import { effectLabels } from "./sync";
@@ -19,6 +20,8 @@ import { checkProfil, checkSet, Verdict } from "./adviceCheck";
 /** Délai de `adviseLeek` (s) et temps gardé pour l'appel à Claude : au-delà, refus avant l'appel facturé. */
 const ADVISE_TIMEOUT_S = 540;
 const CLAUDE_RESERVE_MS = 240_000;
+/** Délai de `askAdvice` (s). */
+const ASK_TIMEOUT_S = 300;
 
 /** Taille maximale du fil renvoyé à Claude à chaque question (caractères, hors contexte figé). */
 export const MAX_THREAD_CHARS = 60_000;
@@ -319,76 +322,80 @@ export const adviseLeek = onCall({
   const uid = await requireMember(req);
   const leekId = Number(req.data?.leekId);
   if (!Number.isInteger(leekId) || leekId <= 0) throw new HttpsError("invalid-argument", "Poireau invalide.");
-  const state = await currentState(uid, leekId);
-  // Combats récents du compte relevés d'abord, sauf `skipSync: true` (l'app vient de le faire).
-  const catchUp = await catchUpAccount(uid, Number(state.leek.farmerId), req.data?.skipSync === true);
-  const ctx = await buildContext(uid, req.auth?.token.admin === true, state.leek, state.account, state.catalog);
-  if (ctx.json.length > MAX_CONTEXT) throw new HttpsError("invalid-argument", "Trop de données pour une recommandation.");
-  // Tout est calculé avant l'appel facturé ; s'il ne reste pas le temps de l'appel, refus sans rien facturer.
-  if (Date.now() - started > ADVISE_TIMEOUT_S * 1000 - CLAUDE_RESERVE_MS) {
-    throw new HttpsError("deadline-exceeded", "Préparation des données trop longue : relance « Recommandations » (combats déjà relevés).");
-  }
+  // Une demande à la fois par poireau (marqueur `advise-{leekId}`, voir claudeRun.ts), posé avant le relevé des combats.
+  const run = { label: "les recommandations de ce poireau", timeoutSeconds: ADVISE_TIMEOUT_S };
+  return withClaudeRun(uid, `advise-${leekId}`, run, async () => {
+    const state = await currentState(uid, leekId);
+    // Combats récents du compte relevés d'abord, sauf `skipSync: true` (l'app vient de le faire).
+    const catchUp = await catchUpAccount(uid, Number(state.leek.farmerId), req.data?.skipSync === true);
+    const ctx = await buildContext(uid, req.auth?.token.admin === true, state.leek, state.account, state.catalog);
+    if (ctx.json.length > MAX_CONTEXT) throw new HttpsError("invalid-argument", "Trop de données pour une recommandation.");
+    // Tout est calculé avant l'appel facturé ; s'il ne reste pas le temps de l'appel, refus sans rien facturer.
+    if (Date.now() - started > ADVISE_TIMEOUT_S * 1000 - CLAUDE_RESERVE_MS) {
+      throw new HttpsError("deadline-exceeded", "Préparation des données trop longue : relance « Recommandations » (combats déjà relevés).");
+    }
 
-  // Cache par défaut (5 min) : le fil relit ce préfixe avec un autre schéma de sortie, rien ne prouve qu'il le réutilise.
-  const msg = await callClaude(uid, {
-    costItem: "recommandations-poireau", system: SYSTEM, context: ctx.json, content: FIRST_REQUEST,
-    format: ADVICE_SCHEMA, effort: "high",
-  });
-  const out = parse(msg);
-  const recs: any[] = out?.recommendations;
-  if (!Array.isArray(recs)) throw new HttpsError("internal", "Réponse de Claude illisible.");
-  const kept = recs.filter((r) => r && TYPES.includes(r.type)).slice(0, 3);
-  const checked = kept.map((r) => verify(r.type, r.target, state, ctx.usage));
-  const verdicts = checkSet(
-    kept.map((r, i) => ({ type: r.type, option: String(r.target?.option ?? ""), target: checked[i].target })),
-    ctx.dossier, typeof state.leek.capital === "number" ? state.leek.capital : null, (g) => capitalGains(ctx.input, g),
-  );
-  const prof = checkProfil(out?.profil, leekId, ctx.settings?.weights ?? [], ctx.settings?.groups ?? []);
-
-  const db = getFirestore();
-  const thread = db.collection("advice").doc();
-  const usage = usageOf(msg);
-  const notes: string[] = [];
-  if (ctx.capitalNote) notes.push(`Pas de conseil sur le capital : ${ctx.capitalNote}.`);
-  const noDetail = ctx.sample?.agregat?.noDetail;
-  if (typeof noDetail === "number" && noDetail > 0) {
-    notes.push(`${noDetail} combat(s) au détail illisible sur Leek Wars : non comptés.`);
-  }
-  if (ctx.sample) {
-    notes.push(`${ctx.sample.combats} combat(s) avec l'équipement actuel, toutes versions de l'IA` +
-      (ctx.sample.equipementInconnu ? ` (${ctx.sample.equipementInconnu} combat(s) sans équipement rangé écarté(s))` : "") + ".");
-  }
-  if (!ctx.dossier.boucliersAdverses.absolu && ctx.dossier.boucliersAdverses.source.startsWith("inconnus")) {
-    notes.push("Boucliers des adversaires pas encore mesurés : dégâts chiffrés sans bouclier adverse.");
-  }
-  if (ctx.compat.etat !== "lue") notes.push(`Compatibilité avec l'IA inconnue (${ctx.compat.detail}).`);
-  if (catchUp?.error) notes.push(`Derniers combats peut-être absents : ${catchUp.error}`);
-  if (ctx.sampleError) notes.push(`Combats non pris en compte : ${ctx.sampleError}`);
-  if (prof && "error" in prof) notes.push(`Conseil de profil retiré : ${prof.error}.`);
-  const rejected: { title: string; error: string }[] = [];
-  // Réponse payée : chaque champ rangé a une valeur définie (Firestore refuse `undefined`), rien ne doit la perdre.
-  const model = String(msg.model ?? "");
-  const batch = db.batch();
-  kept.forEach((r, i) => {
-    const v = plain(settle(checked[i], verdicts[i]));
-    if (v.targetError) rejected.push({ title: String(r.title ?? ""), error: v.targetError });
-    batch.set(thread.collection("messages").doc(), {
-      seq: i, role: "bot", kind: "recommandation", type: r.type, title: String(r.title ?? ""), facts: String(r.facts ?? ""),
-      hypothesis: String(r.hypothesis ?? ""), action: String(r.action ?? ""), text: recText(r), ...v,
-      // Un seul appel pour toutes les bulles : sa consommation est rangée sur la première.
-      usage: i === 0 ? plain(usage) : null, costItem: "recommandations-poireau", model,
-      createdAt: FieldValue.serverTimestamp(),
+    // Cache par défaut (5 min) : le fil relit ce préfixe avec un autre schéma de sortie, rien ne prouve qu'il le réutilise.
+    const msg = await callClaude(uid, {
+      costItem: "recommandations-poireau", system: SYSTEM, context: ctx.json, content: FIRST_REQUEST,
+      format: ADVICE_SCHEMA, effort: "high",
     });
+    const out = parse(msg);
+    const recs: any[] = out?.recommendations;
+    if (!Array.isArray(recs)) throw new HttpsError("internal", "Réponse de Claude illisible.");
+    const kept = recs.filter((r) => r && TYPES.includes(r.type)).slice(0, 3);
+    const checked = kept.map((r) => verify(r.type, r.target, state, ctx.usage));
+    const verdicts = checkSet(
+      kept.map((r, i) => ({ type: r.type, option: String(r.target?.option ?? ""), target: checked[i].target })),
+      ctx.dossier, typeof state.leek.capital === "number" ? state.leek.capital : null, (g) => capitalGains(ctx.input, g),
+    );
+    const prof = checkProfil(out?.profil, leekId, ctx.settings?.weights ?? [], ctx.settings?.groups ?? []);
+
+    const db = getFirestore();
+    const thread = db.collection("advice").doc();
+    const usage = usageOf(msg);
+    const notes: string[] = [];
+    if (ctx.capitalNote) notes.push(`Pas de conseil sur le capital : ${ctx.capitalNote}.`);
+    const noDetail = ctx.sample?.agregat?.noDetail;
+    if (typeof noDetail === "number" && noDetail > 0) {
+      notes.push(`${noDetail} combat(s) au détail illisible sur Leek Wars : non comptés.`);
+    }
+    if (ctx.sample) {
+      notes.push(`${ctx.sample.combats} combat(s) avec l'équipement actuel, toutes versions de l'IA` +
+        (ctx.sample.equipementInconnu ? ` (${ctx.sample.equipementInconnu} combat(s) sans équipement rangé écarté(s))` : "") + ".");
+    }
+    if (!ctx.dossier.boucliersAdverses.absolu && ctx.dossier.boucliersAdverses.source.startsWith("inconnus")) {
+      notes.push("Boucliers des adversaires pas encore mesurés : dégâts chiffrés sans bouclier adverse.");
+    }
+    if (ctx.compat.etat !== "lue") notes.push(`Compatibilité avec l'IA inconnue (${ctx.compat.detail}).`);
+    if (catchUp?.error) notes.push(`Derniers combats peut-être absents : ${catchUp.error}`);
+    if (ctx.sampleError) notes.push(`Combats non pris en compte : ${ctx.sampleError}`);
+    if (prof && "error" in prof) notes.push(`Conseil de profil retiré : ${prof.error}.`);
+    const rejected: { title: string; error: string }[] = [];
+    // Réponse payée : chaque champ rangé a une valeur définie (Firestore refuse `undefined`), rien ne doit la perdre.
+    const model = String(msg.model ?? "");
+    const batch = db.batch();
+    kept.forEach((r, i) => {
+      const v = plain(settle(checked[i], verdicts[i]));
+      if (v.targetError) rejected.push({ title: String(r.title ?? ""), error: v.targetError });
+      batch.set(thread.collection("messages").doc(), {
+        seq: i, role: "bot", kind: "recommandation", type: r.type, title: String(r.title ?? ""), facts: String(r.facts ?? ""),
+        hypothesis: String(r.hypothesis ?? ""), action: String(r.action ?? ""), text: recText(r), ...v,
+        // Un seul appel pour toutes les bulles : sa consommation est rangée sur la première.
+        usage: i === 0 ? plain(usage) : null, costItem: "recommandations-poireau", model,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
+    const profil = prof && "ticket" in prof ? plain(prof.ticket) : null;
+    batch.set(thread, {
+      ownerUid: uid, leekId, leekName: String(state.leek.name ?? `#${leekId}`), createdAt: FieldValue.serverTimestamp(),
+      lastAt: FieldValue.serverTimestamp(), context: ctx.json, questions: 0, maxQuestions: MAX_QUESTIONS, seq: kept.length,
+      notes: plain(notes), model, costItem: "recommandations-poireau", usage: plain(usage), truncated: msg.stop_reason === "max_tokens",
+      dossier: plain(dossierSummary(ctx.dossier, ctx)), profil, profilErreur: prof && "error" in prof ? String(prof.error) : null,
+    });
+    await batch.commit();
+    return { id: thread.id, count: kept.length, rejected, notes, profil, profilErreur: prof && "error" in prof ? prof.error : null };
   });
-  const profil = prof && "ticket" in prof ? plain(prof.ticket) : null;
-  batch.set(thread, {
-    ownerUid: uid, leekId, leekName: String(state.leek.name ?? `#${leekId}`), createdAt: FieldValue.serverTimestamp(),
-    lastAt: FieldValue.serverTimestamp(), context: ctx.json, questions: 0, maxQuestions: MAX_QUESTIONS, seq: kept.length,
-    notes: plain(notes), model, costItem: "recommandations-poireau", usage: plain(usage), truncated: msg.stop_reason === "max_tokens",
-    dossier: plain(dossierSummary(ctx.dossier, ctx)), profil, profilErreur: prof && "error" in prof ? String(prof.error) : null,
-  });
-  await batch.commit();
-  return { id: thread.id, count: kept.length, rejected, notes, profil, profilErreur: prof && "error" in prof ? prof.error : null };
 });
 
 /**
@@ -398,7 +405,7 @@ export const adviseLeek = onCall({
  * capital. Équipement porté changé depuis le dossier : conseil d'objet sans chiffres (`chiffresRaison`). 15 questions par
  * fil ; une question qui échoue ne compte pas. Réponse : `{ok, targetError, profil, profilErreur}`.
  */
-export const askAdvice = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: 300 }, async (req) => {
+export const askAdvice = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: ASK_TIMEOUT_S }, async (req) => {
   const uid = await requireMember(req);
   const admin = req.auth?.token.admin === true;
   const id = String(req.data?.adviceId ?? "");
@@ -406,107 +413,110 @@ export const askAdvice = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
   if (!/^[A-Za-z0-9]{10,40}$/.test(id)) throw new HttpsError("invalid-argument", "Fil inconnu.");
   if (!question) throw new HttpsError("invalid-argument", "Question vide.");
   if (question.length > MAX_QUESTION) throw new HttpsError("invalid-argument", `Question trop longue (${MAX_QUESTION} caractères au plus).`);
-  const db = getFirestore();
-  const ref = db.doc(`advice/${id}`);
-  // Réserve la question et deux numéros de bulle avant l'appel : deux envois simultanés ne dépassent pas le plafond.
-  const { thread, seq } = await db.runTransaction(async (t) => {
-    const th = (await t.get(ref)).data();
-    if (!th || th.ownerUid !== uid) throw new HttpsError("not-found", "Fil inconnu.");
-    if ((th.questions ?? 0) >= MAX_QUESTIONS) {
-      throw new HttpsError("resource-exhausted", `${MAX_QUESTIONS} questions posées dans ce fil : relance « Recommandations » pour en ouvrir un autre.`);
-    }
-    t.update(ref, { questions: FieldValue.increment(1), seq: FieldValue.increment(2) });
-    return { thread: th, seq: typeof th.seq === "number" ? th.seq : 0 };
-  });
-  try {
-    const fil = await ref.collection("messages").orderBy("seq").get();
-    const recs = fil.docs.map((d) => d.data()).filter((m) => m.kind === "recommandation");
-    const messages: Anthropic.Beta.BetaMessageParam[] = [
-      { role: "user", content: FIRST_REQUEST },
-      { role: "assistant", content: recs.map((m) => m.text + targetNote(m)).join("\n\n") || "Aucun conseil." },
-    ];
-    for (const d of fil.docs) {
-      const m = d.data();
-      if (m.kind === "question") messages.push({ role: "user", content: m.text });
-      if (m.kind === "reponse") messages.push({ role: "assistant", content: m.text + targetNote(m) });
-    }
-    messages.push({ role: "user", content: question });
-    // Fil trop long : refusé avant l'appel facturé (borne le contexte renvoyé à chaque question).
-    const size = messages.reduce((n, m) => n + String(m.content).length, 0);
-    if (size > MAX_THREAD_CHARS) throw new HttpsError("invalid-argument", "Fil trop long : ouvre de nouvelles recommandations.");
-    const msg = await callClaude(uid, {
-      // Cache 1 h : système, `thread.context` (chaîne rangée à l'ouverture du fil, relue telle quelle), schéma et effort sont
-      // identiques d'une question à l'autre du fil, espacées souvent de plus de 5 min.
-      costItem: "chat-poireau", system: SYSTEM, context: thread.context, messages, format: ANSWER_SCHEMA, effort: "medium",
-      maxTokens: 4000, cacheTtl: "1h",
+  // Une question à la fois par fil (marqueur `advice-{id}`, voir claudeRun.ts), posé avant la réservation de la question.
+  return withClaudeRun(uid, `advice-${id}`, { label: "ce fil", timeoutSeconds: ASK_TIMEOUT_S }, async () => {
+    const db = getFirestore();
+    const ref = db.doc(`advice/${id}`);
+    // Réserve la question et deux numéros de bulle avant l'appel : deux envois simultanés ne dépassent pas le plafond.
+    const { thread, seq } = await db.runTransaction(async (t) => {
+      const th = (await t.get(ref)).data();
+      if (!th || th.ownerUid !== uid) throw new HttpsError("not-found", "Fil inconnu.");
+      if ((th.questions ?? 0) >= MAX_QUESTIONS) {
+        throw new HttpsError("resource-exhausted", `${MAX_QUESTIONS} questions posées dans ce fil : relance « Recommandations » pour en ouvrir un autre.`);
+      }
+      t.update(ref, { questions: FieldValue.increment(1), seq: FieldValue.increment(2) });
+      return { thread: th, seq: typeof th.seq === "number" ? th.seq : 0 };
     });
-    const a = parse(msg);
-    if (typeof a?.text !== "string") throw new HttpsError("internal", "Réponse de Claude illisible.");
-    // Données figées du fil : usage (garde du remplacement) et dossier (options chiffrées). Fil antérieur : ni l'un ni l'autre.
-    let frozen: any = null;
     try {
-      frozen = JSON.parse(thread.context);
-    } catch (e) {
-      console.error(`Données du fil ${id} illisibles`, e);
-    }
-    const type = TYPES.includes(a.type) ? a.type : null;
-    let v: { target: Target | null; targetError: string | null; chiffres: any; chiffresRaison: string | null } =
-      { target: null, targetError: null, chiffres: null, chiffresRaison: null };
-    if (type) {
-      const current = await currentState(uid, thread.leekId);
-      const checked = verify(type, a.target, current, frozen?.combats?.usages ?? null);
-      const dossier: Dossier | null = frozen?.dossier ?? null;
-      // Équipement porté différent de celui du dossier figé : ses options ne valent plus, pas de chiffres d'objet.
-      const changed = !!dossier && Array.isArray(dossier.equipement) &&
-        JSON.stringify(dossier.equipement.map((e) => e.cle).sort()) !== JSON.stringify(wornKeys(current.leek));
-      // Fil ouvert avant le dossier : vérification seule, comme avant (pas de chiffres).
-      if (!dossier) v = { ...checked, chiffres: null, chiffresRaison: null };
-      else if (changed && type !== "capital") v = { ...checked, chiffres: null, chiffresRaison: checked.target ? "équipement changé depuis ce conseil" : null };
-      else {
-        const labels = await effectLabels();
-        const input: DossierInput = {
-          ...dossierInput(current.leek, current.account, current.catalog, await compatOf(uid, admin), labels),
-          shields: dossier.boucliersAdverses.source.startsWith("inconnus") ? null : dossier.boucliersAdverses,
-        };
-        // Conseils déjà donnés dans le fil (cible vérifiée, non retirée) : ils gardent leurs emplacements, habs et capital.
-        const prior = fil.docs.map((d) => d.data())
-          .filter((m) => (m.kind === "recommandation" || m.kind === "reponse") && m.target && !m.targetError)
-          .map((m) => ({ type: m.type, option: String(m.chiffres?.option ?? ""), target: m.target as Target }));
-        const [verdict] = checkSet([{ type, option: String(a.target?.option ?? ""), target: checked.target }], dossier,
-          typeof current.leek.capital === "number" ? current.leek.capital : null, (g) => capitalGains(input, g), prior);
-        v = { ...settle(checked, verdict), chiffresRaison: null };
+      const fil = await ref.collection("messages").orderBy("seq").get();
+      const recs = fil.docs.map((d) => d.data()).filter((m) => m.kind === "recommandation");
+      const messages: Anthropic.Beta.BetaMessageParam[] = [
+        { role: "user", content: FIRST_REQUEST },
+        { role: "assistant", content: recs.map((m) => m.text + targetNote(m)).join("\n\n") || "Aucun conseil." },
+      ];
+      for (const d of fil.docs) {
+        const m = d.data();
+        if (m.kind === "question") messages.push({ role: "user", content: m.text });
+        if (m.kind === "reponse") messages.push({ role: "assistant", content: m.text + targetNote(m) });
       }
-    }
-    let prof: ReturnType<typeof checkProfil> = null;
-    if (Array.isArray(a?.profil?.poids) && a.profil.poids.length) {
+      messages.push({ role: "user", content: question });
+      // Fil trop long : refusé avant l'appel facturé (borne le contexte renvoyé à chaque question).
+      const size = messages.reduce((n, m) => n + String(m.content).length, 0);
+      if (size > MAX_THREAD_CHARS) throw new HttpsError("invalid-argument", "Fil trop long : ouvre de nouvelles recommandations.");
+      const msg = await callClaude(uid, {
+        // Cache 1 h : système, `thread.context` (chaîne rangée à l'ouverture du fil, relue telle quelle), schéma et effort sont
+        // identiques d'une question à l'autre du fil, espacées souvent de plus de 5 min.
+        costItem: "chat-poireau", system: SYSTEM, context: thread.context, messages, format: ANSWER_SCHEMA, effort: "medium",
+        maxTokens: 4000, cacheTtl: "1h",
+      });
+      const a = parse(msg);
+      if (typeof a?.text !== "string") throw new HttpsError("internal", "Réponse de Claude illisible.");
+      // Données figées du fil : usage (garde du remplacement) et dossier (options chiffrées). Fil antérieur : ni l'un ni l'autre.
+      let frozen: any = null;
       try {
-        const st = await readSettings(uid, admin, thread.leekId);
-        prof = checkProfil(a.profil, thread.leekId, st.weights, st.groups);
-      } catch (e: any) {
-        console.error(`Profil du fil ${id} illisible`, e?.message ?? e);
-        prof = { error: e instanceof HttpsError ? e.message : "dépôt d'IA illisible" };
+        frozen = JSON.parse(thread.context);
+      } catch (e) {
+        console.error(`Données du fil ${id} illisibles`, e);
       }
+      const type = TYPES.includes(a.type) ? a.type : null;
+      let v: { target: Target | null; targetError: string | null; chiffres: any; chiffresRaison: string | null } =
+        { target: null, targetError: null, chiffres: null, chiffresRaison: null };
+      if (type) {
+        const current = await currentState(uid, thread.leekId);
+        const checked = verify(type, a.target, current, frozen?.combats?.usages ?? null);
+        const dossier: Dossier | null = frozen?.dossier ?? null;
+        // Équipement porté différent de celui du dossier figé : ses options ne valent plus, pas de chiffres d'objet.
+        const changed = !!dossier && Array.isArray(dossier.equipement) &&
+          JSON.stringify(dossier.equipement.map((e) => e.cle).sort()) !== JSON.stringify(wornKeys(current.leek));
+        // Fil ouvert avant le dossier : vérification seule, comme avant (pas de chiffres).
+        if (!dossier) v = { ...checked, chiffres: null, chiffresRaison: null };
+        else if (changed && type !== "capital") v = { ...checked, chiffres: null, chiffresRaison: checked.target ? "équipement changé depuis ce conseil" : null };
+        else {
+          const labels = await effectLabels();
+          const input: DossierInput = {
+            ...dossierInput(current.leek, current.account, current.catalog, await compatOf(uid, admin), labels),
+            shields: dossier.boucliersAdverses.source.startsWith("inconnus") ? null : dossier.boucliersAdverses,
+          };
+          // Conseils déjà donnés dans le fil (cible vérifiée, non retirée) : ils gardent leurs emplacements, habs et capital.
+          const prior = fil.docs.map((d) => d.data())
+            .filter((m) => (m.kind === "recommandation" || m.kind === "reponse") && m.target && !m.targetError)
+            .map((m) => ({ type: m.type, option: String(m.chiffres?.option ?? ""), target: m.target as Target }));
+          const [verdict] = checkSet([{ type, option: String(a.target?.option ?? ""), target: checked.target }], dossier,
+            typeof current.leek.capital === "number" ? current.leek.capital : null, (g) => capitalGains(input, g), prior);
+          v = { ...settle(checked, verdict), chiffresRaison: null };
+        }
+      }
+      let prof: ReturnType<typeof checkProfil> = null;
+      if (Array.isArray(a?.profil?.poids) && a.profil.poids.length) {
+        try {
+          const st = await readSettings(uid, admin, thread.leekId);
+          prof = checkProfil(a.profil, thread.leekId, st.weights, st.groups);
+        } catch (e: any) {
+          console.error(`Profil du fil ${id} illisible`, e?.message ?? e);
+          prof = { error: e instanceof HttpsError ? e.message : "dépôt d'IA illisible" };
+        }
+      }
+      const profil = prof && "ticket" in prof ? prof.ticket : null;
+      const profilErreur = prof && "error" in prof ? prof.error : null;
+      const batch = db.batch();
+      batch.set(ref.collection("messages").doc(), {
+        seq, role: "me", kind: "question", text: question, createdAt: FieldValue.serverTimestamp(),
+      });
+      // Réponse payée : chaque champ rangé a une valeur définie (Firestore refuse `undefined`).
+      batch.set(ref.collection("messages").doc(), {
+        seq: seq + 1, role: "bot", kind: "reponse", text: a.text, type, ...plain(v), profil: plain(profil), profilErreur,
+        usage: plain(usageOf(msg)), costItem: "chat-poireau", model: String(msg.model ?? ""), truncated: msg.stop_reason === "max_tokens",
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      batch.update(ref, { lastAt: FieldValue.serverTimestamp() });
+      await batch.commit();
+      return { ok: true, targetError: v.targetError, profil, profilErreur };
+    } catch (e) {
+      // La question n'a pas abouti : elle ne compte pas dans le plafond du fil (l'appel Claude, s'il a eu lieu, reste compté
+      // dans le plafond du jour).
+      await ref.update({ questions: FieldValue.increment(-1) }).catch((w: any) =>
+        console.error(`Fil ${id} : question non décomptée`, w?.message ?? w));
+      throw e;
     }
-    const profil = prof && "ticket" in prof ? prof.ticket : null;
-    const profilErreur = prof && "error" in prof ? prof.error : null;
-    const batch = db.batch();
-    batch.set(ref.collection("messages").doc(), {
-      seq, role: "me", kind: "question", text: question, createdAt: FieldValue.serverTimestamp(),
-    });
-    // Réponse payée : chaque champ rangé a une valeur définie (Firestore refuse `undefined`).
-    batch.set(ref.collection("messages").doc(), {
-      seq: seq + 1, role: "bot", kind: "reponse", text: a.text, type, ...plain(v), profil: plain(profil), profilErreur,
-      usage: plain(usageOf(msg)), costItem: "chat-poireau", model: String(msg.model ?? ""), truncated: msg.stop_reason === "max_tokens",
-      createdAt: FieldValue.serverTimestamp(),
-    });
-    batch.update(ref, { lastAt: FieldValue.serverTimestamp() });
-    await batch.commit();
-    return { ok: true, targetError: v.targetError, profil, profilErreur };
-  } catch (e) {
-    // La question n'a pas abouti : elle ne compte pas dans le plafond du fil (l'appel Claude, s'il a eu lieu, reste compté
-    // dans le plafond du jour).
-    await ref.update({ questions: FieldValue.increment(-1) }).catch((w: any) =>
-      console.error(`Fil ${id} : question non décomptée`, w?.message ?? w));
-    throw e;
-  }
+  });
 });

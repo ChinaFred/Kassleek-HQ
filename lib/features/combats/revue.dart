@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/appel_claude.dart';
 import '../../core/etats.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
@@ -115,31 +116,43 @@ class _RevueCombatsState extends State<RevueCombats> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // Titre porté par le bloc replié de la page Versions.
-        Row(
-          children: [
-            const Spacer(),
-            ListenableBuilder(
-              listenable: _releve,
-              builder: (_, _) => FilledButton.tonalIcon(
-                icon: const Icon(HqIcons.claude),
-                label: Text(
-                  !_busy
-                      ? 'Lancer la revue par Claude'
-                      : _releve.enCours
-                      ? 'Relevé des combats…'
-                      : 'Revue en cours…',
-                ),
-                onPressed: _busy ? null : _review,
+        // Revue lancée avant l'arrivée sur l'écran (marqueur du serveur, un par poireau) : bouton désactivé, la revue
+        // s'affiche à son arrivée.
+        SuiviAppelClaude(
+          cle: 'review-${widget.leekId}',
+          builder: (_, appel) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Spacer(),
+                  ListenableBuilder(
+                    listenable: _releve,
+                    builder: (_, _) => FilledButton.tonalIcon(
+                      icon: const Icon(HqIcons.claude),
+                      label: Text(
+                        _busy && _releve.enCours
+                            ? 'Relevé des combats…'
+                            : _busy
+                            ? 'Revue en cours…'
+                            : appel != null
+                            ? 'Claude travaille encore…'
+                            : 'Lancer la revue par Claude',
+                      ),
+                      onPressed: _busy || appel != null ? null : _review,
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        BandeauReleve(releve: _releve),
-        if (_busy)
-          const Padding(
-            padding: EdgeInsets.only(top: 8),
-            child: LinearProgressIndicator(),
+              BandeauReleve(releve: _releve),
+              if (_busy || appel != null)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: LinearProgressIndicator(),
+                ),
+            ],
           ),
+        ),
         StreamBuilder(
           key: ValueKey(_essai),
           stream: mine('reviews')

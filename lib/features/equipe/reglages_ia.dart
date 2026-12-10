@@ -1,12 +1,15 @@
 import '../../core/icones.dart';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/appel_claude.dart';
 import '../../core/etats.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import '../optimisation/chiffres.dart' show dateFil;
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
 import 'ticket_page.dart';
@@ -611,6 +614,35 @@ class _RepliquesState extends State<_Repliques> {
 
   void _set(List<String> lines) => widget.onSet(_sp['name'] as String, lines);
 
+  /// Dernier brouillon de Claude pour ce poireau et ce tableau (`users/{uid}/speechDrafts`), rangé par `themedSpeech`.
+  String? _brouillonCle;
+  Stream<DocumentSnapshot<Map<String, dynamic>>>? _brouillonFlux;
+  Stream<DocumentSnapshot<Map<String, dynamic>>> _brouillon(String cle) {
+    if (_brouillonCle != cle || _brouillonFlux == null) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      _brouillonCle = cle;
+      _brouillonFlux = FirebaseFirestore.instance
+          .doc('users/$uid/speechDrafts/$cle')
+          .snapshots();
+    }
+    return _brouillonFlux!;
+  }
+
+  /// Place les lignes de Claude dans l'éditeur, à la suite ou à la place ; 60 lignes au plus.
+  void _placer(List<String> lines, bool replace) {
+    final tout = replace ? lines : [..._lines, ...lines];
+    if (tout.length > 60) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            '60 lignes au plus : les lignes en trop sont ignorées.',
+          ),
+        ),
+      );
+    }
+    _set(tout.take(60).toList());
+  }
+
   Future<String?> _editLine(String initial) async {
     final c = TextEditingController(text: initial);
     return showDialog<String>(
@@ -714,20 +746,12 @@ class _RepliquesState extends State<_Repliques> {
         'array': _sp['name'],
         'count': count,
         'theme': themeCtl.text,
+        // Rangé avec le brouillon : « Reprendre » le place comme demandé ici.
+        'mode': replace ? 'remplacer' : 'ajouter',
       }, const Duration(minutes: 2));
       final lines = ((r as Map)['lines'] as List).map((l) => '$l').toList();
       if (!mounted) return;
-      final tout = replace ? lines : [..._lines, ...lines];
-      if (tout.length > 60) {
-        messenger.showSnackBar(
-          const SnackBar(
-            content: Text(
-              '60 lignes au plus : les lignes en trop sont ignorées.',
-            ),
-          ),
-        );
-      }
-      _set(tout.take(60).toList());
+      _placer(lines, replace);
     } on ServerException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } catch (e) {
@@ -857,17 +881,96 @@ class _RepliquesState extends State<_Repliques> {
                       if (v != null && v.isNotEmpty) _set([...lines, v]);
                     },
             ),
-            TextButton.icon(
-              icon: const Icon(HqIcons.claude),
-              label: Text(_writing ? 'Écriture…' : 'Écrire avec Claude…'),
-              onPressed: _busy ? null : _theme,
+            // Texte demandé avant l'arrivée sur l'écran (marqueur du serveur) : bouton désactivé jusqu'au brouillon.
+            SuiviAppelClaude(
+              cle: 'speech-${widget.leekId}-${_sp['name']}',
+              builder: (_, appel) => TextButton.icon(
+                icon: const Icon(HqIcons.claude),
+                label: Text(
+                  _writing
+                      ? 'Écriture…'
+                      : appel != null
+                      ? 'Claude travaille encore…'
+                      : 'Écrire avec Claude…',
+                ),
+                onPressed: _busy || appel != null ? null : _theme,
+              ),
             ),
           ],
+        ),
+        _Brouillon(
+          flux: _brouillon('${widget.leekId}-${_sp['name']}'),
+          lignes: lines,
+          busy: _busy,
+          onReprendre: _placer,
         ),
       ],
     );
   }
 }
+
+/// « Reprendre le brouillon de Claude du … » : dernier texte de Claude pour ce tableau, tant qu'il n'est pas dans
+/// l'éditeur et que le changement n'a pas été demandé (`requestAiChange` l'efface).
+class _Brouillon extends StatelessWidget {
+  const _Brouillon({
+    required this.flux,
+    required this.lignes,
+    required this.busy,
+    required this.onReprendre,
+  });
+  final Stream<DocumentSnapshot<Map<String, dynamic>>> flux;
+  final List<String> lignes;
+  final bool busy;
+  final void Function(List<String> lines, bool replace) onReprendre;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: flux,
+    builder: (context, snap) {
+      if (snap.hasError) {
+        return EtatErreur(
+          'Lecture du brouillon de Claude impossible.',
+          detail: snap.error,
+        );
+      }
+      final d = snap.data?.data();
+      final brouillon = [
+        for (final l in (d?['lines'] as List?) ?? const []) '$l',
+      ];
+      if (brouillon.isEmpty || !brouillonEnAttente(brouillon, lignes)) {
+        return const SizedBox.shrink();
+      }
+      final remplacer = d!['mode'] == 'remplacer';
+      final date = (d['createdAt'] as Timestamp?)?.toDate().toLocal();
+      final theme = '${d['theme'] ?? ''}';
+      return Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Wrap(
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            OutlinedButton.icon(
+              icon: const Icon(HqIcons.claude),
+              label: Text(
+                'Reprendre le brouillon de Claude du ${dateFil(date, DateTime.now())}',
+              ),
+              onPressed: busy ? null : () => onReprendre(brouillon, remplacer),
+            ),
+            Text(
+              '${brouillon.length} ligne(s)${theme.isEmpty ? '' : ' · thème : $theme'} · '
+              '${remplacer ? 'à mettre à la place' : 'à ajouter'}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Brouillon de Claude pas encore repris : une de ses lignes manque dans l'éditeur.
+bool brouillonEnAttente(List<String> brouillon, List<String> editeur) =>
+    brouillon.any((l) => !editeur.contains(l));
 
 /// Origine d'un ticket (`aiRequests.kind`) : écrit par `requestAiChange` ou par la revue des combats.
 String _origine(Object? kind) => switch (kind) {

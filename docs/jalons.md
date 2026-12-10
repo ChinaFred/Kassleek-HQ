@@ -183,7 +183,8 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
 - Profil : un menu de niveaux nommés par poids (sens du niveau en info-bulle). Répliques : récit du poireau
   (`lifeLinesOf`) et tableaux communs (salutations, début, dégâts, pas de tir, adversaire mort), signalés comme partagés ;
   ajouter, modifier, supprimer une ligne ; « Texte thématique… » : `themedSpeech` (poste `speechs-poireau`, 1 à 30
-  lignes, thème par défaut : nom du poireau et répliques existantes), à ajouter ou à mettre à la place, rien d'enregistré.
+  lignes, thème par défaut : nom du poireau et répliques existantes), à ajouter ou à mettre à la place ; rien n'est envoyé
+  au dépôt, le dernier texte est gardé en brouillon (`users/{uid}/speechDrafts`) à reprendre si l'éleveur a quitté l'écran.
 - « Demander ce changement » : `requestAiChange` revérifie contre le dépôt relu, ouvre une issue (avant/après des poids
   avec le sens des niveaux, ou lignes ajoutées/retirées et tableau final à coller), 20 par jour ; trace `aiRequests`
   (lecture : propriétaire). Les @ sont neutralisés hors du bloc de code. Le jeton doit avoir Issues en écriture.

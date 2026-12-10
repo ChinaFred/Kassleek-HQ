@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
+import '../../core/appel_claude.dart';
 import '../../core/bulle.dart';
 import '../../core/etats.dart';
 import '../../core/items.dart';
@@ -84,26 +85,35 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
 
   @override
   Widget build(BuildContext context) {
+    // Appel lancé avant l'arrivée sur l'écran (marqueur du serveur) : bouton désactivé, le fil s'affiche à l'arrivée.
     final bouton = Align(
       alignment: Alignment.centerLeft,
-      child: ListenableBuilder(
-        listenable: Listenable.merge([_busy, _releve]),
-        builder: (_, _) => FilledButton.tonalIcon(
-          onPressed: _busy.value ? null : _ask,
-          icon: _busy.value
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(HqIcons.claude),
-          label: Text(
-            !_busy.value
-                ? 'Demander des recommandations à Claude'
-                : _releve.enCours
-                ? 'Relevé des combats…'
-                : 'Claude réfléchit…',
-          ),
+      child: SuiviAppelClaude(
+        cle: 'advise-$_leekId',
+        builder: (_, appel) => ListenableBuilder(
+          listenable: Listenable.merge([_busy, _releve]),
+          builder: (_, _) {
+            final occupe = _busy.value || appel != null;
+            return FilledButton.tonalIcon(
+              onPressed: occupe ? null : _ask,
+              icon: occupe
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(HqIcons.claude),
+              label: Text(
+                !occupe
+                    ? 'Demander des recommandations à Claude'
+                    : !_busy.value
+                    ? 'Claude travaille encore…'
+                    : _releve.enCours
+                    ? 'Relevé des combats…'
+                    : 'Claude réfléchit…',
+              ),
+            );
+          },
         ),
       ),
     );

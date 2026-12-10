@@ -4,6 +4,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { ACCOUNTS_KEY, encrypt, decrypt } from "./crypto";
 import { requireMember } from "./access";
 import { STATS_SYSTEM, STATS_FORMAT, checkStatsInput, cleanConstats } from "./statsInsights";
+import { withClaudeRun } from "./claudeRun";
 
 const MODEL = "claude-opus-5-5";
 /** Plafond d'appels facturés par jour (UTC) et par utilisateur, tous écrans confondus. */
@@ -144,6 +145,8 @@ export async function callClaude(
   return msg;
 }
 
+const EXPLAIN_TIMEOUT_S = 300;
+
 /**
  * Décryptage des statistiques par Claude, avec la clé de l'utilisateur qui clique. Un appel par clic (jamais
  * automatique), plafonné à DAILY_CAP par jour et par utilisateur.
@@ -151,30 +154,34 @@ export async function callClaude(
  * (`resumePourClaude`), vérifié par `checkStatsInput`. Sortie structurée : 3 constats au plus, rangés dans `analyses`
  * avec leurs filtres, leur poste de coût et leur consommation, pour être relus sans nouvel appel.
  */
-export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
+export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: EXPLAIN_TIMEOUT_S }, async (req) => {
   const uid = await requireMember(req);
   const checked = checkStatsInput(req.data);
   if (!checked.ok) throw new HttpsError("invalid-argument", checked.error);
   const { scope, filters, input } = checked;
-  const msg = await callClaude(uid, {
-    costItem: "decryptage-stats",
-    system: STATS_SYSTEM,
-    content: `Périmètre : ${scope} · combats ${filters.type} · période : ${filters.periode}\n\nRésumé des cartes (JSON) :\n${input}`,
-    format: STATS_FORMAT,
-    maxTokens: 8000,
+  // Un décryptage à la fois par utilisateur (marqueur `stats-explain`, voir claudeRun.ts).
+  const run = { label: `le décryptage de « ${scope} »`, timeoutSeconds: EXPLAIN_TIMEOUT_S };
+  return withClaudeRun(uid, "stats-explain", run, async () => {
+    const msg = await callClaude(uid, {
+      costItem: "decryptage-stats",
+      system: STATS_SYSTEM,
+      content: `Périmètre : ${scope} · combats ${filters.type} · période : ${filters.periode}\n\nRésumé des cartes (JSON) :\n${input}`,
+      format: STATS_FORMAT,
+      maxTokens: 8000,
+    });
+    const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+    let out: unknown;
+    try {
+      out = JSON.parse(text);
+    } catch (e) {
+      console.error("Décryptage illisible", msg.stop_reason, text.length, String((e as any)?.message ?? e).slice(0, 80));
+      throw new HttpsError("internal", msg.stop_reason === "max_tokens" ? "Décryptage tronqué : réessaie." : "Réponse de Claude illisible.");
+    }
+    const constats = cleanConstats(out);
+    const ref = await getFirestore().collection("analyses").add({
+      kind: "stats", scope, filters, constats, model: msg.model,
+      costItem: "decryptage-stats", usage: usageOf(msg), createdAt: FieldValue.serverTimestamp(), ownerUid: uid,
+    });
+    return { id: ref.id, constats };
   });
-  const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-  let out: unknown;
-  try {
-    out = JSON.parse(text);
-  } catch (e) {
-    console.error("Décryptage illisible", msg.stop_reason, text.length, String((e as any)?.message ?? e).slice(0, 80));
-    throw new HttpsError("internal", msg.stop_reason === "max_tokens" ? "Décryptage tronqué : réessaie." : "Réponse de Claude illisible.");
-  }
-  const constats = cleanConstats(out);
-  const ref = await getFirestore().collection("analyses").add({
-    kind: "stats", scope, filters, constats, model: msg.model,
-    costItem: "decryptage-stats", usage: usageOf(msg), createdAt: FieldValue.serverTimestamp(), ownerUid: uid,
-  });
-  return { id: ref.id, constats };
 });

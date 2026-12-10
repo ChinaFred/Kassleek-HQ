@@ -7,76 +7,108 @@ import 'dart:math';
 /// Nombre de combats sous lequel un groupe n'est qu'un indice.
 const seuilIndice = 20;
 
-/// Score attendu (formule de type Elo sur le talent moyen de chaque camp) : probabilité de victoire attendue.
+/// Score attendu (formule de type Elo, 400 points) : probabilité de victoire attendue.
 double expectedScore(num usTalent, num themTalent) =>
     1 / (1 + pow(10, (themTalent - usTalent) / 400));
 
-/// Score réel d'un combat : victoire 1, nul 0,5, défaite 0.
-double scoreOf(Object? result) => switch (result) {
+/// Score réel d'un combat : victoire 1, nul 0,5, défaite 0 ; null pour un résultat inconnu (camp non identifié).
+double? scoreOf(Object? result) => switch (result) {
   'win' => 1.0,
   'draw' => 0.5,
-  _ => 0.0,
+  'loss' => 0.0,
+  _ => null,
 };
 
-/// Agrégat d'un groupe de combats.
+/// Agrégat d'un groupe de combats. Même décompte que `tally` (serveur, `functions/src/fightSet.ts`) : cas partagés dans
+/// `functions/test/fixtures/tally-cases.json`. Un résultat inconnu est compté à part (`unknown`), hors de tout le reste ;
+/// l'écart au talent ne porte que sur les combats dont les deux talents sont connus.
 class Agg {
-  int n = 0, wins = 0, draws = 0, losses = 0;
-  double _score = 0, _expected = 0, _sq = 0;
-  int _weighted = 0; // combats où les deux talents sont connus
+  int wins = 0, draws = 0, losses = 0;
+
+  /// Combats au résultat inconnu : ni victoire, ni nul, ni défaite.
+  int unknown = 0;
+  double _score = 0, _expected = 0, _variance = 0;
+  int _rated = 0; // résultat connu et talents des deux camps connus
 
   void add(String? result, double? expected) {
-    n++;
     final s = scoreOf(result);
-    if (result == 'win') wins++;
-    if (result == 'draw') draws++;
-    if (result == 'loss') losses++;
-    if (expected != null) {
-      _weighted++;
-      _score += s;
-      _expected += expected;
-      _sq += (s - expected) * (s - expected);
+    if (s == null) {
+      unknown++;
+      return;
     }
+    if (s == 1) {
+      wins++;
+    } else if (s == 0) {
+      losses++;
+    } else {
+      draws++;
+    }
+    if (expected == null) return;
+    _rated++;
+    _score += s;
+    _expected += expected;
+    _variance += expected * (1 - expected);
   }
+
+  /// Combats au résultat connu.
+  int get n => wins + draws + losses;
+
+  /// Combats comptés dans l'écart au talent.
+  int get rated => _rated;
+
+  /// Sommes sur [rated] : score réel (nul = ½) et score attendu.
+  double get scoreTotal => _score;
+  double get expectedTotal => _expected;
 
   double get winRate => n == 0 ? 0 : wins / n;
 
   /// Score réel moyen (nul = ½) sur les combats où les deux talents sont connus.
-  double? get score => _weighted == 0 ? null : _score / _weighted;
+  double? get score => _rated == 0 ? null : _score / _rated;
 
   /// Score réel moins score attendu, moyen par combat : > 0 = mieux que ce que l'écart de talent prédit.
-  double? get delta => _weighted == 0 ? null : (_score - _expected) / _weighted;
-  double? get expected => _weighted == 0 ? null : _expected / _weighted;
+  double? get delta => _rated == 0 ? null : (_score - _expected) / _rated;
+  double? get expected => _rated == 0 ? null : _expected / _rated;
 
-  /// Demi-largeur de l'intervalle à 95 % de [delta] : erreur standard × 1,96 (null sous 2 combats pondérés).
-  double? get ic95 {
-    if (_weighted < 2) return null;
-    final m = (_score - _expected) / _weighted;
-    final variance = max(0.0, (_sq - _weighted * m * m) / (_weighted - 1));
-    return 1.96 * sqrt(variance / _weighted);
-  }
+  /// Demi-largeur de l'intervalle à 95 % de [delta] : la marge du serveur (`margin` = 1,96 × √Σ e(1−e), en victoires)
+  /// ramenée à un combat. Null sans combat pondéré.
+  double? get ic95 => _rated == 0 ? null : 1.96 * sqrt(_variance) / _rated;
 
   bool get indice => n < seuilIndice;
 }
 
 double? _avgTalent(List? side) {
   final t = (side ?? [])
-      .map((x) => (x as Map)['talent'])
+      .map((x) => (x as Map?)?['talent'])
       .whereType<num>()
+      .where((v) => v.isFinite)
       .toList();
   return t.isEmpty ? null : t.reduce((a, b) => a + b) / t.length;
 }
 
-double? fightExpected(Map f) {
+/// Talents des deux camps avant le combat (nous, eux) : ceux des fermiers pour un combat fermier (type 1 :
+/// `usFarmerTalent`, `themFarmerTalent`, absents en défi), sinon la moyenne des talents connus des poireaux de chaque
+/// camp. Null si l'un manque. Même règle que `talentsOf` (serveur, `functions/src/fightSet.ts`).
+(double, double)? talentsDe(Map f) {
+  if (f['type'] == 1) {
+    final us = f['usFarmerTalent'], them = f['themFarmerTalent'];
+    return us is num && them is num && us.isFinite && them.isFinite
+        ? (us.toDouble(), them.toDouble())
+        : null;
+  }
   final us = _avgTalent(f['us'] as List?),
       them = _avgTalent(f['them'] as List?);
-  return us == null || them == null ? null : expectedScore(us, them);
+  return us == null || them == null ? null : (us, them);
 }
 
-/// Écart de talent moyen d'un combat : nous − eux.
+double? fightExpected(Map f) {
+  final t = talentsDe(f);
+  return t == null ? null : expectedScore(t.$1, t.$2);
+}
+
+/// Écart de talent avant le combat : nous − eux (talents de [talentsDe]).
 double? ecartTalent(Map f) {
-  final us = _avgTalent(f['us'] as List?),
-      them = _avgTalent(f['them'] as List?);
-  return us == null || them == null ? null : us - them;
+  final t = talentsDe(f);
+  return t == null ? null : t.$1 - t.$2;
 }
 
 /// Date d'un combat (champ `date`, secondes Unix).
@@ -112,24 +144,32 @@ Map? indicateursPoireau(Map f, String leek) =>
 /// Types de combat de l'écran (type Leek Wars) : la battle royale (3) n'y figure pas.
 const typesCombat = {0: 'solo', 1: 'fermier', 2: 'équipe'};
 
-/// Combats retenus par les filtres, triés par date croissante : combats de test (context 0) exclus,
-/// type exact, `jours` derniers jours (null = tout), poireau présent dans notre camp (null = tous), version d'IA
-/// (`aiVersion.number`, null = toutes).
+/// Libellé d'un filtre de type pour Claude et l'écran : « tous » (null), « solo », « fermier », « équipe ».
+String libelleType(int? type) => type == null ? 'tous' : typesCombat[type]!;
+
+/// Combats retenus par les filtres, triés par date croissante : combats de test (context 0) exclus, type exact (null :
+/// solo, fermier et équipe, battle royale exclue), `jours` derniers jours (null = tout), poireau présent dans notre camp
+/// (null = tous), version d'IA (clé [cleVersion], null = toutes).
 List<Map<String, dynamic>> filtrer(
   Iterable<Map<String, dynamic>> all, {
-  required int type,
+  required int? type,
   int? jours,
   String? leek,
   Set<String>? parmi,
-  int? version,
+  String? version,
   required DateTime now,
 }) {
   final depuis = jours == null ? null : now.subtract(Duration(days: jours));
   final out = all.where((f) {
-    if (f['context'] == 0 || f['type'] != type) return false;
+    if (f['context'] == 0) return false;
+    if (type == null
+        ? !typesCombat.containsKey(f['type'])
+        : f['type'] != type) {
+      return false;
+    }
     final d = dateDe(f);
     if (depuis != null && (d == null || d.isBefore(depuis))) return false;
-    if (version != null && numeroVersion(f) != version) return false;
+    if (version != null && cleVersion(f) != version) return false;
     if (leek != null) return nomsDe(f).contains(leek);
     return parmi == null || nomsDe(f).any(parmi.contains);
   }).toList();
@@ -139,18 +179,51 @@ List<Map<String, dynamic>> filtrer(
   return out;
 }
 
-/// Numéro lisible de la version d'IA d'un combat (`aiVersion.number`), null si inconnu.
-int? numeroVersion(Map f) =>
-    ((f['aiVersion'] as Map?)?['number'] as num?)?.toInt();
+/// Version inconnue : combat sans commit publié.
+const versionInconnue = 'inconnue';
 
-/// Versions présentes dans `fights`, de la plus récente à la plus ancienne, avec leur nombre de combats.
-List<(int, int)> versionsPresentes(Iterable<Map> fights) {
-  final n = <int, int>{};
+/// Clé de la version d'IA d'un combat : le commit (`aiVersion.commit`), ou [versionInconnue]. Le numéro n'est qu'un
+/// libellé. Même règle que `versionKey` (serveur, `functions/src/fightSet.ts`).
+String cleVersion(Map f) {
+  final c = (f['aiVersion'] as Map?)?['commit'];
+  return c is String ? c : versionInconnue;
+}
+
+/// Libellé d'une version : « version N » si elle est numérotée, sinon « version » suivi du commit.
+String libelleVersion(Map? aiVersion) {
+  final n = aiVersion?['number'];
+  if (n is num) return 'version ${n.toInt()}';
+  final c = aiVersion?['commit'];
+  return c is String ? 'version $c' : 'version inconnue';
+}
+
+/// Libellé court d'une version sur un graphique : « v23 », sinon le commit.
+String libelleCourtVersion(Map? aiVersion) {
+  final n = aiVersion?['number'];
+  if (n is num) return 'v${n.toInt()}';
+  final c = aiVersion?['commit'];
+  return c is String ? c : '?';
+}
+
+/// Une version présente dans des combats : clé (commit), libellé, nombre de combats.
+typedef VersionPresente = ({String cle, String libelle, int n});
+
+/// Versions connues (commit) présentes dans `fights`, de la plus récente (premier combat le plus tardif) à la plus
+/// ancienne, avec leur nombre de combats. La version inconnue n'y figure pas.
+List<VersionPresente> versionsPresentes(Iterable<Map> fights) {
+  final n = <String, int>{};
+  final debut = <String, num>{};
+  final libelle = <String, String>{};
   for (final f in fights) {
-    final v = numeroVersion(f);
-    if (v != null) n[v] = (n[v] ?? 0) + 1;
+    final v = cleVersion(f);
+    if (v == versionInconnue) continue;
+    n[v] = (n[v] ?? 0) + 1;
+    final d = (f['date'] as num?) ?? 0;
+    if (d < (debut[v] ?? double.infinity)) debut[v] = d;
+    libelle.putIfAbsent(v, () => libelleVersion(f['aiVersion'] as Map?));
   }
-  return [for (final v in n.keys.toList()..sort((a, b) => b - a)) (v, n[v]!)];
+  final cles = n.keys.toList()..sort((a, b) => debut[b]!.compareTo(debut[a]!));
+  return [for (final v in cles) (cle: v, libelle: libelle[v]!, n: n[v]!)];
 }
 
 /// Un de nos comptes et ses poireaux (noms triés).
@@ -179,11 +252,12 @@ List<Compte> comptesDe(Iterable<Map> accounts, Iterable<Map> leeks) {
 }
 
 /// Phrase de l'état vide quand les filtres ne laissent aucun combat.
-String messageFiltreVide({required int type, int? jours, String? leek}) {
+String messageFiltreVide({required int? type, int? jours, String? leek}) {
   final de = leek == null ? '' : ' de $leek';
   final periode = jours == null ? '' : ' sur $jours jours';
   final fin = jours == null ? '' : ' Élargis la période.';
-  return 'Aucun combat ${typesCombat[type]}$de$periode.$fin';
+  final sorte = type == null ? '' : ' ${typesCombat[type]}';
+  return 'Aucun combat$sorte$de$periode.$fin';
 }
 
 /// Nos poireaux par nombre de combats, du plus joué au moins joué (à égalité, par nom). `parmi` : seuls ces
@@ -226,7 +300,7 @@ class Serie {
 }
 
 /// Carte 1 : écart (score réel − attendu, en points de %) en moyenne glissante sur `fenetre` combats, triés par date.
-/// Les combats sans talent connu sont ignorés. Avec au moins `fenetre` combats, la courbe commence au premier point
+/// Les combats sans talent connu ou au résultat inconnu sont ignorés. Avec au moins `fenetre` combats, la courbe commence au premier point
 /// où la fenêtre est pleine ; en dessous, c'est la moyenne cumulée (un indice).
 Serie ecartGlissant(
   List<Map> fights,
@@ -237,9 +311,10 @@ Serie ecartGlissant(
   final pts = <(double, double)>[];
   for (final f in fights) {
     if (!nomsDe(f).contains(leek)) continue;
-    final e = fightExpected(f), d = dateDe(f);
-    if (e == null || d == null) continue;
-    pts.add((jourDe(d), (scoreOf(f['result']) - e) * 100));
+    final e = fightExpected(f), d = dateDe(f), s = scoreOf(f['result']);
+    // Résultat inconnu : hors de l'écart, comme dans `Agg`.
+    if (e == null || d == null || s == null) continue;
+    pts.add((jourDe(d), (s - e) * 100));
   }
   final out = <Point>[];
   var sum = 0.0;
@@ -253,15 +328,16 @@ Serie ecartGlissant(
   return Serie(leek, echantillonner(out, maxPoints), pts.length);
 }
 
-/// Premier combat de chaque version d'IA (`aiVersion.number`) : abscisse et numéro, par date croissante.
-List<(int, double)> debutsVersions(List<Map> fights) {
-  final seen = <int>{};
-  final out = <(int, double)>[];
+/// Premier combat de chaque version d'IA (clé [cleVersion], version inconnue exclue) : libellé court
+/// ([libelleCourtVersion]) et abscisse, par date croissante.
+List<(String, double)> debutsVersions(List<Map> fights) {
+  final seen = <String>{};
+  final out = <(String, double)>[];
   for (final f in fights) {
-    final n = (f['aiVersion'] as Map?)?['number'];
+    final v = cleVersion(f);
     final d = dateDe(f);
-    if (n is! num || d == null || !seen.add(n.toInt())) continue;
-    out.add((n.toInt(), jourDe(d)));
+    if (v == versionInconnue || d == null || !seen.add(v)) continue;
+    out.add((libelleCourtVersion(f['aiVersion'] as Map?), jourDe(d)));
   }
   return out;
 }
@@ -287,29 +363,51 @@ Serie evolution(List<Map> fights, String leek, String champ) {
 
 /// Bilan d'une version d'IA.
 class BilanVersion {
-  BilanVersion(this.number, this.aiVersion);
-  final int number;
+  BilanVersion(this.cle, this.aiVersion, this.debut);
+
+  /// Commit de la version ([cleVersion]).
+  final String cle;
 
   /// `aiVersion` du premier combat de la version : libellé par `versionIa`.
   final Map aiVersion;
+
+  /// Date du premier combat (secondes Unix) : ordre des versions.
+  final num debut;
   final agg = Agg();
+
+  /// Numéro de la version, s'il est connu : un libellé seulement.
+  int? get number => (aiVersion['number'] as num?)?.toInt();
+  String get libelle => libelleVersion(aiVersion);
 }
 
-/// Carte 3 : V/N/D et écart au talent par version (`aiVersion.number`), les `max` plus récentes, la plus récente
-/// d'abord. La version inconnue est exclue.
+/// Les `max` versions les plus récentes (premier combat le plus tardif) d'abord. `list` est dans l'ordre d'apparition
+/// des combats (date croissante) : à date égale, la dernière apparue passe devant.
+List<T> _plusRecentes<T>(Iterable<T> list, num Function(T) debut, int max) {
+  final l = list.indexed.toList()
+    ..sort((a, b) {
+      final d = debut(b.$2).compareTo(debut(a.$2));
+      return d != 0 ? d : b.$1.compareTo(a.$1);
+    });
+  return [for (final (_, v) in l.take(max)) v];
+}
+
+/// Carte 3 : V/N/D et écart au talent par version (clé : le commit, [cleVersion]), les `max` plus récentes, la plus
+/// récente d'abord. La version inconnue est exclue.
 List<BilanVersion> bilanVersions(List<Map> fights, {int max = 10}) {
-  final by = <int, BilanVersion>{};
+  final by = <String, BilanVersion>{};
   for (final f in fights) {
-    final v = f['aiVersion'] as Map?;
-    final n = v?['number'];
-    if (n is! num) continue;
+    final v = cleVersion(f);
+    if (v == versionInconnue) continue;
     by
-        .putIfAbsent(n.toInt(), () => BilanVersion(n.toInt(), v!))
+        .putIfAbsent(
+          v,
+          () =>
+              BilanVersion(v, f['aiVersion'] as Map, (f['date'] as num?) ?? 0),
+        )
         .agg
         .add(f['result'] as String?, fightExpected(f));
   }
-  final list = by.values.toList()..sort((a, b) => b.number.compareTo(a.number));
-  return list.take(max).toList();
+  return _plusRecentes(by.values, (b) => b.debut, max);
 }
 
 /// Tranches d'écart de talent moyen (nous − eux), dans l'ordre d'affichage.
@@ -433,8 +531,18 @@ List<int> combatsAAnalyser(List<Map> fights) {
 
 /// Carte 6 : tours joués sous les PT max, recherches écourtées et coupures du jeu, pour une version.
 class Gaspillage {
-  Gaspillage(this.number);
-  final int number;
+  Gaspillage(this.cle, this.aiVersion, this.debut);
+
+  /// Commit de la version ([cleVersion]) et `aiVersion` de son premier combat.
+  final String cle;
+  final Map aiVersion;
+
+  /// Date du premier combat (secondes Unix) : ordre des versions.
+  final num debut;
+
+  /// Numéro de la version, s'il est connu : un libellé seulement.
+  int? get number => (aiVersion['number'] as num?)?.toInt();
+  String get libelle => libelleVersion(aiVersion);
   int tours = 0, toursSous = 0, combats = 0;
 
   /// Combats dont le journal a été analysé (`fightReport`) et leurs coupures, en deux sortes (`Coupures`).
@@ -477,17 +585,20 @@ Coupures? coupuresDe(Map f, [String? leek]) {
   );
 }
 
-/// Carte 6 par version (la plus récente d'abord, `max` au plus) : nos poireaux, ou seulement `leek`.
+/// Carte 6 par version (clé : le commit ; la plus récente d'abord, `max` au plus) : nos poireaux, ou seulement `leek`.
 List<Gaspillage> gaspillageParVersion(
   List<Map> fights, {
   String? leek,
   int max = 10,
 }) {
-  final by = <int, Gaspillage>{};
+  final by = <String, Gaspillage>{};
   for (final f in fights) {
-    final n = (f['aiVersion'] as Map?)?['number'];
-    if (n is! num) continue;
-    final g = by.putIfAbsent(n.toInt(), () => Gaspillage(n.toInt()));
+    final v = cleVersion(f);
+    if (v == versionInconnue) continue;
+    final g = by.putIfAbsent(
+      v,
+      () => Gaspillage(v, f['aiVersion'] as Map, (f['date'] as num?) ?? 0),
+    );
     g.combats++;
     final ind = f['indicators'] as Map?;
     for (final l in ((ind?['leeks'] as List?) ?? const []).cast<Map>()) {
@@ -506,8 +617,7 @@ List<Gaspillage> gaspillageParVersion(
       g.nonDistinguees += c.nonDistinguees;
     }
   }
-  final list = by.values.toList()..sort((a, b) => b.number.compareTo(a.number));
-  return list.take(max).toList();
+  return _plusRecentes(by.values, (g) => g.debut, max);
 }
 
 /// Usage d'un item par un poireau.
@@ -586,7 +696,7 @@ Map<String, Object?> resumePourClaude({
   required List<Map> fights,
   required String? leek,
   Set<String>? parmi,
-  required int type,
+  required int? type,
   required int? jours,
   required String Function(String key) nomItem,
 }) {
@@ -599,7 +709,7 @@ Map<String, Object?> resumePourClaude({
   return {
     'filtres': {
       'poireau': leek ?? 'tous',
-      'type': typesCombat[type],
+      'type': libelleType(type),
       'periode': jours == null ? 'tout' : '$jours jours',
     },
     'combats': fights.length,
@@ -636,7 +746,7 @@ Map<String, Object?> resumePourClaude({
     'versions': [
       for (final v in versions)
         {
-          'version': v.number,
+          'version': v.number ?? v.cle,
           'n': v.agg.n,
           'VND': [v.agg.wins, v.agg.draws, v.agg.losses],
           if (v.agg.delta != null) 'ecartPts': _r1(v.agg.delta! * 100),
@@ -664,7 +774,7 @@ Map<String, Object?> resumePourClaude({
     'gaspillage': [
       for (final g in gaspillageParVersion(fights, leek: leek))
         {
-          'version': g.number,
+          'version': g.number ?? g.cle,
           'n': g.combats,
           if (g.partSous != null) 'toursSousPtMaxPct': _r1(g.partSous! * 100),
           'combatsAnalyses': g.analyses,

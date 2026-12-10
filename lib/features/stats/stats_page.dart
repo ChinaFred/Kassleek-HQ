@@ -11,6 +11,8 @@ import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import '../combats/releve.dart';
+import '../combats/sorte.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
 import 'questions_claude.dart';
@@ -32,9 +34,17 @@ class _StatsPageState extends State<StatsPage> {
     null,
   ); // null = tout le compte choisi, ou tous nos poireaux
   final _compte = ValueNotifier<int?>(null); // null = tous les comptes
-  final _type = ValueNotifier<int>(0); // solo par défaut
+  final _type = ValueNotifier<Sorte?>(
+    null,
+  ); // null = toutes les sortes (défaut)
   final _jours = ValueNotifier<int?>(30); // null = tout
-  final _version = ValueNotifier<int?>(null); // null = toutes les versions
+  final _version = ValueNotifier<String?>(
+    null,
+  ); // commit ; null = toutes les versions
+
+  /// Relevé des combats du périmètre affiché : à l'ouverture (tous les comptes), puis à la demande. Les cartes se
+  /// mettent à jour seules par le flux des combats.
+  final _releve = Releve();
 
   /// Fil de questions à Claude en cours : gardé quand les filtres changent.
   final _questions = QuestionsStats();
@@ -65,6 +75,7 @@ class _StatsPageState extends State<StatsPage> {
   void initState() {
     super.initState();
     _ecouter();
+    _releve.lancer(const {}, 'Tous les comptes');
   }
 
   void _ecouter() {
@@ -130,6 +141,7 @@ class _StatsPageState extends State<StatsPage> {
     _type.dispose();
     _jours.dispose();
     _version.dispose();
+    _releve.dispose();
     _questions.dispose();
     super.dispose();
   }
@@ -215,31 +227,44 @@ class _StatsPageState extends State<StatsPage> {
         // Seuls nos poireaux comptent : les coéquipiers d'autres fermiers sont aussi dans `us`.
         final parmi = (compte?.poireaux ?? nos).toSet();
         // Versions proposées : celles des combats des autres filtres (période comprise).
+        final type = _type.value?.type;
         final versions = versionsPresentes(
           filtrer(
             all,
-            type: _type.value,
+            type: type,
             jours: _jours.value,
             leek: leek,
             parmi: parmi,
             now: DateTime.now(),
           ),
         );
-        final version = versions.any((v) => v.$1 == _version.value)
-            ? _version.value
-            : null;
+        final version = versions
+            .where((v) => v.cle == _version.value)
+            .firstOrNull;
         final fights = filtrer(
           all,
-          type: _type.value,
+          type: type,
           jours: _jours.value,
           leek: leek,
           parmi: parmi,
-          version: version,
+          version: version?.cle,
           now: DateTime.now(),
         );
         final base =
             leek ??
             (compte == null ? 'Tous les poireaux' : 'Compte ${compte.nom}');
+        // Relevé des comptes du périmètre affiché : celui du poireau, le compte choisi, ou tous.
+        final leekId = leek == null ? null : fiches[leek]?['id'];
+        final releve = BandeauReleve(
+          releve: _releve,
+          onActualiser: () => leekId is int
+              ? _releve.lancer({'leekId': leekId}, leek)
+              : compte != null
+              ? _releve.lancer({
+                  'farmerIds': [compte.id],
+                }, 'Compte ${compte.nom}')
+              : _releve.lancer(const {}, 'Tous les comptes'),
+        );
         return _Tableau(
           questions: _questions,
           lot: _lotApi,
@@ -249,9 +274,11 @@ class _StatsPageState extends State<StatsPage> {
           tous: nos,
           parmi: parmi,
           leek: leek,
-          scope: version == null ? base : '$base · version $version',
-          type: _type.value,
+          scope: version == null ? base : '$base · ${version.libelle}',
+          type: type,
+          version: version?.cle,
           jours: _jours.value,
+          releve: releve,
           catalog: catalog.value,
           filtres: _Filtres(
             comptes: comptes,
@@ -266,7 +293,7 @@ class _StatsPageState extends State<StatsPage> {
               _leek.value = null;
             },
             versions: versions,
-            version: version,
+            version: version?.cle,
             onType: (v) => _type.value = v,
             onJours: (v) => _jours.value = v,
             onVersion: (v) => _version.value = v,
@@ -277,7 +304,7 @@ class _StatsPageState extends State<StatsPage> {
   }
 }
 
-/// Filtres fixes : poireau (puces), type (Solo / Fermier / Équipe), période (30 j / 90 j / Tout), version d'IA.
+/// Filtres fixes : poireau (puces), sorte (Tous / Solo / Fermier / Équipe), période (30 j / 90 j / Tout), version d'IA.
 class _Filtres extends StatelessWidget {
   const _Filtres({
     required this.comptes,
@@ -299,16 +326,20 @@ class _Filtres extends StatelessWidget {
   final String? leek;
   final int? compte;
   final ValueChanged<int?> onCompte;
-  final int type;
+
+  /// Sorte de combat ; null : toutes.
+  final Sorte? type;
   final int? jours;
   final ValueChanged<String?> onLeek;
-  final ValueChanged<int> onType;
+  final ValueChanged<Sorte?> onType;
   final ValueChanged<int?> onJours;
 
-  /// Versions des combats retenus par les autres filtres (numéro, nombre de combats), la plus récente d'abord.
-  final List<(int, int)> versions;
-  final int? version;
-  final ValueChanged<int?> onVersion;
+  /// Versions des combats retenus par les autres filtres (commit, libellé, nombre de combats), la plus récente d'abord.
+  final List<VersionPresente> versions;
+
+  /// Commit de la version choisie ; null : toutes.
+  final String? version;
+  final ValueChanged<String?> onVersion;
 
   @override
   Widget build(BuildContext context) {
@@ -359,16 +390,7 @@ class _Filtres extends StatelessWidget {
           spacing: 12,
           runSpacing: 8,
           children: [
-            SegmentedButton<int>(
-              showSelectedIcon: false,
-              segments: const [
-                ButtonSegment(value: 0, label: Text('Solo')),
-                ButtonSegment(value: 1, label: Text('Fermier')),
-                ButtonSegment(value: 2, label: Text('Équipe')),
-              ],
-              selected: {type},
-              onSelectionChanged: (s) => onType(s.first),
-            ),
+            FiltreSorte(sorte: type, onChanged: onType),
             SegmentedButton<int>(
               showSelectedIcon: false,
               segments: const [
@@ -380,19 +402,21 @@ class _Filtres extends StatelessWidget {
               onSelectionChanged: (s) => onJours(s.first == 0 ? null : s.first),
             ),
             if (versions.isNotEmpty)
-              DropdownButton<int?>(
+              DropdownButton<String?>(
                 value: version,
                 hint: const Text('Toutes les versions'),
                 onChanged: onVersion,
                 items: [
-                  const DropdownMenuItem<int?>(
+                  const DropdownMenuItem<String?>(
                     value: null,
                     child: Text('Toutes les versions'),
                   ),
-                  for (final (v, n) in versions)
-                    DropdownMenuItem<int?>(
-                      value: v,
-                      child: Text('Version $v · $n combat${n > 1 ? 's' : ''}'),
+                  for (final v in versions)
+                    DropdownMenuItem<String?>(
+                      value: v.cle,
+                      child: Text(
+                        '${v.libelle[0].toUpperCase()}${v.libelle.substring(1)} · ${v.n} combat${v.n > 1 ? 's' : ''}',
+                      ),
                     ),
                 ],
               ),
@@ -430,9 +454,11 @@ class _Tableau extends StatelessWidget {
     required this.leek,
     required this.scope,
     required this.type,
+    required this.version,
     required this.jours,
     required this.catalog,
     required this.filtres,
+    required this.releve,
   });
   final QuestionsStats questions;
   final LotJournaux lot;
@@ -449,15 +475,23 @@ class _Tableau extends StatelessWidget {
 
   /// Libellé de la sélection : poireau, « Compte X » ou « Tous les poireaux ».
   final String scope;
-  final int type;
+
+  /// Type Leek Wars de la sorte choisie ; null : toutes.
+  final int? type;
+
+  /// Commit de la version choisie ; null : toutes.
+  final String? version;
   final int? jours;
   final Map<String, dynamic> catalog;
   final Widget filtres;
 
+  /// Bandeau du relevé des combats, sous les filtres.
+  final Widget releve;
+
   @override
   Widget build(BuildContext context) {
     final filtresClaude = {
-      'type': typesCombat[type]!,
+      'type': libelleType(type),
       'periode': jours == null ? 'tout' : '$jours jours',
     };
     Map<String, Object?> resume() => resumePourClaude(
@@ -487,6 +521,8 @@ class _Tableau extends StatelessWidget {
     final courant = Perimetre(
       scope: scope,
       filtres: filtresClaude,
+      kind: Sorte.values.where((s) => s.type == type).firstOrNull?.kind,
+      version: version,
       leekNames: leek != null
           ? [leek!]
           : poireauxParCombats(
@@ -573,6 +609,14 @@ class _Tableau extends StatelessWidget {
               padding: const EdgeInsets.all(16),
               children: [
                 filtres,
+                const SizedBox(height: 8),
+                Text(
+                  'Périmètre : ${libellePerimetre(scope, filtresClaude)}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                releve,
                 const SizedBox(height: 12),
                 constats,
                 const SizedBox(height: 12),
@@ -852,7 +896,16 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
             (d['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
         final docs = [...?snap.data?.docs.map((d) => d.data())]
           ..sort((a, b) => at(b).compareTo(at(a)));
-        final last = docs.firstOrNull;
+        // Périmètre complet d'un décryptage : `scope` (poireau ou compte, version) et ses filtres (sorte, période).
+        bool memePerimetre(Map d) {
+          final f = d['filters'] as Map?;
+          return f?['type'] == widget.filtres['type'] &&
+              f?['periode'] == widget.filtres['periode'];
+        }
+
+        final last = docs.where(memePerimetre).firstOrNull;
+        // Décryptage rangé pour d'autres filtres : pas affiché, l'écran propose de le redemander.
+        final autre = last == null ? docs.firstOrNull : null;
         final date = (last?['createdAt'] as Timestamp?)?.toDate().toLocal();
         final constats = constatsDe(last);
         final f = last?['filters'] as Map?;
@@ -861,6 +914,13 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
           corps = EtatErreur(
             'Lecture des décryptages impossible.',
             detail: snap.error,
+          );
+        } else if (autre != null) {
+          final fa = autre['filters'] as Map?;
+          corps = Text(
+            'Aucun constat pour ces filtres : le dernier décryptage de « ${widget.scope} » porte sur '
+            '${_combats(fa?['type'])}, ${fa?['periode'] ?? '?'}. Redemande-le pour '
+            '${_combats(widget.filtres['type'])}, ${widget.filtres['periode']}.',
           );
         } else if (last != null && constats == null) {
           corps = const Text('Ancien décryptage : relance-le.');
@@ -943,7 +1003,7 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
             ),
             if (constats != null && constats.isNotEmpty && f != null)
               Text(
-                'Sur les combats ${f['type'] ?? '?'}, ${f['periode'] ?? '?'}.',
+                'Sur ${_combats(f['type'])}, ${f['periode'] ?? '?'}.',
                 style: theme.textTheme.bodySmall,
               ),
             const SizedBox(height: 8),
@@ -954,6 +1014,10 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
     );
   }
 }
+
+/// « tous les combats », « les combats solo » : sorte d'un décryptage (`filters.type`).
+String _combats(Object? type) =>
+    type == 'tous' ? 'tous les combats' : 'les combats ${type ?? '?'}';
 
 /// Barre « Analyse des journaux : X / N » et bouton Arrêter (effet après l'appel en cours).
 class _ProgresJournaux extends StatelessWidget {

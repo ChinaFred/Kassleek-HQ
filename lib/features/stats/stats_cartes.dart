@@ -42,7 +42,6 @@ Color couleurPoireau(BuildContext context, List<String> tous, String leek) {
 String _pts(double v) =>
     '${v >= 0 ? '+' : ''}${nombre((v * 10).round() / 10)} pts';
 String _pct(double v) => '${(v * 100).round()} %';
-String _version(int n) => 'version $n';
 
 /// Fournit aux cartes l'action de l'icône d'aide de leur titre : pré-remplir une question à Claude sur la carte.
 /// Sans elle (aucun ancêtre), l'icône n'apparaît pas.
@@ -241,7 +240,7 @@ Widget _courbes(
   BuildContext context, {
   required List<(Serie, Color)> series,
   double height = 220,
-  List<(int, double)> versions = const [],
+  List<(String, double)> versions = const [],
   bool zero = false,
   String Function(double)? valeur,
 }) => _Courbes(
@@ -264,7 +263,7 @@ class _Courbes extends StatefulWidget {
   });
   final List<(Serie, Color)> series;
   final double height;
-  final List<(int, double)> versions;
+  final List<(String, double)> versions;
   final bool zero;
   final String Function(double)? valeur;
 
@@ -397,7 +396,7 @@ class _CourbesState extends State<_Courbes> {
                             style: small.copyWith(
                               color: scheme.onSurfaceVariant,
                             ),
-                            labelResolver: (_) => 'v$n',
+                            labelResolver: (_) => n,
                           ),
                         ),
                     ],
@@ -736,7 +735,7 @@ class CarteVersions extends StatelessWidget {
                             crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
-                                '${_version(v.number)} · ${v.agg.n} combats',
+                                '${v.libelle} · ${v.agg.n} combats',
                                 style: theme.textTheme.bodyMedium,
                               ),
                               if (v.agg.indice) const Pastille('indice'),
@@ -794,7 +793,7 @@ class CarteVersions extends StatelessWidget {
         ['Version', 'Combats', 'V / N / D', '% V', 'Écart', '± 95 %'],
         for (final v in list)
           [
-            _version(v.number),
+            v.libelle,
             '${v.agg.n}',
             '${v.agg.wins} / ${v.agg.draws} / ${v.agg.losses}',
             _pct(v.agg.winRate),
@@ -1091,7 +1090,7 @@ class CarteGaspillage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${_version(g.number)} · ${g.partSous == null ? 'PT inconnus' : '${_pct(g.partSous!)} des tours sous les PT max'}',
+                    '${g.libelle} · ${g.partSous == null ? 'PT inconnus' : '${_pct(g.partSous!)} des tours sous les PT max'}',
                     style: theme.textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 4),
@@ -1149,7 +1148,7 @@ class CarteGaspillage extends StatelessWidget {
         ],
         for (final g in list)
           [
-            _version(g.number),
+            g.libelle,
             '${g.combats}',
             g.partSous == null ? '?' : _pct(g.partSous!),
             '${g.analyses}',

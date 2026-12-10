@@ -314,50 +314,161 @@ class _AccountTile extends StatelessWidget {
                 ],
               ),
             ),
-          for (final l in leeks)
-            ListTile(
-              leading: LeekAvatar(
-                level: l['level'] as int?,
-                skin: l['skin'],
-                size: 40,
-              ),
-              title: Text(
-                l['name'] as String,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Text('Niv. ${l['level']}'),
-                    TalentPastille(l['talent']),
-                    Text(
-                      '${(l['weapons'] as List).length} arme(s), ${(l['chips'] as List).length} puce(s)',
-                    ),
-                    if (((l['capital'] as num?) ?? 0) > 0)
-                      CapitalPastille(l['capital']),
-                  ],
-                ),
-              ),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => PoireauPage(leekId: l['id'] as int),
-                ),
-              ),
+          _BilansRecents(
+            farmerId: account['farmerId'] as int,
+            poireaux: leeks.length,
+            builder: (bilans, erreur) => Column(
+              children: [
+                for (final l in leeks)
+                  _poireau(context, l, bilans?[l['name']], erreur),
+              ],
             ),
+          ),
           _Inventaire(account: account),
         ],
       ),
     );
   }
 
+  /// Ligne d'un poireau : niveau, talent, bilan de ses derniers combats (`b`, null pendant la lecture), capital libre.
+  Widget _poireau(
+    BuildContext context,
+    Map<String, dynamic> l,
+    _Vnd? b,
+    bool erreur,
+  ) => ListTile(
+    leading: LeekAvatar(level: l['level'] as int?, skin: l['skin'], size: 40),
+    title: Text(
+      l['name'] as String,
+      style: const TextStyle(fontWeight: FontWeight.w600),
+    ),
+    subtitle: Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text('Niv. ${l['level']}'),
+          TalentPastille(l['talent']),
+          if (erreur)
+            Text(
+              'Derniers combats illisibles',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            )
+          else if (b != null && b.n > 0)
+            PastillesVND(
+              wins: b.wins,
+              draws: b.draws,
+              losses: b.losses,
+              legende: b.n == _derniers
+                  ? '$_derniers derniers combats'
+                  : b.n == 1
+                  ? 'Dernier combat'
+                  : '${b.n} derniers combats',
+            )
+          else if (b != null)
+            Text(
+              'Aucun combat récent',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+          if (((l['capital'] as num?) ?? 0) > 0) CapitalPastille(l['capital']),
+        ],
+      ),
+    ),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PoireauPage(leekId: l['id'] as int)),
+    ),
+  );
+
   static String _fmt(DateTime d) =>
       '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} à ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+}
+
+/// Combats récents comptés par poireau sur la carte d'un compte.
+const _derniers = 20;
+
+/// Bilan des derniers combats d'un poireau : combats retenus (`n`, au plus [_derniers]) et leurs V / N / D.
+typedef _Vnd = ({int n, int wins, int draws, int losses});
+
+/// Bilan des [_derniers] combats terminés (hors combats de test) de chacun des poireaux nommés dans `fights`, lus du
+/// plus récent au plus ancien, toutes sortes confondues. Un résultat inconnu occupe sa place parmi les combats, mais
+/// n'est compté ni en victoire, ni en nul, ni en défaite.
+Map<String, _Vnd> _bilans(Iterable<Map> fights) {
+  final out = <String, _Vnd>{};
+  for (final f in fights) {
+    if (f['status'] != 'done' || f['context'] == 0) continue;
+    final r = f['result'];
+    for (final name in ((f['usNames'] as List?) ?? const []).toSet()) {
+      final b = out['$name'] ?? (n: 0, wins: 0, draws: 0, losses: 0);
+      if (b.n >= _derniers) continue;
+      out['$name'] = (
+        n: b.n + 1,
+        wins: b.wins + (r == 'win' ? 1 : 0),
+        draws: b.draws + (r == 'draw' ? 1 : 0),
+        losses: b.losses + (r == 'loss' ? 1 : 0),
+      );
+    }
+  }
+  return out;
+}
+
+/// Lit les derniers combats d'un compte, une requête pour tous ses poireaux : les [_derniers] × `poireaux` plus récents
+/// (index `ownerUid`, `farmerId`, `date`), regroupés par poireau ([_bilans]). Un poireau peu actif peut en avoir moins
+/// que [_derniers] dans cette fenêtre : la légende dit alors combien. `builder` reçoit null pendant la lecture.
+class _BilansRecents extends StatefulWidget {
+  const _BilansRecents({
+    required this.farmerId,
+    required this.poireaux,
+    required this.builder,
+  });
+  final int farmerId;
+  final int poireaux;
+  final Widget Function(Map<String, _Vnd>? bilans, bool erreur) builder;
+
+  @override
+  State<_BilansRecents> createState() => _BilansRecentsState();
+}
+
+class _BilansRecentsState extends State<_BilansRecents> {
+  late Stream<QuerySnapshot<Map<String, dynamic>>> _flux = _ouvrir();
+
+  // Flux gardé d'une construction à l'autre : pas de nouvelle lecture quand la carte se reconstruit.
+  Stream<QuerySnapshot<Map<String, dynamic>>> _ouvrir() =>
+      mine('fights')
+          .where('farmerId', isEqualTo: widget.farmerId)
+          .orderBy('date', descending: true)
+          .limit(_derniers * widget.poireaux.clamp(1, 10))
+          .snapshots();
+
+  @override
+  void didUpdateWidget(_BilansRecents old) {
+    super.didUpdateWidget(old);
+    if (old.farmerId != widget.farmerId || old.poireaux != widget.poireaux) {
+      _flux = _ouvrir();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: _flux,
+    builder: (context, snap) {
+      if (snap.hasError) {
+        debugPrint(
+          'Derniers combats du compte ${widget.farmerId} illisibles : ${snap.error}',
+        );
+        return widget.builder(null, true);
+      }
+      return widget.builder(
+        snap.hasData ? _bilans(snap.data!.docs.map((d) => d.data())) : null,
+        false,
+      );
+    },
+  );
 }
 
 /// Inventaire du compte : armes et puces non équipées, avec quantité et niveau requis.

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/access.dart';
 import '../../core/etats.dart';
 import '../../core/items.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../../core/versions.dart';
@@ -225,7 +226,6 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
   Widget _bilan(BuildContext context, Map<String, dynamic> s) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final lw = LwColors.of(context);
     final o = (s['options'] as Map?) ?? {};
     final count = (s['count'] as num?)?.toInt() ?? 0;
     final played = (s['played'] as num?)?.toInt() ?? 0;
@@ -300,28 +300,10 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
             ],
             const SizedBox(height: 12),
             Text('Bilan', style: theme.textTheme.titleMedium),
-            Wrap(
-              spacing: 12,
-              children: [
-                Text(
-                  '${s['wins'] ?? 0} V',
-                  style: TextStyle(
-                    color: lw.winText,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                Text(
-                  '${s['draws'] ?? 0} N',
-                  style: TextStyle(color: lw.draw, fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  '${s['losses'] ?? 0} D',
-                  style: TextStyle(
-                    color: lw.lossText,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ],
+            PastillesVND(
+              wins: (s['wins'] as num?)?.toInt() ?? 0,
+              draws: (s['draws'] as num?)?.toInt() ?? 0,
+              losses: (s['losses'] as num?)?.toInt() ?? 0,
             ),
             Padding(
               padding: const EdgeInsets.only(top: 4),

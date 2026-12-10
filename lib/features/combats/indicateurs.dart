@@ -8,6 +8,8 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'analyse_combat_page.dart';
 import '../reglages/menu_compte.dart';
+import 'releve.dart';
+import 'sorte.dart';
 import 'versions_page.dart';
 
 /// Nombre à la française : entier sans décimale, sinon une décimale avec virgule ; « ? » s'il manque.
@@ -143,14 +145,33 @@ class _AnalysePageState extends State<_AnalysePage> {
   /// Version choisie ; null = la dernière jouée (choix du serveur).
   String? _version;
   List<Map> _versions = [];
+
+  /// Sorte de combat ; null : toutes (défaut).
+  Sorte? _sorte;
   Map? _result;
   Object? _error;
   bool _loading = false;
 
+  /// Relevé des combats du compte, fait avant l'analyse (qui part alors avec `skipSync`).
+  final _releve = Releve();
+
   @override
   void initState() {
     super.initState();
-    _run();
+    _relever();
+  }
+
+  @override
+  void dispose() {
+    _releve.dispose();
+    super.dispose();
+  }
+
+  /// Relève les combats puis analyse : au premier passage, ou si le relevé a rangé des combats.
+  Future<void> _relever() async {
+    final b = await _releve.lancer({'leekId': widget.leekId});
+    if (!mounted) return;
+    if (_result == null || b.updated > 0) await _run();
   }
 
   Future<void> _run() async {
@@ -161,7 +182,9 @@ class _AnalysePageState extends State<_AnalysePage> {
     try {
       final res = await callServer('analyzeFights', {
         'leekId': widget.leekId,
+        'skipSync': true,
         if (_version != null) 'version': _version,
+        if (_sorte != null) 'kind': _sorte!.kind,
       }, const Duration(minutes: 5));
       if (!mounted) return;
       final r = Map<String, dynamic>.from(res as Map);
@@ -183,6 +206,10 @@ class _AnalysePageState extends State<_AnalysePage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sorte = _sorte == null
+        ? 'toutes sortes de combat'
+        : 'combats ${_sorte!.libelle.toLowerCase()}';
     return Scaffold(
       appBar: AppBar(
         title: Text('Bilan de ${widget.leekName}'),
@@ -197,9 +224,32 @@ class _AnalysePageState extends State<_AnalysePage> {
             children: [
               Text(
                 'Les 50 derniers combats d\'une version, comparés entre victoires et défaites.',
-                style: Theme.of(context).textTheme.bodyMedium,
+                style: theme.textTheme.bodyMedium,
               ),
-              if (_result != null) Rattrapage(_result!['catchUp']),
+              BandeauReleve(releve: _releve, onActualiser: _relever),
+              const SizedBox(height: 8),
+              ListenableBuilder(
+                listenable: _releve,
+                builder: (context, _) => FiltreSorte(
+                  sorte: _sorte,
+                  onChanged: _loading || _releve.enCours
+                      ? null
+                      : (v) {
+                          if (v == _sorte) return;
+                          // Les versions jouées dépendent de la sorte : la dernière est reprise.
+                          _sorte = v;
+                          _version = null;
+                          _run();
+                        },
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Périmètre : $sorte${_result == null ? '' : ' · ${_result!['versionLabel']}'}.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
               const SizedBox(height: 8),
               if (_versions.isNotEmpty)
                 DropdownButton<String>(
@@ -225,12 +275,14 @@ class _AnalysePageState extends State<_AnalysePage> {
                 ),
               const SizedBox(height: 8),
               if (_loading)
-                const EtatChargement(
-                  message: 'Récupération des derniers combats sur Leek Wars, puis analyse : une à deux minutes au plus.',
-                )
+                const EtatChargement(message: 'Analyse des combats…')
               else if (_error != null)
                 EtatErreur('Analyse impossible.', detail: _error, onRetry: _run)
-              else if (_result != null) ...[
+              else if (_result == null)
+                const EtatChargement(
+                  message: 'Relevé des combats sur Leek Wars, puis analyse.',
+                )
+              else ...[
                 AgregatCarte(_result!),
                 const SizedBox(height: 8),
                 Align(
@@ -286,11 +338,12 @@ List<String> constats(Map r) {
       ? 'sur $n combats seulement, à prendre avec prudence'
       : 'sur $n combats';
 
-  final total = (r['total'] as num?)?.toInt() ?? 0;
   final win = (r['win'] as num?)?.toInt() ?? 0;
+  final draw = (r['draw'] as num?)?.toInt() ?? 0;
+  final loss = (r['loss'] as num?)?.toInt() ?? 0;
+  // Résultat inconnu : hors du pourcentage, comme dans le décompte du serveur.
+  final total = win + draw + loss;
   if (total > 0) {
-    final draw = (r['draw'] as num?)?.toInt() ?? 0;
-    final loss = (r['loss'] as num?)?.toInt() ?? 0;
     out.add(
       '${(100 * win / total).round()} % de victoires sur $total combats'
       '${draw > 0 ? ' ($win victoires, $draw nul${draw > 1 ? 's' : ''}, $loss défaites)' : ''}.',
@@ -371,6 +424,7 @@ class AgregatCarte extends StatelessWidget {
     final theme = Theme.of(context);
     final lw = LwColors.of(context);
     final total = (r['total'] as num?)?.toInt() ?? 0;
+    final unknown = (r['unknown'] as num?)?.toInt() ?? 0;
     final wins = (r['wins'] as Map?) ?? const {};
     final losses = (r['losses'] as Map?) ?? const {};
     final draws = (r['draws'] as Map?) ?? const {};
@@ -412,7 +466,8 @@ class AgregatCarte extends StatelessWidget {
             Text('${r['versionLabel']}', style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              '$total combats : ${r['win']} victoires, ${r['draw']} nuls, ${r['loss']} défaites.',
+              '$total combats : ${r['win']} victoires, ${r['draw']} nuls, ${r['loss']} défaites'
+              '${unknown > 0 ? ', $unknown au résultat inconnu' : ''}.',
               style: theme.textTheme.bodyLarge,
             ),
             const SizedBox(height: 12),
@@ -457,43 +512,6 @@ class AgregatCarte extends StatelessWidget {
               style: theme.textTheme.bodySmall,
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Texte du rattrapage fait avant une analyse (`catchUp` rendu par le serveur) : combats récents rangés, reste, erreur.
-String? texteRattrapage(Object? catchUp) {
-  if (catchUp is! Map) return null;
-  final n = (catchUp['archived'] as num?)?.toInt() ?? 0;
-  final parts = <String>[
-    n == 0
-        ? 'Aucun nouveau combat à récupérer sur Leek Wars.'
-        : '$n nouveau${n > 1 ? 'x' : ''} combat${n > 1 ? 's' : ''} récupéré${n > 1 ? 's' : ''} sur Leek Wars avant l\'analyse.',
-    if (catchUp['pending'] == true) 'D\'autres restent à récupérer : relance l\'analyse dans quelques minutes.',
-  ];
-  return parts.join(' ');
-}
-
-/// Ligne sous le titre d'une analyse : ce que le rattrapage a rangé, ou pourquoi il a échoué.
-class Rattrapage extends StatelessWidget {
-  const Rattrapage(this.catchUp, {super.key});
-  final Object? catchUp;
-
-  @override
-  Widget build(BuildContext context) {
-    final texte = texteRattrapage(catchUp);
-    if (texte == null) return const SizedBox.shrink();
-    final error = catchUp is Map ? (catchUp as Map)['error'] as String? : null;
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
-      child: Text(
-        error == null ? texte : '$texte $error',
-        style: TextStyle(
-          color: error == null
-              ? Theme.of(context).colorScheme.outline
-              : Theme.of(context).colorScheme.error,
         ),
       ),
     );

@@ -7,7 +7,7 @@ import '../../core/etats.dart';
 import '../../core/server.dart';
 import '../reglages/menu_compte.dart';
 import 'analyse_combat_page.dart' show entier;
-import 'indicateurs.dart' show Rattrapage;
+import 'releve.dart';
 import 'revue.dart';
 
 /// En dessous, une version n'a pas assez de combats pour qu'on la juge.
@@ -72,7 +72,7 @@ String? verdictComparaison(Map v, Map? prev) {
 }
 
 /// Page « Évolution des versions » d'un poireau depuis la reprise : verdict de la dernière version, courbe du talent avec
-/// les périodes de chaque version, bilan par version (solo, équipe), revue par Claude de la dernière version.
+/// les périodes de chaque version, bilan par version (solo, fermier, équipe), revue par Claude de la dernière version.
 class VersionsPage extends StatefulWidget {
   const VersionsPage({super.key, this.leekId});
   final int? leekId;
@@ -85,15 +85,44 @@ class _VersionsPageState extends State<VersionsPage> {
   int? _leekId;
   List<Map> _leeks = [];
   Map? _history;
-  Object? _catchUp;
   Object? _error;
   bool _loading = true;
+
+  /// Relevé des combats du compte du poireau, fait avant la lecture (qui part alors avec `skipSync`).
+  final _releve = Releve();
 
   @override
   void initState() {
     super.initState();
-    _leekId = widget.leekId;
-    _load();
+    _choisir(widget.leekId);
+  }
+
+  @override
+  void dispose() {
+    _releve.dispose();
+    super.dispose();
+  }
+
+  /// Poireau choisi : relève ses combats, puis lit l'évolution. Sans poireau : liste des poireaux, puis le premier.
+  Future<void> _choisir(int? leekId) async {
+    setState(() {
+      _leekId = leekId;
+      _loading = true;
+      _error = null;
+    });
+    if (leekId != null) {
+      await _releve.lancer({'leekId': leekId});
+      if (!mounted || _leekId != leekId) return;
+    }
+    await _load();
+  }
+
+  /// « Actualiser » : relève les combats, et relit l'évolution si des combats ont été rangés.
+  Future<void> _actualiser() async {
+    final id = _leekId;
+    if (id == null) return;
+    final b = await _releve.lancer({'leekId': id});
+    if (mounted && _leekId == id && b.updated > 0) await _load();
   }
 
   Future<void> _load() async {
@@ -105,6 +134,7 @@ class _VersionsPageState extends State<VersionsPage> {
       final r = Map<String, dynamic>.from(
         await callServer('versionHistory', {
           'leekId': _leekId ?? 0,
+          'skipSync': true,
         }, const Duration(minutes: 2)) as Map,
       );
       if (!mounted) return;
@@ -112,13 +142,11 @@ class _VersionsPageState extends State<VersionsPage> {
         ..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
       if (r['history'] == null && _leekId == null && leeks.isNotEmpty) {
         _leeks = leeks;
-        _leekId = leeks.first['id'] as int;
-        return await _load();
+        return await _choisir(leeks.first['id'] as int);
       }
       setState(() {
         _leeks = leeks;
         _history = r['history'] as Map?;
-        _catchUp = r['catchUp'];
         _loading = false;
       });
     } catch (e) {
@@ -157,19 +185,14 @@ class _VersionsPageState extends State<VersionsPage> {
                         selected: l['id'] == _leekId,
                         onSelected: _loading
                             ? null
-                            : (_) {
-                                _leekId = l['id'] as int;
-                                _load();
-                              },
+                            : (_) => _choisir(l['id'] as int),
                       ),
                   ],
                 ),
-              if (!_loading && _error == null) Rattrapage(_catchUp),
+              BandeauReleve(releve: _releve, onActualiser: _actualiser),
               const SizedBox(height: 12),
               if (_loading)
-                const EtatChargement(
-                  message: 'Récupération des derniers combats, puis lecture…',
-                )
+                const EtatChargement(message: 'Lecture des combats…')
               else if (_error != null)
                 EtatErreur(
                   'Évolution illisible.',
@@ -282,6 +305,7 @@ class _VersionCarte extends StatelessWidget {
               Text('${v['title']}', style: theme.textTheme.bodyMedium),
             ],
             ligne('Solo', v['solo'] as Map?),
+            ligne('Fermier', v['fermier'] as Map?),
             ligne('En équipe', v['equipe'] as Map?),
             if (comparaison != null)
               Padding(

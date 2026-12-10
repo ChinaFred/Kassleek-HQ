@@ -129,13 +129,11 @@ List<String> questionsSuggerees({
     final avant = versions.length > 1 ? versions[1] : null;
     if (avant?.agg.delta != null && v.agg.delta! < avant!.agg.delta!) {
       out.add(
-        'La version ${v.number} fait ${_nombre(d)} pts contre ${_nombre(avant.agg.delta! * 100)} pour la '
-        'version ${avant.number} : pourquoi ?',
+        'La ${v.libelle} fait ${_nombre(d)} pts contre ${_nombre(avant.agg.delta! * 100)} pour la '
+        '${avant.libelle} : pourquoi ?',
       );
     } else if (avant == null && d < 0) {
-      out.add(
-        'La version ${v.number} est à ${_nombre(d)} pts du talent : pourquoi ?',
-      );
+      out.add('La ${v.libelle} est à ${_nombre(d)} pts du talent : pourquoi ?');
     }
   }
   final def = partsDefaites(fights);

@@ -13,6 +13,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'indicateurs.dart';
+import 'releve.dart';
 import 'test_series_page.dart';
 import 'test_sheet.dart';
 import 'versions_page.dart';
@@ -50,7 +51,24 @@ class _CombatsPageState extends State<CombatsPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _releve.dispose();
     super.dispose();
+  }
+
+  /// Relevé à la demande (« Actualiser ») : tous les comptes, historique compris.
+  final _releve = Releve();
+
+  /// « Actualiser » : relève les combats de tous les comptes, puis dit ce qui a changé ; s'il reste des combats en
+  /// cours, la mise à jour des combats en attente reprend.
+  Future<void> _actualiser() async {
+    final b = await _releve.lancer();
+    if (!mounted) return;
+    _snack(
+      b.error == null
+          ? texteReleve(b, enCours: false)
+          : 'Relevé des combats : ${b.error}',
+    );
+    if (b.running > 0) _refresh();
   }
 
   void _snack(String m) {
@@ -193,10 +211,15 @@ class _CombatsPageState extends State<CombatsPage> {
       appBar: AppBar(
         title: const Text('Combats'),
         actions: [
-          IconButton(
-            tooltip: 'Actualiser',
-            icon: const Icon(HqIcons.actualiser),
-            onPressed: _refresh,
+          ListenableBuilder(
+            listenable: _releve,
+            builder: (_, _) => IconButton(
+              tooltip: _releve.enCours
+                  ? 'Relevé des combats en cours'
+                  : 'Actualiser',
+              icon: IconeReleve(tourne: _releve.enCours),
+              onPressed: _releve.enCours ? null : _actualiser,
+            ),
           ),
           IconButton(
             tooltip: 'Évolution des versions',

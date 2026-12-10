@@ -34,7 +34,8 @@ Map<String, dynamic> combat(
   'them': [
     {'talent': them},
   ],
-  if (version != null) 'aiVersion': {'number': version},
+  // Clé de version : le commit ; le numéro n'est qu'un libellé.
+  if (version != null) 'aiVersion': {'number': version, 'commit': 'c$version'},
   'indicators': ?indicators,
 };
 

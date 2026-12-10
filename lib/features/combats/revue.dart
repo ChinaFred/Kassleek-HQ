@@ -9,6 +9,7 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../reglages/cle_claude_dialog.dart';
+import 'releve.dart';
 
 /// Revue par Claude des 50 derniers combats d'une version (J12) : bouton qui lance `reviewFights`, puis la dernière
 /// revue rangée pour ce poireau et cette version (verdict, au plus 3 failles, ticket à ouvrir dans le dépôt d'IA).
@@ -31,6 +32,15 @@ class _RevueCombatsState extends State<RevueCombats> {
   bool _busy = false;
   final _opening = <String>{};
 
+  /// Relevé des combats fait après la confirmation, avant l'appel à Claude.
+  final _releve = Releve();
+
+  @override
+  void dispose() {
+    _releve.dispose();
+    super.dispose();
+  }
+
   Future<void> _review() async {
     final ok = await confirmerAppelClaude(
       context,
@@ -45,9 +55,13 @@ class _RevueCombatsState extends State<RevueCombats> {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _busy = true);
     try {
+      // Derniers combats relevés d'abord ; un échec est affiché par le bandeau, la revue porte alors sur ceux rangés.
+      await _releve.lancer({'leekId': widget.leekId});
+      if (!mounted) return;
       await callServer('reviewFights', {
         'leekId': widget.leekId,
         'version': widget.version,
+        'skipSync': true,
       }, const Duration(minutes: 9));
     } on ServerException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
@@ -109,15 +123,23 @@ class _RevueCombatsState extends State<RevueCombats> {
                 style: theme.textTheme.titleMedium,
               ),
             ),
-            FilledButton.tonalIcon(
-              icon: const Icon(HqIcons.claude),
-              label: Text(
-                _busy ? 'Revue en cours…' : 'Lancer la revue par Claude',
+            ListenableBuilder(
+              listenable: _releve,
+              builder: (_, _) => FilledButton.tonalIcon(
+                icon: const Icon(HqIcons.claude),
+                label: Text(
+                  !_busy
+                      ? 'Lancer la revue par Claude'
+                      : _releve.enCours
+                      ? 'Relevé des combats…'
+                      : 'Revue en cours…',
+                ),
+                onPressed: _busy ? null : _review,
               ),
-              onPressed: _busy ? null : _review,
             ),
           ],
         ),
+        BandeauReleve(releve: _releve),
         if (_busy)
           const Padding(
             padding: EdgeInsets.only(top: 8),

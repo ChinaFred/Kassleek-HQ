@@ -74,3 +74,52 @@ class CapitalPastille extends StatelessWidget {
     );
   }
 }
+
+/// Bilan en trois pastilles « 12 V », « 1 N », « 7 D » (vert, neutre, rouge ; lettres toujours écrites), suivies d'une
+/// légende facultative (« 20 derniers combats »). Un nombre inconnu s'écrit « ? ». Les lecteurs d'écran entendent une
+/// phrase complète (« 12 victoires, 1 nul, 7 défaites »).
+class PastillesVND extends StatelessWidget {
+  const PastillesVND({
+    super.key,
+    required this.wins,
+    required this.draws,
+    required this.losses,
+    this.legende,
+  });
+  final int? wins, draws, losses;
+  final String? legende;
+
+  @override
+  Widget build(BuildContext context) {
+    final lw = LwColors.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    String n(int? v) => v == null ? '?' : '$v';
+    String mot(int? v, String un, String plusieurs) =>
+        '${n(v)} ${v != null && v > 1 ? plusieurs : un}';
+    final phrase = [
+      mot(wins, 'victoire', 'victoires'),
+      mot(draws, 'nul', 'nuls'),
+      mot(losses, 'défaite', 'défaites'),
+    ].join(', ');
+    return Semantics(
+      label: legende == null ? phrase : '$legende : $phrase',
+      excludeSemantics: true,
+      child: Wrap(
+        spacing: 4,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Pastille('${n(wins)} V', color: lw.winText),
+          Pastille('${n(draws)} N', color: lw.draw),
+          Pastille('${n(losses)} D', color: lw.lossText),
+          if (legende != null)
+            Text(
+              legende!,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
+}

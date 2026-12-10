@@ -29,16 +29,24 @@ class Perimetre {
   const Perimetre({
     required this.scope,
     required this.filtres,
+    required this.kind,
+    required this.version,
     required this.leekNames,
     required this.resume,
     required this.vide,
   });
 
-  /// Poireau, « Compte X » ou « Tous les poireaux ».
+  /// Poireau, « Compte X » ou « Tous les poireaux », suivi de la version choisie.
   final String scope;
 
-  /// `type` (solo, fermier, équipe) et `periode` (« 30 jours », « tout »).
+  /// `type` (tous, solo, fermier, équipe) et `periode` (« 30 jours », « tout »).
   final Map<String, String> filtres;
+
+  /// Sorte de combat envoyée au serveur (`solo`, `farmer`, `team`) ; null : toutes.
+  final String? kind;
+
+  /// Commit de la version d'IA envoyé au serveur ; null : toutes.
+  final String? version;
 
   /// Nos poireaux du périmètre envoyés au serveur ([maxPoireauxFil] au plus).
   final List<String> leekNames;
@@ -51,6 +59,8 @@ class Perimetre {
 
   bool meme(Perimetre o) =>
       scope == o.scope &&
+      kind == o.kind &&
+      version == o.version &&
       filtres['type'] == o.filtres['type'] &&
       filtres['periode'] == o.filtres['periode'];
 }
@@ -109,6 +119,8 @@ class QuestionsStats extends ChangeNotifier {
         else ...{
           'scope': p.scope,
           'filtres': p.filtres,
+          'kind': ?p.kind,
+          'version': ?p.version,
           'leekNames': p.leekNames,
           'series': p.resume(),
         },

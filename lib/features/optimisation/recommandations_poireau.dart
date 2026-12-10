@@ -10,6 +10,7 @@ import '../../core/items.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
+import '../combats/releve.dart';
 import '../equipe/achat.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
@@ -30,7 +31,17 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
   final _busy = ValueNotifier(false);
   int _essai = 0;
 
+  /// Relevé des combats fait après la confirmation, avant l'appel à Claude.
+  final _releve = Releve();
+
   int get _leekId => widget.leek['id'] as int;
+
+  @override
+  void dispose() {
+    _releve.dispose();
+    _busy.dispose();
+    super.dispose();
+  }
 
   Future<void> _ask() async {
     final ok = await confirmerAppelClaude(
@@ -46,8 +57,12 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
     final messenger = ScaffoldMessenger.of(context);
     _busy.value = true;
     try {
+      // Derniers combats relevés d'abord ; un échec est affiché par le bandeau, les conseils portent alors sur ceux rangés.
+      await _releve.lancer({'leekId': _leekId});
+      if (!mounted) return;
       final r = await callServer('adviseLeek', {
         'leekId': _leekId,
+        'skipSync': true,
       }, const Duration(minutes: 5));
       final rejected = (r['rejected'] as List?)?.length ?? 0;
       if (rejected > 0) {
@@ -62,7 +77,7 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
     } on ServerException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
-      _busy.value = false;
+      if (mounted) _busy.value = false;
     }
   }
 
@@ -70,11 +85,11 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
   Widget build(BuildContext context) {
     final bouton = Align(
       alignment: Alignment.centerLeft,
-      child: ValueListenableBuilder(
-        valueListenable: _busy,
-        builder: (_, busy, _) => FilledButton.tonalIcon(
-          onPressed: busy ? null : _ask,
-          icon: busy
+      child: ListenableBuilder(
+        listenable: Listenable.merge([_busy, _releve]),
+        builder: (_, _) => FilledButton.tonalIcon(
+          onPressed: _busy.value ? null : _ask,
+          icon: _busy.value
               ? const SizedBox(
                   width: 16,
                   height: 16,
@@ -82,9 +97,11 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
                 )
               : const Icon(HqIcons.claude),
           label: Text(
-            busy
-                ? 'Claude réfléchit…'
-                : 'Demander des recommandations à Claude',
+            !_busy.value
+                ? 'Demander des recommandations à Claude'
+                : _releve.enCours
+                ? 'Relevé des combats…'
+                : 'Claude réfléchit…',
           ),
         ),
       ),
@@ -115,6 +132,7 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
                 ),
               ),
             bouton,
+            BandeauReleve(releve: _releve),
             if (fils.isNotEmpty)
               _Fil(
                 key: ValueKey(fils.first.id),

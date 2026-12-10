@@ -597,12 +597,7 @@ class _Entete extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = leek;
     final scheme = Theme.of(context).colorScheme;
-    final lw = LwColors.of(context);
-    Widget count(Object? n, String letter, Color color) => Text(
-      '${n ?? '?'} $letter',
-      style: TextStyle(color: color, fontWeight: FontWeight.bold),
-    );
-    final dot = Text(' · ', style: TextStyle(color: scheme.onSurfaceVariant));
+    int? n(Object? v) => (v as num?)?.toInt();
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -640,15 +635,11 @@ class _Entete extends StatelessWidget {
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   TalentPastille(l['talent']),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      count(l['victories'], 'V', lw.winText),
-                      dot,
-                      count(l['draws'], 'N', lw.draw),
-                      dot,
-                      count(l['defeats'], 'D', lw.lossText),
-                    ],
+                  PastillesVND(
+                    wins: n(l['victories']),
+                    draws: n(l['draws']),
+                    losses: n(l['defeats']),
+                    legende: 'Depuis toujours',
                   ),
                 ],
               ),

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kassleek_hq/features/stats/stats.dart';
@@ -75,6 +76,44 @@ void main() {
     });
   });
 
+  group(
+    'décompte V/N/D et écart au talent (fixture partagée avec le serveur)',
+    () {
+      final Map fixture = jsonDecode(
+        File('functions/test/fixtures/tally-cases.json').readAsStringSync(),
+      );
+      for (final c in (fixture['cas'] as List).cast<Map>()) {
+        test('${c['cas']}', () {
+          final a = Agg();
+          for (final f in (c['combats'] as List).cast<Map>()) {
+            a.add(f['result'] as String?, fightExpected(f));
+          }
+          final e = c['attendu'] as Map;
+          expect(
+            [a.wins, a.draws, a.losses, a.unknown, a.rated],
+            [e['wins'], e['draws'], e['losses'], e['unknown'], e['rated']],
+          );
+          expect(a.n, e['wins'] + e['draws'] + e['losses']);
+          expect(a.scoreTotal, closeTo((e['score'] as num).toDouble(), 1e-4));
+          expect(
+            a.expectedTotal,
+            closeTo((e['expected'] as num).toDouble(), 1e-4),
+          );
+        });
+      }
+    },
+  );
+
+  test('résultat inconnu : hors de l\'écart glissant', () {
+    final f = [
+      for (var i = 0; i < 3; i++) combat('win', jour: i),
+      {...combat('win', jour: 3), 'result': null},
+    ];
+    final s = ecartGlissant(f, 'A');
+    expect(s.n, 3);
+    expect(s.points.last.y, closeTo(50, 1e-9));
+  });
+
   test('score attendu : talents égaux = 0,5 ; +400 de talent ≈ 0,91', () {
     expect(expectedScore(500, 500), closeTo(0.5, 1e-9));
     expect(expectedScore(900, 500), closeTo(0.909, 1e-3));
@@ -92,14 +131,12 @@ void main() {
         a.delta,
         closeTo(((1 + 0.5) - (expectedScore(500, 900) + 0.5)) / 2, 1e-9),
       );
-      expect(a.ic95, isNotNull);
       expect(a.indice, isTrue);
-      expect((Agg()..add('win', 0.5)).ic95, isNull); // un seul combat
-      // Écarts identiques : intervalle nul.
-      final b = Agg()
-        ..add('win', 0.5)
-        ..add('win', 0.5);
-      expect(b.ic95, closeTo(0, 1e-9));
+      // Marge du serveur (1,96 × √Σ e(1−e)) ramenée à un combat.
+      final e = expectedScore(500, 900);
+      expect(a.ic95, closeTo(1.96 * sqrt(e * (1 - e) + 0.25) / 2, 1e-9));
+      expect((Agg()..add('win', 0.5)).ic95, closeTo(0.98, 1e-9));
+      expect((Agg()..add('win', null)).ic95, isNull); // sans talent connu
     },
   );
 
@@ -117,6 +154,12 @@ void main() {
     expect(filtrer(all, type: 0, now: now).first['date'], all[1]['date']);
     expect(filtrer(all, type: 0, leek: 'B', now: now).length, 1);
     expect(filtrer(all, type: 1, now: now).length, 1);
+    // Tous : solo, fermier et équipe ; battle royale et test exclus.
+    expect(
+      filtrer([...all, combat('win', type: 3)], type: null, now: now).length,
+      4,
+    );
+    expect(messageFiltreVide(type: null), 'Aucun combat.');
     expect(
       messageFiltreVide(type: 0, jours: 30),
       'Aucun combat solo sur 30 jours. Élargis la période.',
@@ -166,7 +209,7 @@ void main() {
       combat('win', jour: 0, version: 1, us: 510),
       combat('win', jour: 2, version: 2, us: 520),
     ];
-    expect(debutsVersions(f).map((v) => v.$1), [1, 2]);
+    expect(debutsVersions(f).map((v) => v.$1), ['v1', 'v2']);
     final t = evolution(f, 'A', 'talent');
     expect(t.n, 3);
     expect(t.points.map((p) => p.y), [510, 520]);
@@ -174,7 +217,7 @@ void main() {
 
   test('versions : la plus récente d\'abord, inconnue exclue, 10 au plus', () {
     final f = [
-      for (var v = 1; v <= 12; v++) combat('win', version: v),
+      for (var v = 1; v <= 12; v++) combat('win', jour: v, version: v),
       combat('loss'),
     ];
     final b = bilanVersions(f);
@@ -369,19 +412,39 @@ void main() {
       1,
     );
   });
-  test('filtre par version et versions présentes', () {
-    Map<String, dynamic> f(int date, int? v) => {
+  test('versions par commit : une version sans numéro n\'est pas perdue', () {
+    Map<String, dynamic> f(int date, String? commit, [int? n]) => {
       'type': 0,
       'context': 2,
       'date': date,
+      'result': 'win',
       'usNames': ['A'],
-      'aiVersion': v == null ? null : {'number': v},
+      'aiVersion': commit == null ? null : {'commit': commit, 'number': n},
     };
-    final all = [f(1, 21), f(2, 23), f(3, 23), f(4, null)];
+    final all = [
+      f(1, 'aaa1111', 21),
+      f(2, 'bbb2222', 23),
+      f(3, 'bbb2222', 23),
+      f(4, 'ccc3333'), // version sans numéro
+      f(5, null),
+    ];
     final now = DateTime.now();
-    expect(filtrer(all, type: 0, version: 23, now: now).length, 2);
-    expect(filtrer(all, type: 0, version: 21, now: now).single['date'], 1);
-    expect(filtrer(all, type: 0, now: now).length, 4);
-    expect(versionsPresentes(all), [(23, 2), (21, 1)]);
+    expect(filtrer(all, type: 0, version: 'bbb2222', now: now).length, 2);
+    expect(
+      filtrer(all, type: 0, version: 'ccc3333', now: now).single['date'],
+      4,
+    );
+    expect(filtrer(all, type: 0, now: now).length, 5);
+    expect(versionsPresentes(all), [
+      (cle: 'ccc3333', libelle: 'version ccc3333', n: 1),
+      (cle: 'bbb2222', libelle: 'version 23', n: 2),
+      (cle: 'aaa1111', libelle: 'version 21', n: 1),
+    ]);
+    expect(bilanVersions(all).map((v) => v.libelle), [
+      'version ccc3333',
+      'version 23',
+      'version 21',
+    ]);
+    expect(gaspillageParVersion(all).first.cle, 'ccc3333');
   });
 }

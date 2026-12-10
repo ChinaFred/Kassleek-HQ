@@ -1,0 +1,92 @@
+{
+  "_doc": "Cas partagés du décompte V/N/D et de l'écart au talent : fightSet.tally (serveur) et Agg (app, lib/features/stats/stats.dart). Format décrit en tête de functions/test/fightSet.test.js.",
+  "cas": [
+    {
+      "cas": "solo, talents égaux, 3 victoires sur 4",
+      "combats": [
+        { "type": 0, "result": "win", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] },
+        { "type": 0, "result": "win", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] },
+        { "type": 0, "result": "win", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] },
+        { "type": 0, "result": "loss", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] }
+      ],
+      "attendu": { "wins": 3, "draws": 0, "losses": 1, "unknown": 0, "rated": 4, "score": 3, "expected": 2 }
+    },
+    {
+      "cas": "solo, nul avec 400 points de talent d'avance",
+      "combats": [
+        { "type": 0, "result": "draw", "us": [{ "talent": 1400 }], "them": [{ "talent": 1000 }] }
+      ],
+      "attendu": { "wins": 0, "draws": 1, "losses": 0, "unknown": 0, "rated": 1, "score": 0.5, "expected": 0.9091 }
+    },
+    {
+      "cas": "solo sans talent connu : compté en V/N/D, pas dans l'écart au talent",
+      "combats": [
+        { "type": 0, "result": "win", "us": [{ "talent": null }], "them": [{ "talent": 1000 }] },
+        { "type": 0, "result": "loss", "us": [], "them": [] }
+      ],
+      "attendu": { "wins": 1, "draws": 0, "losses": 1, "unknown": 0, "rated": 0, "score": 0, "expected": 0 }
+    },
+    {
+      "cas": "résultat null (camp non identifié) : exclu du décompte, compté à part",
+      "combats": [
+        { "type": 0, "result": null, "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] },
+        { "type": 0, "result": "win", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] }
+      ],
+      "attendu": { "wins": 1, "draws": 0, "losses": 0, "unknown": 1, "rated": 1, "score": 1, "expected": 0.5 }
+    },
+    {
+      "cas": "résultat absent : inconnu comme null",
+      "combats": [
+        { "type": 2, "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] }
+      ],
+      "attendu": { "wins": 0, "draws": 0, "losses": 0, "unknown": 1, "rated": 0, "score": 0, "expected": 0 }
+    },
+    {
+      "cas": "fermier classé : talent des fermiers, pas des poireaux",
+      "combats": [
+        {
+          "type": 1, "result": "loss", "usFarmerTalent": 1200, "themFarmerTalent": 1000,
+          "us": [{ "talent": 500 }], "them": [{ "talent": 2000 }]
+        }
+      ],
+      "attendu": { "wins": 0, "draws": 0, "losses": 1, "unknown": 0, "rated": 1, "score": 0, "expected": 0.7597 }
+    },
+    {
+      "cas": "fermier en défi (sans talent de fermier) : V/N/D seulement, jamais la moyenne des poireaux",
+      "combats": [
+        { "type": 1, "result": "win", "usFarmerTalent": null, "themFarmerTalent": null, "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] },
+        { "type": 1, "result": "draw", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] }
+      ],
+      "attendu": { "wins": 1, "draws": 1, "losses": 0, "unknown": 0, "rated": 0, "score": 0, "expected": 0 }
+    },
+    {
+      "cas": "équipe : talent moyen des poireaux de chaque camp",
+      "combats": [
+        { "type": 2, "result": "win", "us": [{ "talent": 1000 }, { "talent": 1200 }], "them": [{ "talent": 900 }, { "talent": 1100 }] }
+      ],
+      "attendu": { "wins": 1, "draws": 0, "losses": 0, "unknown": 0, "rated": 1, "score": 1, "expected": 0.6401 }
+    },
+    {
+      "cas": "équipe, un talent manquant : moyenne des talents connus",
+      "combats": [
+        { "type": 2, "result": "draw", "us": [{ "talent": 1000 }, { "talent": null }], "them": [{ "talent": 1000 }] }
+      ],
+      "attendu": { "wins": 0, "draws": 1, "losses": 0, "unknown": 0, "rated": 1, "score": 0.5, "expected": 0.5 }
+    },
+    {
+      "cas": "toutes sortes mêlées (« Tous »), avec un résultat inconnu",
+      "combats": [
+        { "type": 0, "result": "win", "us": [{ "talent": 1000 }], "them": [{ "talent": 1000 }] },
+        { "type": 1, "result": "loss", "usFarmerTalent": 1500, "themFarmerTalent": 1500, "us": [{ "talent": 100 }], "them": [{ "talent": 900 }] },
+        { "type": 2, "result": "draw", "us": [{ "talent": 800 }], "them": [{ "talent": 800 }] },
+        { "type": 0, "result": null, "us": [], "them": [] }
+      ],
+      "attendu": { "wins": 1, "draws": 1, "losses": 1, "unknown": 1, "rated": 3, "score": 1.5, "expected": 1.5 }
+    },
+    {
+      "cas": "aucun combat",
+      "combats": [],
+      "attendu": { "wins": 0, "draws": 0, "losses": 0, "unknown": 0, "rated": 0, "score": 0, "expected": 0 }
+    }
+  ]
+}

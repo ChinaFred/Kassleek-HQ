@@ -9,6 +9,7 @@ import { fightReport, isReportSummary, RawFightLogs, REPORT_VERSION, reportSumma
 import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { usageByItem } from "./gameRules";
 import { catchUpAccount } from "./archive";
+import { FIGHT_KINDS, FightKind, selectFights, versionKey } from "./fightSet";
 import { BatchStop, BUDGET_MS, DAILY_FIGHTS, LeekWarsGate, logsGoneFor, parseFightIds, reportState, reservation } from "./reportBatch";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
@@ -22,9 +23,6 @@ const RETRY_MS = 7 * 24 * 3600 * 1000;
 
 /** Délai avant de relire le journal de l'IA d'un combat après un échec (session refusée, combat purgé). */
 export const LOGS_RETRY_MS = 3600 * 1000;
-
-/** Clé de version d'IA d'un combat : commit publié, ou « inconnue » (combat lancé depuis l'app, sans publication connue). */
-const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
 
 /** Libellé d'une version : « version N (commit) » pour une publication numérotée, sinon le commit court. */
 const versionLabel = (v: any): string => {
@@ -58,14 +56,13 @@ export function safeIndicators(f: any, names: string[], costOf: CostOf): FightIn
 }
 
 /**
- * Combats d'un poireau pour une version d'IA, combats de test exclus : les 50 plus récents de `wanted`, par défaut de
- * la dernière version connue (les combats lancés depuis l'app n'ont pas de version publiée). Rend aussi les versions
- * jouées, de la plus récente à la plus ancienne. Lu par `analyzeFights` et par les recommandations (J9).
+ * Combats d'un poireau pour une version d'IA (clé : le commit), combats de test exclus (`selectFights`) : les 50 plus récents
+ * de `wanted`, par défaut de la dernière version connue (les combats lancés depuis l'app n'ont pas de version publiée), de la
+ * sorte `kind` (absente : toutes). Rend aussi les versions jouées, de la plus récente à la plus ancienne. Lu par
+ * `analyzeFights`, la revue et les recommandations (J9).
  */
-export async function versionFights(uid: string, name: string, wanted?: string) {
-  const snap = await getFirestore().collection("fights").where("ownerUid", "==", uid).where("usNames", "array-contains", name)
-    .orderBy("date", "desc").limit(SCAN).get();
-  const done = snap.docs.filter((d) => d.get("status") === "done" && d.get("context") !== 0);
+export async function versionFights(uid: string, name: string, wanted?: string, kind?: FightKind) {
+  const { fights: done } = await selectFights(uid, { leekName: name, kind, scan: SCAN });
   if (!done.length) throw new HttpsError("failed-precondition", "Aucun combat terminé pour ce poireau.");
   const versions = new Map<string, { key: string; label: string; count: number }>();
   for (const d of done) {
@@ -96,25 +93,20 @@ export const storedIndicators = (d: FirebaseFirestore.DocumentSnapshot): FightIn
   return ind?.version === INDICATORS_VERSION ? ind : null;
 };
 
-/**
- * Analyse les 50 derniers combats d'un poireau pour une version d'IA (par défaut la dernière jouée), combats de test
- * exclus. Rattrape les indicateurs manquants par `fight/get` (séquentiel, espacé par `lwGet`), les écrit, puis rend
- * l'agrégat par résultat. Pas de Claude.
- */
-export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
-  const uid = await requireMember(req);
-  const leek = await ownedDoc(`leeks/${Number(req.data?.leekId)}`, uid, "Poireau inconnu : lance une synchro.");
-  const name = String(leek.name);
-  // Combats récents du compte rangés d'abord : l'analyse porte sur les données les plus récentes.
-  const catchUp = await catchUpAccount(uid, Number(leek.farmerId));
-  const wanted = typeof req.data?.version === "string" ? req.data.version : undefined;
-  const { version, versionLabel: label, versions, picked } = await versionFights(uid, name, wanted);
+/** Sorte de combat demandée par l'app (`kind`) : solo, farmer ou team ; absente ou inconnue : toutes. */
+export const kindParam = (v: unknown): FightKind | undefined => (FIGHT_KINDS.includes(v as FightKind) ? (v as FightKind) : undefined);
 
+/**
+ * Indicateurs des combats `docs` d'un poireau : ceux rangés, sinon calculés sur le détail rangé (`fightRaw`), ou lu sur
+ * Leek Wars avec la session du compte du combat (séquentiel, espacé par `lwAuth`), puis écrits dans le combat. Un échec est
+ * noté (`indicatorsFailedAt`) et pas retenté avant RETRY_MS. Lu par l'analyse, la revue et les recommandations.
+ */
+export async function fillIndicators(uid: string, docs: FirebaseFirestore.QueryDocumentSnapshot[], name: string, farmerId: number) {
   let costOf: CostOf | null = null;
   let fetched = 0;
   let failed = 0;
-  const rows: { result: string | null; indicators: FightIndicators | null }[] = [];
-  for (const d of picked) {
+  const rows: { d: FirebaseFirestore.QueryDocumentSnapshot; result: string | null; indicators: FightIndicators | null }[] = [];
+  for (const d of docs) {
     let ind = storedIndicators(d);
     // Échec récent noté : pas de nouvel appel à leekwars.com avant RETRY_MS (évite de relire en boucle un combat purgé).
     const failedAt: number = d.get("indicatorsFailedAt")?.toMillis?.() ?? 0;
@@ -127,7 +119,7 @@ export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 3
         let f = (await loadRaw(Number(d.id)))?.fight;
         if (!f) {
           // Session du compte du combat seulement, revérifié : il doit appartenir à l'appelant.
-          const fid = Number(d.get("farmerId") ?? leek.farmerId);
+          const fid = Number(d.get("farmerId") ?? farmerId);
           await ownedDoc(`accounts/${fid}`, uid, "Compte du combat inconnu.");
           f = await lwAuth<any>(fid, "GET", `fight/get/${d.id}`, undefined, { relogin: false });
           await saveFightRaw(f, "analyse");
@@ -147,8 +139,26 @@ export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 3
           console.error(`Combat ${d.id} : échec non noté`, w?.message ?? w));
       }
     }
-    rows.push({ result: d.get("result") ?? null, indicators: ind });
+    rows.push({ d, result: d.get("result") ?? null, indicators: ind });
   }
+  return { rows, fetched, failed };
+}
+
+/**
+ * Analyse les 50 derniers combats d'un poireau pour une version d'IA (par défaut la dernière jouée) et une sorte (`kind`,
+ * absente : toutes), combats de test exclus. Relève d'abord les combats du compte (`syncFights`), sauf `skipSync: true`
+ * (l'app vient de le faire ; `catchUp` vaut alors null). Rattrape les indicateurs manquants (`fillIndicators`), puis rend
+ * l'agrégat par résultat. Pas de Claude.
+ */
+export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
+  const uid = await requireMember(req);
+  const leek = await ownedDoc(`leeks/${Number(req.data?.leekId)}`, uid, "Poireau inconnu : lance une synchro.");
+  const name = String(leek.name);
+  // Combats récents du compte rangés d'abord : l'analyse porte sur les données les plus récentes.
+  const catchUp = await catchUpAccount(uid, Number(leek.farmerId), req.data?.skipSync === true);
+  const wanted = typeof req.data?.version === "string" ? req.data.version : undefined;
+  const { version, versionLabel: label, versions, picked } = await versionFights(uid, name, wanted, kindParam(req.data?.kind));
+  const { rows, fetched, failed } = await fillIndicators(uid, picked, name, Number(leek.farmerId));
   return {
     leekName: name, version, versionLabel: label, versions, catchUp,
     fetched, failed, ...aggregate(rows, name),
@@ -156,13 +166,13 @@ export const analyzeFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 3
 });
 
 /**
- * Agrégat des indicateurs déjà rangés sur les 50 derniers combats de la dernière version connue, sans aucune lecture
- * sur leekwars.com : les combats sans indicateurs à jour sont comptés dans `noDetail` (l'éleveur lance l'analyse
- * depuis la fiche pour les rattraper). Lu par les recommandations (J9).
+ * Agrégat des indicateurs sur les 50 derniers combats de la dernière version connue d'un poireau, indicateurs manquants
+ * calculés (`fillIndicators`) ; les combats dont le détail reste illisible sont comptés dans `noDetail`. Lu par les
+ * recommandations (J9), après le relevé des combats.
  */
-export async function storedAggregate(uid: string, name: string) {
+export async function leekAggregate(uid: string, name: string, farmerId: number) {
   const { version, versionLabel: label, picked } = await versionFights(uid, name);
-  const rows = picked.map((d) => ({ result: (d.get("result") as string | undefined) ?? null, indicators: storedIndicators(d) }));
+  const { rows } = await fillIndicators(uid, picked, name, farmerId);
   // Usage réel de chaque objet du poireau (recommandations : garde du remplacement, méthode de Claude).
   const usages = usageByItem(rows.map((r) => ({ result: r.result, uses: r.indicators?.leeks?.find((l) => l.name === name)?.uses ?? null })));
   return { version, versionLabel: label, ...aggregate(rows, name), usages };

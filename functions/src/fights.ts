@@ -9,6 +9,7 @@ import { loadCostOf, safeIndicators } from "./analysis";
 import type { CostOf } from "./indicators";
 import { saveFightRaw } from "./rawStore";
 import { fightVersion, publicationsOf, Publication } from "./archive";
+import { farmerTalentsOf } from "./fightSet";
 
 
 /** Erreur lisible pour l'app : refus de Leek Wars traduit, compte sans identifiants, panne. Partagé avec les combats de test. */
@@ -173,27 +174,37 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
     id: f.id, date: f.date, type: f.type, context: f.context, winner: f.winner, duration: f.report?.duration ?? null,
     result, us: our ? side(our) : [], them: our ? side(other) : [],
     usNames: our ? side(our).map((l: any) => l.name) : [], // historique d'un poireau (requête array-contains)
+    // Combat fermier : talent des fermiers avant le combat (classé ; null en défi), base du score attendu (`fightSet.tally`).
+    ...(f.type === 1 ? farmerTalentsOf(f, our) : {}),
   };
 }
 
 /** Met à jour les combats lancés par l'appelant et pas encore terminés. */
-export const refreshFights = onCall({ timeoutSeconds: 120 }, async (req) => {
+export const refreshFights = onCall({ timeoutSeconds: 120, secrets: [ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
   // Tranche de 40 s : l'app rappelle tant qu'il reste des combats en attente (jamais de dépassement du délai).
   return refreshPending(uid, Date.now() + 40_000);
 });
 
+/** Combats en attente relus par appel, les plus anciens d'abord. */
+const PENDING_BATCH = 30;
+
 /**
- * Relève les combats lancés depuis l'app par `uid` et terminés sur Leek Wars, jusqu'à `deadline` (ms) ; rend le nombre
- * rangé et le nombre encore en attente. Appelé par l'app (refreshFights) et toutes les 10 minutes par le serveur.
+ * Relève les combats lancés depuis l'app par `uid` (ceux du compte `farmerId` seulement, s'il est donné) et terminés sur
+ * Leek Wars, les plus anciens d'abord, jusqu'à `deadline` (ms). Rend : `done` rangés, `pending` encore en attente, `listed`
+ * relus, `running` pas encore terminés. Appelé par l'app (refreshFights, syncFights) et toutes les 10 minutes par le serveur.
  */
-export async function refreshPending(uid: string, deadline: number) {
+export async function refreshPending(uid: string, deadline: number, farmerId?: number) {
   const db = getFirestore();
-  const pending = await db.collection("fights").where("ownerUid", "==", uid).where("status", "==", "pending").limit(30).get();
-  if (pending.empty) return { done: 0, pending: 0 };
+  let q: FirebaseFirestore.Query = db.collection("fights").where("ownerUid", "==", uid);
+  if (farmerId != null) q = q.where("farmerId", "==", farmerId);
+  const pending = await q.where("status", "==", "pending").orderBy("launchedAt", "asc").limit(PENDING_BATCH).get();
+  if (pending.empty) return { done: 0, pending: 0, listed: 0, running: 0, more: false };
   const mine = await db.collection("accounts").where("ownerUid", "==", uid).get();
   const ourFarmers = new Set(mine.docs.map((d) => d.get("farmerId") as number));
   let done = 0;
+  let listed = 0;
+  let running = 0;
   let costOf: CostOf | null = null;
   // Version du combat dès sa fin : la dernière publication du compte avant le combat ; l'archivage la confirme ensuite
   // par la ligne « Version : » du journal (repairVersions revoit les versions tirées d'une publication pendant 2 jours).
@@ -201,21 +212,34 @@ export async function refreshPending(uid: string, deadline: number) {
   let pubs: Publication[] | null = null;
   for (const doc of pending.docs) {
     if (Date.now() > deadline) break;
+    listed++;
     // Combat jamais terminé ou introuvable une heure après son lancement : sorti de l'attente (sinon relu sans fin).
     const launched = doc.get("launchedAt")?.toMillis?.() ?? 0;
     const expired = launched > 0 && Date.now() - launched > 3600_000;
+    const fid = Number(doc.get("farmerId"));
     try {
-      const f = await lwGet<any>(`fight/get/${doc.id}`).catch(async (e: any) => {
-        if (!expired) throw e;
-        await doc.ref.update({ status: "error", error: "Combat introuvable sur Leek Wars une heure après son lancement." });
-        return null;
-      });
+      const f = await lwGet<any>(`fight/get/${doc.id}`)
+        .catch((e: any) => {
+          // Sans session, Leek Wars refuse certains combats (409 fight_with_secret_trophy) : nouvel essai avec celle du
+          // compte du combat (un compte de l'appelant), comme l'archivage et l'analyse. Panne (5xx, réseau) : pas d'essai.
+          if (!ourFarmers.has(fid) || !/HTTP 4\d\d/.test(String(e?.message))) throw e;
+          console.warn(`Combat ${doc.id} : détail public refusé, essai avec la session du compte`, e?.message ?? e);
+          return lwAuth<any>(fid, "GET", `fight/get/${doc.id}`, undefined, { relogin: false });
+        })
+        .catch(async (e: any) => {
+          if (!expired) throw e;
+          await doc.ref.update({ status: "error", error: "Combat introuvable sur Leek Wars une heure après son lancement." });
+          return null;
+        });
       if (!f) continue;
       if (f.status !== 2 && expired) {
         await doc.ref.update({ status: "error", error: "Combat toujours pas terminé une heure après son lancement." });
         continue;
       }
-      if (f.status !== 2) continue; // 2 : combat terminé
+      if (f.status !== 2) { // 2 : combat terminé
+        running++;
+        continue;
+      }
       const summary = summarizeFight(f, ourFarmers);
       // Indicateurs (J8) calculés sur la même réponse : pas d'appel en plus. Leur échec ne bloque pas le résumé.
       let indicators = null;
@@ -246,5 +270,7 @@ export async function refreshPending(uid: string, deadline: number) {
   }
   // Combats encore en attente : ceux de cette tranche non rangés, plus ceux au-delà des 30 lus.
   const left = pending.size - done;
-  return { done, pending: left > 0 ? left : pending.size === 30 ? 1 : 0 };
+  // `more` : tranche coupée par le délai, ou d'autres combats en attente au-delà de la tranche.
+  const more = listed < pending.size || pending.size === PENDING_BATCH;
+  return { done, pending: left > 0 ? left : pending.size === PENDING_BATCH ? 1 : 0, listed, running, more };
 }

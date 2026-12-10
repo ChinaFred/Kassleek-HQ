@@ -4,7 +4,8 @@ import type Anthropic from "@anthropic-ai/sdk";
 import { requireMember, ownedDoc } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
-import { storedAggregate } from "./analysis";
+import { leekAggregate } from "./analysis";
+import { catchUpAccount } from "./archive";
 import { baseStat, COSTS } from "./capital";
 import { frenchTexts } from "./sync";
 import { AdviceType, capitalProblem, checkTarget, LeekState, obtainable, RawTarget, Target } from "./targets";
@@ -140,7 +141,7 @@ async function buildContext(uid: string, admin: boolean, leek: any, account: any
     : null;
   let combats: unknown;
   try {
-    combats = await storedAggregate(uid, String(leek.name));
+    combats = await leekAggregate(uid, String(leek.name), Number(leek.farmerId));
   } catch (e: any) {
     console.error(`Agrégat des combats de ${leek.id} indisponible`, e?.message ?? e);
     combats = { erreur: e instanceof HttpsError ? e.message : "agrégat des combats illisible" };
@@ -231,13 +232,16 @@ const recText = (r: any) => `${r.title}\nFaits. ${r.facts}\nHypothèse. ${r.hypo
 
 /**
  * Bouton « Recommandations » de la fiche : un appel facturé (poste `recommandations-poireau`) qui ouvre un fil
- * `advice/{id}`. Ses premières bulles sont les conseils (3 au plus), chacun avec sa cible vérifiée ou rejetée.
+ * `advice/{id}`. Ses premières bulles sont les conseils (3 au plus), chacun avec sa cible vérifiée ou rejetée. Combats du
+ * compte relevés d'abord (`syncFights`, sauf `skipSync: true`), indicateurs manquants calculés (`leekAggregate`).
  */
 export const adviseLeek = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
   const leekId = Number(req.data?.leekId);
   if (!Number.isInteger(leekId) || leekId <= 0) throw new HttpsError("invalid-argument", "Poireau invalide.");
   const state = await currentState(uid, leekId);
+  // Combats récents du compte relevés d'abord, sauf `skipSync: true` (l'app vient de le faire).
+  const catchUp = await catchUpAccount(uid, Number(state.leek.farmerId), req.data?.skipSync === true);
   const ctx = await buildContext(uid, req.auth?.token.admin === true, state.leek, state.account, state.catalog);
   if (ctx.json.length > MAX_CONTEXT) throw new HttpsError("invalid-argument", "Trop de données pour une recommandation.");
 
@@ -256,8 +260,9 @@ export const adviseLeek = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN
   if (ctx.capitalNote) notes.push(`Pas de conseil sur le capital : ${ctx.capitalNote}.`);
   const noDetail = (ctx.combats as any)?.noDetail;
   if (typeof noDetail === "number" && noDetail > 0) {
-    notes.push(`${noDetail} combat(s) sans détail : lance « Analyser les 50 derniers combats » pour les compter.`);
+    notes.push(`${noDetail} combat(s) au détail illisible sur Leek Wars : non comptés.`);
   }
+  if (catchUp?.error) notes.push(`Derniers combats peut-être absents : ${catchUp.error}`);
   if ((ctx.combats as any)?.erreur) notes.push(`Combats non pris en compte : ${(ctx.combats as any).erreur}`);
   const rejected: { title: string; error: string }[] = [];
   const batch = db.batch();

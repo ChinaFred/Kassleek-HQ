@@ -286,15 +286,17 @@ const METRICS: Record<string, (l: LeekIndicators, f: FightIndicators) => number 
 /**
  * Agrégat des combats d'un poireau : compte par résultat, puis médiane et moyenne de chaque indicateur, séparément
  * pour les victoires et les défaites. Chaque indicateur porte son échantillon (`n`) ; `noDetail` compte les combats
- * sans indicateurs.
+ * sans indicateurs ; `unknown` les combats au résultat inconnu (camp non identifié), hors victoires, nuls et défaites
+ * (même règle que `fightSet.tally`), mais comptés dans `total`.
  */
 export function aggregate(fights: { result: string | null; indicators?: FightIndicators | null }[], name: string) {
-  const count = { total: fights.length, win: 0, draw: 0, loss: 0, noDetail: 0, turnLimit: 0 };
+  const count = { total: fights.length, win: 0, draw: 0, loss: 0, unknown: 0, noDetail: 0, turnLimit: 0 };
   const rows: Record<"win" | "draw" | "loss", { l: LeekIndicators; f: FightIndicators }[]> = { win: [], draw: [], loss: [] };
   for (const f of fights) {
     if (f.result === "win") count.win++;
     else if (f.result === "loss") count.loss++;
-    else count.draw++;
+    else if (f.result === "draw") count.draw++;
+    else count.unknown++;
     const l = f.indicators?.leeks?.find((x) => x.name === name);
     if (!f.indicators || !l) { count.noDetail++; continue; }
     if (f.indicators.turnLimit) count.turnLimit++;

@@ -8,7 +8,7 @@
 export const STATS_MAX_INPUT = 20_000;
 
 export const STATS_SYSTEM = `Tu analyses les statistiques de combats Leek Wars d'un joueur pour l'aider à améliorer son IA.
-Tu reçois en JSON le résumé des cartes de son écran Statistiques, pour un poireau (ou tous) et un type de combat :
+Tu reçois en JSON le résumé des cartes de son écran Statistiques, pour un poireau (ou tous) et un type de combat (ou tous) :
 - progression : écart (score réel - score attendu selon le talent, formule Elo) en points de %, moyenne glissante sur 20 combats ;
 - debutsVersions : date du premier combat de chaque version de l'IA ;
 - talent : talent et niveau au début et à la fin de la période ;
@@ -62,7 +62,8 @@ export function checkStatsInput(data: any):
   const f = data?.filtres ?? {};
   const type = String(f.type ?? "");
   const periode = String(f.periode ?? "");
-  if (!["solo", "fermier", "équipe"].includes(type) || !/^(tout|\d{1,3} jours)$/.test(periode)) {
+  // « tous » : toutes les sortes de combat (choix par défaut de l'éleveur).
+  if (!["tous", "solo", "fermier", "équipe"].includes(type) || !/^(tout|\d{1,3} jours)$/.test(periode)) {
     return { ok: false, error: "Filtres invalides." };
   }
   const input = JSON.stringify(series);

@@ -10,6 +10,7 @@ import { effectText, MAX_THREAD_CHARS, parse } from "./advice";
 import { frenchTexts } from "./sync";
 import { cutCounts } from "./cuts";
 import { reportSummary } from "./fightReport";
+import { FIGHT_KINDS, FightKind, selectFights, tally, withFarmerTalents } from "./fightSet";
 
 /**
  * Questions stratégiques de l'écran Statistiques : un fil `statsThreads/{id}` par périmètre et filtres, 10 questions
@@ -25,7 +26,10 @@ export const MAX_CONTEXT = 120_000;
 /** Combats lus par poireau (les plus récents), comme l'analyse des combats. */
 const SCAN = 500;
 
-const TYPES: Record<string, number> = { solo: 0, fermier: 1, "équipe": 2 };
+/** Sorte de combat d'un filtre de l'écran (« tous » : toutes). */
+const KIND_OF_TYPE: Record<string, FightKind | undefined> = { tous: undefined, solo: "solo", fermier: "farmer", "équipe": "team" };
+/** Version d'IA demandée : un commit, ou « inconnue » (combats sans version publiée). */
+const VERSION = /^([0-9a-f]{7,40}|inconnue)$/;
 const VERDICTS = ["oui", "non", "ca-depend", "donnees-insuffisantes"] as const;
 const SUITES = ["ticket-ia", "equipement", "analyse-combats"] as const;
 
@@ -145,13 +149,17 @@ export function reportAggregate(fights: FightRow[], name: string) {
 
 export type QuestionInput =
   | { ok: true; threadId: string; question: string }
-  | { ok: true; threadId: null; question: string; scope: string; filters: { type: string; periode: string }; input: string; leekNames: string[] }
+  | {
+    ok: true; threadId: null; question: string; scope: string; filters: { type: string; periode: string }; input: string; leekNames: string[];
+    kind: FightKind | null; version: string | null;
+  }
   | { ok: false; error: string };
 
 /**
  * Entrée d'`askStatsQuestion` vérifiée. Question : 1 à MAX_QUESTION caractères. Avec `threadId` : fil existant, le
- * reste est ignoré (contexte figé). Sans : périmètre, filtres et résumé des cartes (`checkStatsInput`), et 1 à
- * MAX_LEEKS noms de poireaux distincts.
+ * reste est ignoré (contexte figé). Sans : périmètre, filtres et résumé des cartes (`checkStatsInput`), 1 à MAX_LEEKS noms
+ * de poireaux distincts, sorte de combat (`kind` : solo, farmer, team ; absente : celle du filtre `type`, « tous » : toutes)
+ * et version d'IA (`version` : commit, ou « inconnue » ; absente : toutes).
  */
 export function checkQuestionInput(data: any): QuestionInput {
   const question = typeof data?.question === "string" ? data.question.trim() : "";
@@ -170,7 +178,14 @@ export function checkQuestionInput(data: any): QuestionInput {
   }
   const names = [...new Set(raw.map((x: unknown) => (typeof x === "string" ? x.trim() : "")))];
   if (names.some((x) => !x || x.length > 50)) return { ok: false, error: "Nom de poireau invalide." };
-  return { ok: true, threadId: null, question, scope: s.scope, filters: s.filters, input: s.input, leekNames: names };
+  if (data?.kind != null && !FIGHT_KINDS.includes(data.kind)) return { ok: false, error: "Sorte de combat invalide." };
+  if (data?.version != null && (typeof data.version !== "string" || !VERSION.test(data.version))) {
+    return { ok: false, error: "Version invalide." };
+  }
+  return {
+    ok: true, threadId: null, question, scope: s.scope, filters: s.filters, input: s.input, leekNames: names,
+    kind: (data?.kind as FightKind | undefined) ?? KIND_OF_TYPE[s.filters.type] ?? null, version: data?.version ?? null,
+  };
 }
 
 const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
@@ -242,7 +257,8 @@ Méthode obligatoire :
    sont fournis), puis par le profil de l'IA.
 4. Sous 20 combats, un chiffre n'est qu'un indice : dis-le, ne conclus rien de ferme.
 5. Compare des versions par l'écart au talent (« ecartPts »), jamais par le % de victoires brut.
-6. Ne mélange pas les types de combat : les données ne portent que sur le type du fil.
+6. Les données ne portent que sur le type de combat du fil (« tous » : toutes les sortes, solo, fermier et équipe) et,
+   si elle est donnée, sur une seule version de l'IA.
 7. Les statistiques ne montrent pas le déroulé des tours : quand la question en dépend, dis-le et propose la suite
    « analyse-combats ».
 8. N'invente aucune donnée. Chaque fait cite un chiffre des données et son échantillon n (combats ou tours).
@@ -293,25 +309,31 @@ function itemSheet(key: string, i: any, stats: Record<string, number> | null, la
   };
 }
 
-/** Contexte figé d'un nouveau fil : poireaux de l'appelant, combats du type et de la période, résumé des cartes. */
-async function buildContext(uid: string, names: string[], scope: string, filters: { type: string; periode: string }, input: string) {
+/**
+ * Contexte figé d'un nouveau fil : poireaux de l'appelant, leurs combats de la sorte `kind` (null : toutes), de la version
+ * `version` (null : toutes) et de la période (`selectFights`), résumé des cartes.
+ */
+async function buildContext(
+  uid: string, names: string[], scope: string, filters: { type: string; periode: string }, input: string,
+  kind: FightKind | null, version: string | null,
+) {
   const db = getFirestore();
   const leeks = (await db.collection("leeks").where("ownerUid", "==", uid).get()).docs.map((d) => d.data());
   const unknown = names.filter((n) => !leeks.some((l) => l.name === n));
   if (unknown.length) throw new HttpsError("invalid-argument", `Poireau inconnu : ${unknown.join(", ")}.`);
   const catalog: Record<string, any> = (await db.doc("meta/catalog").get()).get("items") ?? {};
   const labels = await frenchTexts("effect");
-  const type = TYPES[filters.type];
   const days = filters.periode === "tout" ? null : Number(filters.periode.split(" ")[0]);
   const since = days == null ? null : Date.now() / 1000 - days * 86400;
   const poireaux = [];
   for (const name of names) {
     const leek = leeks.find((l) => l.name === name)!;
-    const snap = await db.collection("fights").where("ownerUid", "==", uid).where("usNames", "array-contains", name)
-      .orderBy("date", "desc").limit(SCAN).get();
-    const rows = snap.docs.map((d) => d.data())
-      .filter((f) => f.status === "done" && f.context !== 0 && f.type === type && (since == null || (num(f.date) ?? 0) >= since))
-      .reverse();
+    const sel = await selectFights(uid, {
+      leekName: name, kind: kind ?? undefined, versionCommit: version ?? undefined, since: since ?? undefined, scan: SCAN,
+      withoutBattleRoyale: true,
+    });
+    const rows = (await withFarmerTalents(sel.fights)).reverse();
+    const t = tally(rows);
     const stats: Record<string, number> | null = leek.stats ?? null;
     const usage = leekItemUsage(rows, name);
     const sheet = (key: string) => {
@@ -344,9 +366,10 @@ async function buildContext(uid: string, names: string[], scope: string, filters
     poireaux.push({
       nom: name, niveau: leek.level ?? null, talent: leek.talent ?? null, caracteristiques: leek.stats ?? "inconnues",
       combats: {
-        n: rows.length, lus: snap.size, limiteDeLecture: snap.size >= SCAN ? `${SCAN} derniers combats lus` : null,
-        victoires: rows.filter((f) => f.result === "win").length, nuls: rows.filter((f) => f.result === "draw").length,
-        defaites: rows.filter((f) => f.result === "loss").length,
+        n: rows.length, lus: sel.scanned, limiteDeLecture: sel.scanFull ? `${SCAN} derniers combats lus` : null,
+        victoires: t.wins, nuls: t.draws, defaites: t.losses, resultatInconnu: t.unknown,
+        // Écart au talent (talent des fermiers pour un combat fermier) sur les combats dont les talents sont connus.
+        talent: { n: t.rated, score: round1(t.score), attendu: round1(t.expected) },
         avecIndicateurs: usage.combats, toursJoues: usage.tours,
         toursSousPtMaxPct: underTurns ? Math.round((100 * under) / underTurns) : null,
       },
@@ -366,7 +389,10 @@ async function buildContext(uid: string, names: string[], scope: string, filters
     console.error("Résumé des cartes illisible", e);
     cartes = { erreur: "résumé des cartes illisible" };
   }
-  const json = fitContext({ perimetre: { scope, type: filters.type, periode: filters.periode }, poireaux, cartes });
+  const json = fitContext({
+    perimetre: { scope, type: kind == null ? "tous" : { solo: "solo", farmer: "fermier", team: "équipe" }[kind], periode: filters.periode, version: version ?? "toutes" },
+    poireaux, cartes,
+  });
   if (!json) throw new HttpsError("invalid-argument", "Trop de données pour une question : choisis moins de poireaux.");
   return json;
 }
@@ -378,8 +404,9 @@ const answerText = (m: any) => JSON.stringify({
 
 /**
  * Question stratégique (poste `question-stats`, plafond du jour commun). Sans `threadId`, ouvre un fil : contexte
- * construit et figé ici, fil rangé seulement si la réponse arrive. Avec `threadId`, propriétaire vérifié, 10 questions
- * au plus ; la question est réservée avant l'appel et rendue si l'appel échoue.
+ * construit et figé ici (sorte `kind` et version `version` du fil, voir `checkQuestionInput`), fil rangé seulement si la
+ * réponse arrive. Avec `threadId`, propriétaire vérifié, 10 questions au plus ; la question est réservée avant l'appel et
+ * rendue si l'appel échoue.
  */
 export const askStatsQuestion = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
@@ -406,12 +433,12 @@ export const askStatsQuestion = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
   const questionDoc = (seq: number) => ({ seq, role: "me", kind: "question", text: c.question, createdAt: FieldValue.serverTimestamp() });
 
   if (c.threadId == null) {
-    const context = await buildContext(uid, c.leekNames, c.scope, c.filters, c.input);
+    const context = await buildContext(uid, c.leekNames, c.scope, c.filters, c.input, c.kind, c.version);
     const { msg, answer } = await ask(context, []);
     const ref = db.collection("statsThreads").doc();
     const batch = db.batch();
     batch.set(ref, {
-      ownerUid: uid, scope: c.scope, filtres: c.filters, leekNames: c.leekNames, context, questions: 1,
+      ownerUid: uid, scope: c.scope, filtres: c.filters, kind: c.kind, version: c.version, leekNames: c.leekNames, context, questions: 1,
       maxQuestions: MAX_QUESTIONS, seq: 2, model: msg.model, costItem: "question-stats",
       createdAt: FieldValue.serverTimestamp(), lastAt: FieldValue.serverTimestamp(),
     });

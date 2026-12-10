@@ -9,6 +9,12 @@ test("verdict Elo : talents égaux, 3 victoires sur 4", () => {
   assert.strictEqual(v.chance, 0.32); // variance 4 × 0,25 = 1, écart 1 : z = 1, p bilatéral ≈ 0,32
 });
 
+test("verdict Elo d'un combat fermier : talent des fermiers, pas la moyenne des poireaux", () => {
+  const v = eloVerdict([{ type: 1, result: "win", usFarmerTalent: 1000, themFarmerTalent: 1000, us: [{ talent: 100 }], them: [{ talent: 2000 }] }]);
+  assert.deepStrictEqual({ n: v.n, observed: v.observed, expected: v.expected }, { n: 1, observed: 1, expected: 0.5 });
+  assert.strictEqual(eloVerdict([{ type: 1, result: "win", us: [{ talent: 1000 }], them: [{ talent: 1000 }] }]).n, 0);
+});
+
 test("journal réduit : lignes de décision, recherches écourtées et coupures du jeu, version, budget", () => {
   const raw = { 98: {
     10: [[1, 1, "Version : 3 (1a77a01) — x"], [1, 1, "[Book] beam 8.3: […]"], [1, 1, "COUPURE [livre] : …"], [1, 1, "[Book] chosen: [81>81 s 7.5]"]],

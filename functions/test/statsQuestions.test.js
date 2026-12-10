@@ -76,6 +76,15 @@ test("entrée : nouveau fil, fil existant, refus", () => {
   assert.match(checkQuestionInput({ ...ok, leekNames: Array.from({ length: 9 }, (_, i) => `P${i}`) }).error, /Poireaux/);
   assert.match(checkQuestionInput({ ...ok, leekNames: [""] }).error, /invalide/);
   assert.strictEqual(checkQuestionInput({ ...ok, filtres: { type: "battle royale", periode: "tout" } }).ok, false);
+  // Sorte et version du fil : `kind` l'emporte sur le filtre `type` ; « tous » : toutes les sortes.
+  assert.strictEqual(checkQuestionInput(ok).kind, "solo");
+  assert.strictEqual(checkQuestionInput({ ...ok, filtres: { type: "fermier", periode: "tout" } }).kind, "farmer");
+  assert.strictEqual(checkQuestionInput({ ...ok, filtres: { type: "tous", periode: "tout" } }).kind, null);
+  assert.strictEqual(checkQuestionInput({ ...ok, kind: "team" }).kind, "team");
+  assert.strictEqual(checkQuestionInput({ ...ok, kind: "royale" }).ok, false);
+  assert.strictEqual(checkQuestionInput({ ...ok, version: "38834d2" }).version, "38834d2");
+  assert.strictEqual(checkQuestionInput(ok).version, null);
+  assert.strictEqual(checkQuestionInput({ ...ok, version: "pas un commit" }).ok, false);
   assert.deepStrictEqual(checkQuestionInput({ ...ok, leekNames: ["A", "A"] }).leekNames, ["A"]);
 });
 

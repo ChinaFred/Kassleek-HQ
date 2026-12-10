@@ -80,8 +80,12 @@ test("agrégat : échantillons, médianes, combats sans détail", () => {
     { result: "loss", indicators: ind(200, 6) },
     { result: "win", indicators: null },
     { result: "draw", indicators: ind(1, 1) },
+    { result: null, indicators: ind(7, 7) }, // camp non identifié : ni nul, ni victoire, ni défaite
   ], "Nous");
-  assert.deepEqual({ total: a.total, win: a.win, draw: a.draw, loss: a.loss, noDetail: a.noDetail }, { total: 5, win: 1, draw: 1, loss: 3, noDetail: 1 });
+  assert.deepEqual(
+    { total: a.total, win: a.win, draw: a.draw, loss: a.loss, unknown: a.unknown, noDetail: a.noDetail },
+    { total: 6, win: 1, draw: 1, loss: 3, unknown: 1, noDetail: 1 },
+  );
   assert.equal(a.losses.n, 3);
   assert.deepEqual(a.losses.metrics.dmgOut, { n: 3, median: 200, mean: 200 });
   assert.deepEqual(a.losses.metrics.tpAvg, { n: 2, median: 7, mean: 7 });

@@ -28,6 +28,6 @@ export { adviseLeek, askAdvice } from "./advice";
 export { askStatsQuestion } from "./statsQuestions";
 export { versionHistory } from "./versions";
 export { exportFights } from "./exportFights";
-export { archiveFights } from "./archive";
+export { archiveFights, syncFights } from "./archive";
 export { syncTickets, decideTicket } from "./tickets";
 export { startTestSeries, playTestSeries } from "./testFights";

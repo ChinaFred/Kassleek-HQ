@@ -9,6 +9,8 @@ export { addAccount, syncAccounts, equip, equipTarget, spendCapital, syncIfStale
 export { deployStatus, deployAIs, setGithubRepo, testAis } from "./github";
 export { previewDeploy } from "./hqDeploy";
 export { setDeployMode, startDeploy, deployAccount } from "./hqDeployRun";
+export { listVersions, checkOnline } from "./deployOnline";
+export { ticketDeploy } from "./ticketDeploy";
 export { gardenStatus, fightOpponents, startFights, refreshFights } from "./fights";
 
 // Vérifie la chaîne app -> fonction -> droit de membre.

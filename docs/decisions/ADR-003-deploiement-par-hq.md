@@ -25,11 +25,24 @@ Actions et recopier ses mots de passe dans GitHub. HQ détient déjà ces mots d
   ailleurs peut jouer un code mélangé.
 - **Versions** : `deployments/{id}` garde le commit, le numéro, l'état (`ok`, `partiel`, `échec`) et les compteurs de
   chaque compte. Le numéro est un compteur par éleveur, augmenté seulement si `src/` change. `DEPLOYED.ts` garde le
-  format `N (sha7) — ligne Version:` que lit `LOG_VERSION` (`archive.ts`). Pour l'administrateur, HQ importe une fois
-  `data/publications.json` et continue sa numérotation ; un nouvel éleveur commence à 1.
+  format `N (sha7) — ligne Version:` que lit `LOG_VERSION` (`archive.ts`). **Un seul numéroteur** : à chaque déploiement,
+  HQ fusionne les numéros de `data/publications.json` dans `deployCounters/{uid}` (un commit numéroté par le workflow garde
+  son numéro, le suivant vaut le plus grand des deux + 1) ; un nouvel éleveur commence à 1.
+- **Source unique de ce qui est en ligne** : la collection `publications`, toutes origines (`origin` : `hq`, `workflow`,
+  `ticket`), relue dans `publications.json` à chaque `deployStatus` (id `{compte}-{version}-{date}`, plus d'écrasement quand
+  un commit est republié). `deployStatus.comptes` donne, quel que soit le mode, la publication la plus récente de chaque
+  compte et l'état du dernier déploiement HQ s'il n'a pas fini `ok`. `checkOnline` compare au `DEPLOYED.ts` du site.
 - **Suppression** : HQ liste les IA présentes sur le site et absentes du dépôt ; il ne les met à la corbeille
   qu'après une confirmation qui les liste, sur tous les comptes de l'éleveur.
-- **Retour arrière** : redéployer un commit du journal.
+- **Retour arrière** : redéployer une version publiée (`version` ou `commit`, sur tout ou partie des comptes). Il garde son
+  numéro, ajoute une publication datée avec `rollback_of` par compte, et `deployments/{id}` porte `retour`,
+  `versionRemplacee` et l'auteur. Jamais de corbeille : les IA plus récentes restent sur le site. Contrôles (décision de
+  l'éleveur du 2026-12-10) : un retour vers une version déjà publiée passe si les checks ne sont pas rouges (absents ou en
+  cours : accepté ; illisibles : refusé) ; toute autre cible exige des checks verts.
+- **Tickets automatiques** (décision de l'éleveur du 2026-12-10) : en mode `hq`, le workflow « Ticket automatique » appelle
+  `POST /api/ticket-deploy` (`ticketDeploy`, jeton `TICKET_DEPLOY_TOKEN` distinct de `EXPORT_TOKEN`) au lieu de
+  `deploy-leek.yml` ; HQ déploie le commit sur tous les comptes de l'administrateur (`origin: "ticket"`, sans corbeille,
+  checks verts exigés). En mode `workflow`, la réponse `{mode: "workflow"}` laisse le workflow lancer `deploy-leek.yml`.
 - **Affectation** : choix manuel de l'IA d'un poireau dans sa fiche, indépendant du déploiement (service à vérifier
   dans la documentation de l'API).
 
@@ -44,9 +57,8 @@ Actions et recopier ses mots de passe dans GitHub. HQ détient déjà ces mots d
 
 - La logique de `scripts/deploy/` existe en double (dépôt d'IA et `functions/`). Une fixture commune (arbre local,
   arbre distant, actions attendues) les garde alignées tant que `deploy-leek.yml` sert de secours.
-- Dans le dépôt d'IA, sur accord de l'utilisateur : les tickets automatiques déclenchent HQ au lieu de
-  `deploy-leek.yml`, et les outils qui lisent `data/publications.json` et les tags `leek-*` lisent les publications
-  de HQ.
+- Dans le dépôt d'IA : les tickets automatiques déclenchent HQ en mode `hq` (accordé le 2026-12-10) ; les outils qui
+  lisent `data/publications.json` et les tags `leek-*` restent à faire lire les publications de HQ.
 - Options écartées : un workflow commun recevant les identifiants (ils apparaîtraient dans les exécutions, et le
   code d'un tiers tournerait sur un runner qui détient les secrets de HQ) ; un assistant de configuration des
   secrets GitHub (le jeton aurait besoin d'écrire Secrets et Workflows).

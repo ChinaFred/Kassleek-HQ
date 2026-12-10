@@ -41,9 +41,36 @@ test("startDeploy : mode workflow, commit mal formé ou déploiement en cours, r
 
 test("startDeploy : sous le plafond, le dépôt est ouvert", async () => {
   const { g, calls } = gate({ used: 9 });
-  assert.deepStrictEqual(await startGate("u", false, { commit: SHA }, g), { asked: SHA, supprimer: false, confirmes: null, r: { name: "o/r", token: "t" } });
+  assert.deepStrictEqual(await startGate("u", false, { commit: SHA }, g), {
+    asked: SHA, version: null, supprimer: false, confirmes: null, r: { name: "o/r", token: "t" },
+  });
   assert.strictEqual(calls.repo, 1);
   assert.strictEqual(MAX_ACCOUNTS, 10);
+});
+
+test("startDeploy : une version au lieu d'un commit ; les deux, ou une version mal formée, refusés sans requête GitHub", async () => {
+  const { g } = gate();
+  const res = await startGate("u", false, { version: 40 }, g);
+  assert.strictEqual(res.asked, null);
+  assert.strictEqual(res.version, 40);
+  for (const [data, msg] of [
+    [{ commit: SHA, version: 40 }, /pas les deux/],
+    [{ version: 0 }, /Version attendue/],
+    [{ version: "40" }, /Version attendue/],
+    [{ version: 1.5 }, /Version attendue/],
+    [{}, /Commit attendu/],
+  ]) {
+    const { g: g2, calls } = gate();
+    await assert.rejects(startGate("u", false, data, g2), msg);
+    assert.strictEqual(calls.repo, 0);
+  }
+});
+
+test("startDeploy : refus de plafond et de verrou marqués pour ticketDeploy (details.raison)", async () => {
+  for (const [opts, raison] of [[{ used: 10 }, "plafond"], [{ until: Date.now() + 60_000 }, "verrou"]]) {
+    const { g } = gate(opts);
+    await assert.rejects(startGate("u", false, { commit: SHA }, g), (e) => e.details?.raison === raison);
+  }
 });
 
 test("startDeploy : corbeille seulement sur supprimer === true, avec la liste confirmée", async () => {

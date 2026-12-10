@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   buildRelease, describeVersion, releaseLine, hashSources, nextNumber, counterFromPublications, actionsOf, folderAndName,
-  accountState, deploymentState, hasStrategySection,
+  accountState, deploymentState, hasStrategySection, mergeCounter, parseDeployedVersion, conformity,
 } = require("../lib/deployRelease.js");
 const { localSources, remoteTree, planOf } = require("../lib/hqDeploy.js");
 
@@ -110,4 +110,50 @@ test("ligne Stratégie: (messageHasStrategySection)", () => {
   assert.strictEqual(hasStrategySection("feat: x\n\nstrategie : abc"), true);
   assert.strictEqual(hasStrategySection("feat: x\n\nStratégie: ab"), false);
   assert.strictEqual(hasStrategySection("feat: x"), false);
+});
+
+test("numéro : un retour à une version ancienne garde l'empreinte de la dernière version (correctif)", () => {
+  const c0 = { last: 7, lastHash: "h7", lastCommit: "c7", numbers: { c7: 7, c5: 5 } };
+  const back = nextNumber(c0, "c5", "h5");
+  assert.strictEqual(back.number, 5);
+  assert.deepStrictEqual(back.counter, c0);
+  // Sans le correctif, l'empreinte devenait h5 : un nouveau commit aux sources de la version 7 prenait le numéro 8.
+  assert.strictEqual(nextNumber(back.counter, "c10", "h7").number, 7);
+});
+
+test("un seul numéroteur : publications.json fusionné dans le compteur de HQ", () => {
+  const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40);
+  const pubs = [
+    { commit: A, number: 41, published_at: 10 }, { commit: B, number: 42, published_at: 20 },
+    { commit: C, number: 44, published_at: 30 }, { commit: "court", number: 99, published_at: 40 },
+  ];
+  const hq = { last: 43, lastHash: "h43", lastCommit: D, numbers: { [A]: 41, [B]: 40, [D]: 43 } };
+  const merged = mergeCounter(hq, pubs);
+  // Commit numéroté par le workflow seulement : son numéro ; numéroté des deux côtés : celui de HQ ; entrée invalide ignorée.
+  assert.deepStrictEqual(merged.numbers, { [A]: 41, [B]: 40, [C]: 44, [D]: 43 });
+  // Le workflow a publié plus loin : plus grand numéro 44, empreinte de HQ oubliée.
+  assert.deepStrictEqual([merged.last, merged.lastHash, merged.lastCommit], [44, null, C]);
+  assert.strictEqual(nextNumber(merged, C, "x").number, 44);
+  assert.strictEqual(nextNumber(merged, "e".repeat(40), "h43").number, 45);
+  // HQ devant : compteur gardé tel quel (empreinte comprise).
+  const ahead = mergeCounter({ ...hq, last: 50, numbers: { ...hq.numbers, [D]: 50 } }, pubs);
+  assert.deepStrictEqual([ahead.last, ahead.lastHash, ahead.lastCommit], [50, "h43", D]);
+  // Nouvel éleveur ou fichier vide.
+  assert.deepStrictEqual(mergeCounter(null, []), { last: 0, lastHash: null, lastCommit: null, numbers: {} });
+  assert.strictEqual(nextNumber(mergeCounter(null, pubs), "f".repeat(40), "h").number, 45);
+});
+
+test("DEPLOYED.ts : version annoncée lue (HQ, workflow sans numéro, illisible) et conformité", () => {
+  const c = fixture.releases[0];
+  const own = parseDeployedVersion(buildRelease(c.state, c.branch, { now: c.now, number: c.number }));
+  assert.deepStrictEqual(own, { numero: 31, commit: "5b353d5", texte: "Introduit la puce Bandage : soigne sous 40 % de PV" });
+  assert.deepStrictEqual(parseDeployedVersion('// x\nexport const DEPLOYED_VERSION = "de569fe \\u2014 Titre"\n'), { numero: null, commit: "de569fe", texte: "Titre" });
+  for (const bad of ['export const DEPLOYED_VERSION = "inconnue"', 'export const DEPLOYED_VERSION = "3 (zzz) — x"', "rien", null, 'export const DEPLOYED_VERSION = "x\\"']) {
+    assert.strictEqual(parseDeployedVersion(bad), null, String(bad));
+  }
+  assert.strictEqual(conformity(own, { numero: 31, commit: "5b353d5" + "0".repeat(33) }), "conforme");
+  assert.strictEqual(conformity(own, { numero: 32, commit: "5b353d5" }), "ecart");
+  assert.strictEqual(conformity(own, { numero: 31, commit: "1234567" }), "ecart");
+  assert.strictEqual(conformity(own, null), "ecart");
+  assert.strictEqual(conformity(null, { numero: 31, commit: "5b353d5" }), "illisible");
 });

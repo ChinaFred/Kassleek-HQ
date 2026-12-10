@@ -10,11 +10,16 @@ import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore } from "firebase-admin/firestore";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
-import { LEEKWARS_GITHUB_TOKEN, Repo, enc, gh, quota, requireRepo, strategy } from "./github";
+import { LEEKWARS_GITHUB_TOKEN, Repo, enc, gh, quota, readPublications, requireRepo, strategy } from "./github";
 import { lwAuth } from "./session";
 import { toHttps } from "./fights";
 import { lwGet } from "./leekwars";
 import { accountTrash, leekAis, type Trash } from "./deployTrash";
+import { type Counter, mergeCounter } from "./deployRelease";
+import {
+  type Account, type Publication, MAX_ACCOUNTS, accountsOf, checksRefusal, importPublications, latestByAccount, ownedFarmerId, parseAccounts,
+  parseVersion, readFileEntries, resolveVersion, rollbackPlan, syncPublications,
+} from "./deployVersions";
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Fonctions pures (testées par test/hqDeploy.test.js)
@@ -147,15 +152,8 @@ export function planOf(local: Local, code: Record<string, string>, remote: Remot
   return plan;
 }
 
-/**
- * Identifiant Leek Wars d'un document `accounts/{id}`, pris dans l'id du document (celui des identifiants chiffrés), si le
- * compte appartient à `uid` et que son champ `farmerId` concorde ; sinon null : le compte n'est ni lu ni écrit.
- */
-export function ownedFarmerId(id: string, data: any, uid: string): number | null {
-  const farmerId = Number(id);
-  if (data?.ownerUid !== uid || !Number.isInteger(farmerId) || farmerId <= 0 || data?.farmerId !== farmerId) return null;
-  return farmerId;
-}
+/** Identifiant Leek Wars d'un compte de l'appelant (`deployVersions.ts`). */
+export { ownedFarmerId };
 
 // Octets que Python refuse en Windows-1252 : l'aperçu échoue plutôt que de comparer un caractère de contrôle.
 const CP1252_UNDEFINED = new Set([0x81, 0x8d, 0x8f, 0x90, 0x9d]);
@@ -320,10 +318,14 @@ export async function trashOfAccount(
   });
 }
 
-/** Plan d'un compte (ce que `readAccount` lit, comparé au code du dépôt) et ce que la corbeille ferait. */
-async function previewAccount(farmerId: number, local: Local, code: Record<string, string>, deadline: number) {
+/**
+ * Plan d'un compte (ce que `readAccount` lit, comparé au code du dépôt) et ce que la corbeille ferait ; `withTrash` faux
+ * (retour arrière) : corbeille non calculée (`null`), les IA plus récentes restent sur le site.
+ */
+async function previewAccount(farmerId: number, local: Local, code: Record<string, string>, deadline: number, withTrash: boolean) {
   const { remote, remoteCode, treeLeekAis } = await readAccount(farmerId, local, deadline);
   const plan = planOf(local, code, remote, remoteCode);
+  if (!withTrash) return { ...plan, corbeille: null };
   let corbeille: Trash | { erreur: string };
   try {
     corbeille = await trashOfAccount(farmerId, plan, remote, local, code, treeLeekAis);
@@ -388,30 +390,91 @@ export async function readSources(r: Repo, info: Pick<CommitInfo, "tree" | "sha7
   return local;
 }
 
+/** Cible d'un déploiement : commit lu, comptes visés, numéro connu, version déjà publiée, retour arrière, refus éventuel. */
+export type Target = {
+  info: CommitInfo; comptes: Account[]; tous: Account[]; pubs: Publication[]; entries: any[] | null; numero: number | null;
+  dejaPubliee: boolean; retour: boolean; versionRemplacee: number | null; parCompte: Record<string, number | null>;
+  enLigne: Map<number, Publication>; refusControles: string | null; publicationsErreur: string | null;
+};
+
 /**
- * Aperçu à blanc du déploiement d'un commit (par défaut, la tête de la branche par défaut) sur chaque compte de
- * l'appelant. Refuse un commit absent de la branche par défaut ; rend l'état de ses checks. 10 aperçus par jour.
+ * Cible d'un aperçu ou d'un déploiement (`commit` ou `version`, `comptes`). Relit `publications.json` (un seul numéroteur :
+ * ses numéros sont fusionnés au compteur de HQ), résout une version en commit, lit le commit, et dit si c'est un retour
+ * arrière (un compte visé recule vers une version déjà numérotée). `strictFile` : un `publications.json` illisible bloque
+ * (déploiement) au lieu d'être signalé (aperçu). `strict` : contrôles verts exigés même pour un retour arrière (ticket).
+ */
+export async function deployTarget(
+  uid: string, admin: boolean, r: Repo, data: { commit: string | null; version: number | null; comptes: unknown },
+  opts: { strictFile: boolean; strict: boolean },
+): Promise<Target> {
+  const tous = await accountsOf(uid);
+  const ids = parseAccounts(data.comptes, tous.map((a) => a.farmerId), MAX_ACCOUNTS);
+  const comptes = tous.filter((a) => ids.includes(a.farmerId));
+  let pubs: Publication[];
+  let entries: any[] | null;
+  let publicationsErreur: string | null = null;
+  if (opts.strictFile) {
+    try {
+      entries = await readFileEntries(() => readPublications(r), admin, tous);
+    } catch (e: any) {
+      console.error("Déploiement : historique des publications illisible", e?.message ?? e);
+      throw new HttpsError("failed-precondition", "Historique data/publications.json illisible : HQ ne peut pas continuer la numérotation des versions.");
+    }
+    pubs = await importPublications(uid, entries);
+  } else {
+    ({ pubs, entries, erreur: publicationsErreur } = await syncPublications(uid, admin, tous, () => readPublications(r)));
+  }
+  const counterDoc = await getFirestore().doc(`deployCounters/${uid}`).get();
+  const stored = counterDoc.exists ? (counterDoc.data() as Counter) : null;
+  const counter = entries ? mergeCounter(stored, entries) : stored;
+  let asked = data.commit;
+  if (data.version !== null) {
+    asked = resolveVersion(data.version, pubs, counter?.numbers);
+    if (!asked) throw new HttpsError("not-found", `Version ${data.version} inconnue : aucune publication ni déploiement ne la porte.`);
+  }
+  const info = await readCommit(r, asked);
+  const src = info.src;
+  const dejaPubliee = !!src && pubs.some((p) => p.commit === src.sha);
+  const numero = src ? counter?.numbers?.[src.sha] ?? null : null;
+  const enLigne = latestByAccount(tous, pubs);
+  const rb = src ? rollbackPlan({ numero, commit: src.sha }, enLigne, ids) : { retour: false, versionRemplacee: null, parCompte: {} };
+  // Contrôles assouplis pour un retour arrière vers une version déjà publiée seulement (jamais pour un ticket).
+  const refusControles = checksRefusal(info.checks.etat, info.checks.message, dejaPubliee && rb.retour && !opts.strict);
+  return {
+    info, comptes, tous, pubs, entries, numero, dejaPubliee, retour: rb.retour, versionRemplacee: rb.versionRemplacee, parCompte: rb.parCompte,
+    enLigne, refusControles, publicationsErreur,
+  };
+}
+
+/**
+ * Aperçu à blanc du déploiement d'un commit (par défaut, la tête de la branche par défaut ; ou `version` : numéro déjà
+ * publié) sur chaque compte visé de l'appelant (`comptes`, tous par défaut). Refuse un commit absent de la branche par
+ * défaut ; rend l'état de ses checks et, pour un retour arrière, la version remplacée (sans corbeille). 10 aperçus par jour.
  */
 export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const started = Date.now();
   const uid = await requireMember(req);
   const asked = req.data?.commit == null || req.data?.commit === "" ? null : String(req.data.commit).trim();
   if (asked !== null && !SHA_RE.test(asked)) throw new HttpsError("invalid-argument", "Commit attendu : 7 à 40 caractères hexadécimaux.");
+  const version = parseVersion(req.data?.version);
+  if (asked !== null && version !== null) throw new HttpsError("invalid-argument", "Commit ou version, pas les deux.");
   await quota(uid, "previewdeploy", 10, "Plafond de 10 aperçus du déploiement par jour atteint.");
   const r = await requireRepo(uid, req.auth?.token.admin === true);
 
-  const info = await readCommit(r, asked);
+  const t = await deployTarget(uid, req.auth?.token.admin === true, r, { commit: asked, version, comptes: req.data?.comptes }, { strictFile: false, strict: false });
+  const { info } = t;
   const { branche: branch, commit: sha, sha7, titre, sujet, checks } = info;
-  const base = { repo: r.name, branche: branch, commit: sha, sha7, titre, sujet, checks };
+  const base = {
+    repo: r.name, branche: branch, commit: sha, sha7, titre, sujet, checks,
+    numero: t.numero, dejaPubliee: t.dejaPubliee, retour: t.retour, versionRemplacee: t.versionRemplacee,
+    refusControles: t.refusControles, comptesCibles: t.comptes.map((a) => a.farmerId), publicationsErreur: t.publicationsErreur,
+  };
   if (info.refus) return { ...base, refus: info.refus, deployable: false, comptes: [] };
   const local = await readSources(r, info);
 
-  const db = getFirestore();
-  const accounts = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs
-    .sort((a, b) => Number(a.get("farmerId")) - Number(b.get("farmerId")));
   let code: Record<string, string>;
   try {
-    code = accounts.length ? await readBlobs(r, local.files, started + BUDGET_MS) : {};
+    code = t.comptes.length ? await readBlobs(r, local.files, started + BUDGET_MS) : {};
   } catch (e: any) {
     console.error(`Aperçu du déploiement : code de ${sha7} illisible`, e?.message ?? e);
     throw e instanceof HttpsError ? e : new HttpsError("failed-precondition", String(e?.message ?? e));
@@ -419,25 +482,23 @@ export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_
 
   const deadline = started + BUDGET_MS;
   const comptes = [];
-  for (const doc of accounts) {
-    // Identifiant pris dans l'id du document (celui des identifiants chiffrés) ; vérification explicite avant toute
-    // session Leek Wars : seuls les comptes de l'appelant, cohérents, sont lus.
-    const farmerId = ownedFarmerId(doc.id, doc.data(), uid);
-    const nom = String(doc.get("name") ?? doc.id);
-    if (farmerId === null) {
-      console.error(`Aperçu du déploiement : compte ${doc.id} écarté (propriétaire ou identifiant incohérent)`);
-      continue;
-    }
+  for (const { farmerId, name: nom } of t.comptes) {
+    // Comptes vérifiés par `accountsOf` (propriétaire et identifiant cohérents) avant toute session Leek Wars.
+    const online = t.enLigne.get(farmerId);
+    const extra = {
+      enLigne: online ? { numero: Number.isInteger(online.number) ? online.number : null, commit: online.commit.slice(0, 7) } : null,
+      versionRemplacee: t.parCompte[String(farmerId)] ?? null,
+    };
     if (Date.now() > deadline) {
-      comptes.push({ farmerId, nom, erreur: "Temps écoulé avant ce compte : relance l'aperçu." });
+      comptes.push({ farmerId, nom, ...extra, erreur: "Temps écoulé avant ce compte : relance l'aperçu." });
       continue;
     }
     try {
-      comptes.push({ farmerId, nom, ...(await previewAccount(farmerId, local, code, deadline)) });
+      comptes.push({ farmerId, nom, ...extra, ...(await previewAccount(farmerId, local, code, deadline, !t.retour)) });
     } catch (e: any) {
       console.error(`Aperçu du déploiement : compte ${nom} (${farmerId}) en échec`, e?.message ?? e);
-      comptes.push({ farmerId, nom, erreur: toHttps(e).message });
+      comptes.push({ farmerId, nom, ...extra, erreur: toHttps(e).message });
     }
   }
-  return { ...base, refus: null, deployable: checks.etat === "vert", comptes };
+  return { ...base, refus: null, deployable: t.refusControles === null, comptes };
 });

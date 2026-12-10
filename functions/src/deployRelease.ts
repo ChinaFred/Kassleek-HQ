@@ -58,6 +58,37 @@ export function releaseLine(content: unknown): string | null {
   return typeof content === "string" ? /^export const DEPLOYED_VERSION = .*$/m.exec(content)?.[0] ?? null : null;
 }
 
+/** Version annoncée par `DEPLOYED.ts` sur le site : numéro (null si absent), commit court, texte. */
+export type Announced = { numero: number | null; commit: string; texte: string };
+
+/**
+ * Lit `DEPLOYED_VERSION = "N (sha7) — texte"` (ou `"sha7 — texte"`, sans numéro) dans le code de `DEPLOYED.ts`, écrit par
+ * HQ ou par `release.mjs`. Null si la constante manque ou ne suit pas ce format (« inconnue », chaîne mal formée).
+ */
+export function parseDeployedVersion(code: unknown): Announced | null {
+  const line = releaseLine(code);
+  const literal = line ? /^export const DEPLOYED_VERSION = (".*")\s*;?\s*$/.exec(line)?.[1] : undefined;
+  if (!literal) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(literal);
+  } catch {
+    return null;
+  }
+  const m = typeof value === "string" ? /^(?:(\d{1,9}) \()?([0-9a-f]{7,40})\)?(?: — (.*))?$/.exec(value) : null;
+  if (!m) return null;
+  return { numero: m[1] ? Number(m[1]) : null, commit: m[2].slice(0, 7), texte: (m[3] ?? "").trim().slice(0, 300) };
+}
+
+/** Conformité d'un compte : `DEPLOYED.ts` annonce-t-il la version que HQ croit en ligne (même commit court, même numéro) ? */
+export function conformity(
+  annonce: Announced | null, attendu: { numero: number | null; commit: string } | null,
+): "conforme" | "ecart" | "illisible" {
+  if (!annonce) return "illisible";
+  if (!attendu) return "ecart";
+  return attendu.commit.slice(0, 7) === annonce.commit && attendu.numero === annonce.numero ? "conforme" : "ecart";
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Empreinte et numéro de version
 
@@ -88,13 +119,37 @@ const SHA40 = /^[0-9a-f]{40}$/;
 export function nextNumber(counter: Counter | null, srcCommit: string, hash: string): { number: number; counter: Counter } {
   const c: Counter = counter ?? { last: 0, lastHash: null, lastCommit: null, numbers: {} };
   const known = c.numbers[srcCommit];
-  const number = Number.isInteger(known) ? known
-    : c.lastHash !== null && c.lastHash === hash && c.last > 0 ? c.last
+  if (Number.isInteger(known)) {
+    // Retour à une version plus ancienne : l'empreinte de la dernière version reste celle de la dernière, sinon un nouveau
+    // commit aux sources identiques à la dernière version prendrait un nouveau numéro (et l'ancien code le dernier).
+    const latest = known >= c.last;
+    return {
+      number: known,
+      counter: { last: Math.max(c.last, known), lastHash: latest ? hash : c.lastHash, lastCommit: latest ? srcCommit : c.lastCommit, numbers: { ...c.numbers } },
+    };
+  }
+  const number = c.lastHash !== null && c.lastHash === hash && c.last > 0 ? c.last
     : Math.max(c.last, 0, ...Object.values(c.numbers)) + 1;
   return {
     number,
     counter: { last: Math.max(c.last, number), lastHash: hash, lastCommit: srcCommit, numbers: { ...c.numbers, [srcCommit]: number } },
   };
+}
+
+/**
+ * Un seul numéroteur (ADR-003) : fusionne les numéros de `publications.json` (workflow du dépôt d'IA) dans le compteur de HQ,
+ * avant chaque déploiement. Un commit numéroté par le workflow garde son numéro ; un commit numéroté des deux côtés garde
+ * celui de HQ (déjà écrit dans `DEPLOYED.ts` et le journal) ; le plus grand numéro est celui des deux. Si le workflow a
+ * publié plus loin que HQ, l'empreinte de la dernière version de HQ n'est plus celle de la dernière version : oubliée.
+ */
+export function mergeCounter(counter: Counter | null, publications: unknown): Counter {
+  const imported = counterFromPublications(publications);
+  const c: Counter = counter ?? { last: 0, lastHash: null, lastCommit: null, numbers: {} };
+  const numbers = { ...imported.numbers, ...c.numbers };
+  const last = Math.max(c.last, 0, ...Object.values(numbers));
+  if (imported.last <= c.last) return { last, lastHash: c.lastHash, lastCommit: c.lastCommit, numbers };
+  const lastCommit = Object.entries(imported.numbers).find(([, n]) => n === imported.last)?.[0] ?? imported.lastCommit;
+  return { last, lastHash: null, lastCommit, numbers };
 }
 
 /**

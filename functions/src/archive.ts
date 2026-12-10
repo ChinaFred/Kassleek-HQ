@@ -9,6 +9,7 @@ import { summarizeFight, refreshPending } from "./fights";
 import { loadCostOf, safeIndicators } from "./analysis";
 import { saveFightRaw, saveLogsRaw, saveTestRaw, unpack, loadRaw } from "./rawStore";
 import type { CostOf } from "./indicators";
+import { fileEntries, importPublications, publicationsOf } from "./deployVersions";
 
 /**
  * Archivage des combats par HQ (remplace `Garden.py archive` et l'archive Git `LWGarden/Data/fights`) : toutes les deux
@@ -506,41 +507,22 @@ export async function catchUpAccount(uid: string, farmerId: number, skip = false
 
 /**
  * Publications du déploiement (`data/publications.json`, avant `LWGarden/Data/publications.json`, du dépôt d'IA de l'administrateur) copiées dans `publications` avant
- * chaque passage : sans elles, une version publiée depuis le dernier import serait inconnue. Échec journalisé, passage poursuivi.
+ * chaque passage : sans elles, une version publiée depuis le dernier import serait inconnue. Import commun à `deployStatus`
+ * (`importPublications` : id `{compte}-{id}-{date}`, entrées déjà rangées non doublées). Échec journalisé, passage poursuivi.
  */
 async function refreshPublications(adminUid: string) {
   const token = LEEKWARS_GITHUB_TOKEN.value();
   if (!token || token === "absent") return;
   try {
     const raw = await readPublications({ name: DEFAULT_REPO, token });
-    if (!Array.isArray(raw)) throw new Error("publications.json n'est pas une liste");
-    const db = getFirestore();
-    const ok = raw.filter((p: any) => typeof p?.account === "string" && typeof p?.id === "string" && /^[\w-]{1,60}$/.test(`${p.account}-${p.id}`));
-    for (let i = 0; i < ok.length; i += 400) {
-      const batch = db.batch();
-      for (const p of ok.slice(i, i + 400)) batch.set(db.doc(`publications/${p.account}-${p.id}`), { ...p, ownerUid: adminUid }, { merge: true });
-      await batch.commit();
-    }
+    await importPublications(adminUid, fileEntries(raw, null).entries);
   } catch (e: any) {
     console.error("Archivage : publications non relues", e?.message ?? e);
   }
 }
 
-/**
- * Publications de `uid` : les siennes (`ownerUid`, déploiements par HQ et historique importé), plus, pour l'administrateur,
- * celles copiées de `publications.json` avant que l'archivage ne les rattache. Un fork partage les commits de son modèle :
- * sans ce filtre, un combat prendrait le numéro de version d'un autre éleveur.
- */
-export async function publicationsOf(uid: string): Promise<Publication[]> {
-  const db = getFirestore();
-  const adminUid = (await db.doc("config/admin").get()).get("uid");
-  const own = (await db.collection("publications").where("ownerUid", "==", uid).get()).docs;
-  // Anciens documents sans propriétaire, administrateur seul. Firestore ne sait pas chercher un champ absent : la requête
-  // ne trouve que `ownerUid: null` ; `refreshPublications` et `scripts/migrate-owner.js` posent `ownerUid` sur les autres.
-  const legacy = uid === adminUid ? (await db.collection("publications").where("ownerUid", "==", null).get()).docs : [];
-  return [...own, ...legacy].map((d) => d.data() as Publication)
-    .filter((p) => typeof p.commit === "string" && typeof p.published_at === "number");
-}
+/** Publications de `uid` (`deployVersions.ts`). */
+export { publicationsOf };
 
 /** Combats revus par passage pour corriger leur version (voir `repairVersions`). */
 const MAX_REPAIR = 300;

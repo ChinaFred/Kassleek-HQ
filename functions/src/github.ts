@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { defineSecret } from "firebase-functions/params";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY, encrypt, decrypt } from "./crypto";
+import { accountsOf, accountsOnline, deploymentsOf, syncPublications } from "./deployVersions";
 
 /** Jeton GitHub du serveur, limité à ChinaFred/Leekwars-AIs : dépôt par défaut de l'administrateur. */
 export const LEEKWARS_GITHUB_TOKEN = defineSecret("LEEKWARS_GITHUB_TOKEN");
@@ -182,11 +183,21 @@ export function pubOf(pubs: Pub[], sha: string | null | undefined, at?: number):
 
 export const versionOf = (pubs: Pub[], sha: string | null | undefined, at?: number) => pubOf(pubs, sha, at)?.number ?? null;
 
-/** Ce qui est déployé, ce qui attend sur la branche par défaut, et les derniers déploiements. */
+/**
+ * Ce qui est déployé, ce qui attend sur la branche par défaut, et les derniers déploiements. `comptes` : source unique de ce
+ * qui est en ligne sur chaque compte, quel que soit le mode (publication la plus récente toutes origines, relue dans
+ * `publications.json` à chaque appel ; état du dernier déploiement par HQ du compte s'il n'a pas fini `ok`).
+ */
 export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
   await quota(uid, "deploystatus", 200, "Trop de consultations du déploiement aujourd'hui.");
-  const r = await requireRepo(uid, req.auth?.token.admin === true);
+  const admin = req.auth?.token.admin === true;
+  const r = await requireRepo(uid, admin);
+  const accounts = await accountsOf(uid);
+  const [{ pubs: published, erreur: publicationsErreur }, deployments] = await Promise.all([
+    syncPublications(uid, admin, accounts, () => readPublications(r)), deploymentsOf(uid),
+  ]);
+  const comptes = accountsOnline(accounts, published, deployments, r.name);
   const repo = await gh(r, "");
   const branch = repo.default_branch as string;
   const head = await gh(r, `/commits/${enc(branch)}`);
@@ -238,6 +249,8 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
       date: head.commit.committer?.date,
     },
     deployed,
+    comptes,
+    publicationsErreur,
     pending,
     srcChanged,
     runs: runs.workflow_runs.map((r: any) => ({

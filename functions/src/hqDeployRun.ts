@@ -1,8 +1,9 @@
 /**
  * Déploiement des IA par HQ (ADR-003), étape 2 : écriture réelle, en mode `hq`.
  * - `setDeployMode` : chemin de déploiement de l'appelant (`users/{uid}.deployMode`, `workflow` par défaut, ou `hq`).
- * - `startDeploy` : vérifie le commit (branche par défaut, checks au vert, plafonds), numérote la version (`deployCounters/{uid}`),
- *   crée `deployments/{id}` et met en file une tâche par compte. 10 déploiements par jour, un seul en cours par éleveur.
+ * - `startDeploy` : vérifie le commit (branche par défaut, checks au vert, ou pas rouges pour une version déjà publiée), numérote la
+ *   version (`deployCounters/{uid}`, fusionné à chaque fois avec `publications.json`), crée `deployments/{id}` et met en file une
+ *   tâche par compte visé. 10 déploiements par jour, un seul en cours par éleveur. Cœur commun avec `ticketDeploy` : `launchDeploy`.
  * - `deployAccount` : file Cloud Tasks à une tâche à la fois ; chaque tâche relit le commit sur GitHub par son sha (le code
  *   des IA n'est jamais rangé dans Firestore), puis écrit le compte : dossiers absents, IA absentes, IA qui diffèrent, puis,
  *   si l'éleveur l'a confirmé (`supprimer: true` et la liste vue, `corbeille`), met à la corbeille les IA et dossiers absents
@@ -15,18 +16,19 @@ import { getFunctions } from "firebase-admin/functions";
 import { getFirestore, FieldValue, type DocumentSnapshot } from "firebase-admin/firestore";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
-import { LEEKWARS_GITHUB_TOKEN, Repo, gh, enc, readPublications, requireRepo } from "./github";
+import { LEEKWARS_GITHUB_TOKEN, Repo, gh, enc, requireRepo } from "./github";
 import { lwAuth, LwError } from "./session";
 import { toHttps } from "./fights";
 import {
-  SHA_RE, RELEASE_FILE, isReleaseFile, normalizeAiPath, ownedFarmerId, planOf, readAccount, readBlobs, readCommit, readSources,
+  SHA_RE, RELEASE_FILE, deployTarget, isReleaseFile, normalizeAiPath, ownedFarmerId, planOf, readAccount, readBlobs, readSources,
   trashOfAccount,
 } from "./hqDeploy";
 import { MAX_TRASH, confirmedOnly, emptyFolders, pathHash, type Trash } from "./deployTrash";
 import {
-  AccountState, Counter, FINAL_STATES, accountState, actionsOf, buildRelease, counterFromPublications, deploymentState,
-  folderAndName, hashSources, hasStrategySection, nextNumber, releaseLine,
+  AccountState, Counter, FINAL_STATES, accountState, actionsOf, buildRelease, deploymentState, folderAndName, hashSources,
+  hasStrategySection, mergeCounter, nextNumber, releaseLine,
 } from "./deployRelease";
+import { MAX_ACCOUNTS, parseVersion } from "./deployVersions";
 import { accountLockPath } from "./deployLock";
 
 export type DeployMode = "workflow" | "hq";
@@ -37,8 +39,7 @@ const USER_LOCK_MS = 20 * 60_000;
 const TASK_TIMEOUT_S = 900;
 const TASK_BUDGET_MS = (TASK_TIMEOUT_S - 60) * 1000;
 const MAX_PER_DAY = 10;
-/** Comptes écrits par un déploiement, au plus. */
-export const MAX_ACCOUNTS = 10;
+export { MAX_ACCOUNTS };
 /** Essais d'une tâche (Cloud Tasks) et attente entre deux. */
 const MAX_ATTEMPTS = 2;
 const BACKOFF_S = 60;
@@ -73,20 +74,6 @@ export const setDeployMode = onCall(async (req) => {
   return { mode };
 });
 
-function checksRefusal(etat: string, message?: string): string | null {
-  switch (etat) {
-    case "vert": return null;
-    case "rouge": return "Checks GitHub en échec sur ce commit : HQ ne le déploie pas.";
-    case "en_cours": return "Checks GitHub encore en cours sur ce commit : attends leur fin.";
-    case "aucun": return "Aucun check GitHub sur ce commit : HQ ne déploie qu'un commit aux checks verts.";
-    default: return message ?? "Checks GitHub illisibles : HQ ne déploie qu'un commit aux checks verts.";
-  }
-}
-
-/**
- * Lance le déploiement par HQ du commit `commit` (celui de l'aperçu) sur chaque compte de l'appelant. Rend l'id du
- * déploiement et son numéro de version ; l'écriture se fait ensuite, compte par compte, dans `deployAccount`.
- */
 /** Lectures faites avant toute requête GitHub ; remplacées par des doublures dans `test/hqDeployRun.test.js`. */
 export type Gate = {
   modeOf: (uid: string) => Promise<DeployMode>;
@@ -134,15 +121,25 @@ export function parseConfirmed(raw: unknown, maxAccounts = MAX_ACCOUNTS): Record
   return out;
 }
 
+/** Raison d'un refus de déploiement (`details.raison` de l'erreur) : `ticketDeploy` en tire son code HTTP. */
+export type Raison = "verrou" | "plafond" | "commit" | "controles" | "controles_en_cours";
+const refusal = (code: "failed-precondition" | "resource-exhausted", message: string, raison: Raison) => new HttpsError(code, message, { raison });
+const LOCKED = "Un déploiement par HQ est déjà en cours : attends sa fin.";
+const capMessage = () => `Plafond de ${MAX_PER_DAY} déploiements par jour atteint.`;
+
+/** Demande validée par `startGate` : commit (ou version), corbeille confirmée, dépôt. */
+export type Asked = { asked: string | null; version: number | null; supprimer: boolean; confirmes: Record<string, string[]> | null; r: Repo };
+
 /**
- * Contrôles de `startDeploy` avant GitHub : commit bien formé, mode `hq`, plafond du jour, aucun déploiement en cours.
- * Rend le dépôt seulement si tout passe ; la transaction de `startDeploy` refait le contrôle du plafond et du verrou.
+ * Contrôles de `startDeploy` avant GitHub : commit bien formé (ou numéro de version), mode `hq`, plafond du jour, aucun
+ * déploiement en cours. Rend le dépôt seulement si tout passe ; la transaction de `launchDeploy` refait le contrôle du
+ * plafond et du verrou.
  */
-export async function startGate(
-  uid: string, admin: boolean, data: any, g: Gate = gate,
-): Promise<{ asked: string; supprimer: boolean; confirmes: Record<string, string[]> | null; r: Repo }> {
-  const asked = String(data?.commit ?? "").trim();
-  if (!SHA_RE.test(asked)) throw new HttpsError("invalid-argument", "Commit attendu : 7 à 40 caractères hexadécimaux.");
+export async function startGate(uid: string, admin: boolean, data: any, g: Gate = gate): Promise<Asked> {
+  const version = parseVersion(data?.version);
+  const raw = data?.commit == null || data?.commit === "" ? null : String(data.commit).trim();
+  if (version !== null && raw !== null) throw new HttpsError("invalid-argument", "Commit ou version, pas les deux.");
+  if (version === null && (raw === null || !SHA_RE.test(raw))) throw new HttpsError("invalid-argument", "Commit attendu : 7 à 40 caractères hexadécimaux.");
   // Corbeille seulement sur demande explicite (booléen vrai) : toute autre valeur vaut « ne rien supprimer ».
   const supprimer = data?.supprimer === true;
   // Seuls les chemins que l'éleveur a vus peuvent partir : sans liste, pas de corbeille.
@@ -150,38 +147,45 @@ export async function startGate(
   if ((await g.modeOf(uid)) !== "hq") {
     throw new HttpsError("failed-precondition", "Ton mode de déploiement est « workflow » : choisis « HQ » dans l'écran Déploiement.");
   }
-  if ((await g.usedToday(uid)) >= MAX_PER_DAY) throw new HttpsError("resource-exhausted", `Plafond de ${MAX_PER_DAY} déploiements par jour atteint.`);
-  if ((await g.lockUntil(uid)) > Date.now()) throw new HttpsError("failed-precondition", "Un déploiement par HQ est déjà en cours : attends sa fin.");
-  return { asked, supprimer, confirmes, r: await g.repo(uid, admin) };
+  if ((await g.usedToday(uid)) >= MAX_PER_DAY) throw refusal("resource-exhausted", capMessage(), "plafond");
+  if ((await g.lockUntil(uid)) > Date.now()) throw refusal("failed-precondition", LOCKED, "verrou");
+  return { asked: raw, version, supprimer, confirmes, r: await g.repo(uid, admin) };
 }
 
-export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
+/** Qui lance : `origin` de la publication (`hq` depuis l'app, `ticket` pour un ticket automatique), auteur, tickets. */
+export type Launcher = { origin: "hq" | "ticket"; auteur: string; tickets: number[] | null; strict: boolean };
+
+/**
+ * Lance un déploiement par HQ (cœur de `startDeploy` et `ticketDeploy`) : cible (`deployTarget`), refus lisibles
+ * (`details.raison`), numéro (compteur fusionné avec `publications.json`), `deployments/{id}`, une tâche par compte visé.
+ * Retour arrière : numéro de la version gardé, `retour: true`, version remplacée par compte, jamais de corbeille.
+ */
+export async function launchDeploy(uid: string, admin: boolean, a: Asked, comptesDemandes: unknown, who: Launcher) {
   const started = Date.now();
-  const uid = await requireMember(req);
-  const admin = req.auth?.token.admin === true;
-  const { asked, supprimer, confirmes, r } = await startGate(uid, admin, req.data);
+  const { supprimer, confirmes, r } = a;
   const db = getFirestore();
   const lockRef = db.doc(userLockPath(uid));
 
-  const info = await readCommit(r, asked);
-  if (info.refus) throw new HttpsError("failed-precondition", info.refus);
-  const refus = checksRefusal(info.checks.etat, info.checks.message);
-  if (refus) throw new HttpsError("failed-precondition", refus);
-  if (!info.src) throw new HttpsError("failed-precondition", `Aucun commit ne touche src/ jusqu'à ${info.sha7}.`);
+  const target = await deployTarget(uid, admin, r, { commit: a.asked, version: a.version, comptes: comptesDemandes }, { strictFile: true, strict: who.strict });
+  const { info } = target;
+  if (info.refus) throw refusal("failed-precondition", info.refus, "commit");
+  if (target.refusControles) {
+    throw refusal("failed-precondition", target.refusControles, info.checks.etat === "en_cours" ? "controles_en_cours" : "controles");
+  }
+  if (!info.src) throw refusal("failed-precondition", `Aucun commit ne touche src/ jusqu'à ${info.sha7}.`, "commit");
   const src = info.src;
-  const local = await readSources(r, info);
-
-  const accounts = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs
-    .map((d) => ({ farmerId: ownedFarmerId(d.id, d.data(), uid), nom: String(d.get("name") ?? d.id) }))
-    .filter((a): a is { farmerId: number; nom: string } => a.farmerId !== null)
-    .sort((a, b) => a.farmerId - b.farmerId);
+  if (target.retour && supprimer) {
+    throw new HttpsError("invalid-argument", "Retour arrière : la corbeille n'est jamais proposée (les IA plus récentes restent sur le site).");
+  }
+  const accounts = target.comptes.map((c) => ({ farmerId: c.farmerId, nom: c.name }));
   if (!accounts.length) throw new HttpsError("failed-precondition", "Aucun compte Leek Wars : ajoute-en un dans Équipe.");
   if (accounts.length > MAX_ACCOUNTS) {
     throw new HttpsError("failed-precondition", `${accounts.length} comptes : HQ en déploie ${MAX_ACCOUNTS} au plus à la fois.`);
   }
   for (const id of Object.keys(confirmes ?? {})) {
-    if (!accounts.some((a) => String(a.farmerId) === id)) throw new HttpsError("invalid-argument", "Liste de la corbeille refusée : compte inconnu.");
+    if (!accounts.some((c) => String(c.farmerId) === id)) throw new HttpsError("invalid-argument", "Liste de la corbeille refusée : compte inconnu.");
   }
+  const local = await readSources(r, info);
 
   // Empreinte des sources : le numéro ne monte que si le code des IA change.
   let hash: string;
@@ -192,26 +196,26 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
     throw e instanceof HttpsError ? e : new HttpsError("failed-precondition", String(e?.message ?? e));
   }
 
-  // Administrateur : la numérotation continue celle de data/publications.json, importé une seule fois.
   const counterRef = db.doc(`deployCounters/${uid}`);
-  let imported: { counter: Counter; raw: any[] } | null = null;
-  if (admin && !(await counterRef.get()).exists) imported = await importHistory(r);
-
   const ref = db.collection("deployments").doc();
   const quotaRef = db.doc(`usage/hqdeploy-${uid}-${today()}`);
-  const comptes = Object.fromEntries(accounts.map((a) => [String(a.farmerId), {
-    nom: a.nom, etat: "en attente", dossiers: 0, creees: 0, maj: 0, inchangees: 0, aEcrire: null, faits: 0, fichierVersion: null, erreur: null,
-    corbeille: null,
-  }]));
+  const comptes = Object.fromEntries(accounts.map((c) => {
+    const online = target.enLigne.get(c.farmerId);
+    return [String(c.farmerId), {
+      nom: c.nom, etat: "en attente", dossiers: 0, creees: 0, maj: 0, inchangees: 0, aEcrire: null, faits: 0, fichierVersion: null, erreur: null,
+      corbeille: null, enLigneAvant: online ? online.commit.slice(0, 7) : null, versionRemplacee: target.parCompte[String(c.farmerId)] ?? null,
+    }];
+  }));
   const numero = await db.runTransaction(async (t) => {
     const [lock, quota, counterDoc] = await Promise.all([t.get(lockRef), t.get(quotaRef), t.get(counterRef)]);
-    if (Number(lock.get("until") ?? 0) > Date.now()) throw new HttpsError("failed-precondition", "Un déploiement par HQ est déjà en cours : attends sa fin.");
+    if (Number(lock.get("until") ?? 0) > Date.now()) throw refusal("failed-precondition", LOCKED, "verrou");
     const used = Number(quota.get("calls") ?? 0);
-    if (used >= MAX_PER_DAY) throw new HttpsError("resource-exhausted", `Plafond de ${MAX_PER_DAY} déploiements par jour atteint.`);
+    if (used >= MAX_PER_DAY) throw refusal("resource-exhausted", capMessage(), "plafond");
     // Verrou expiré d'un déploiement resté en cours (tâche arrêtée) : ses comptes non finis passent en échec.
     const previous = lock.get("deploymentId");
     const stale = typeof previous === "string" ? await t.get(db.doc(`deployments/${previous}`)) : null;
-    const counter = counterDoc.exists ? (counterDoc.data() as Counter) : imported?.counter ?? null;
+    // Un seul numéroteur : les numéros du workflow (publications.json) rejoignent le compteur avant de numéroter.
+    const counter = mergeCounter(counterDoc.exists ? (counterDoc.data() as Counter) : null, target.entries ?? []);
     const next = nextNumber(counter, src.sha, hash);
     if (stale?.exists && stale.get("etat") === "en cours") {
       const update: Record<string, unknown> = { etat: "échec", endedAt: FieldValue.serverTimestamp() };
@@ -224,24 +228,26 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
       t.update(stale.ref, update);
     }
     t.set(quotaRef, { calls: used + 1, uid }, { merge: true });
-    t.set(counterRef, { ...next.counter, ...(counterDoc.exists ? {} : { importedAt: imported ? FieldValue.serverTimestamp() : null }) }, { merge: true });
+    t.set(counterRef, {
+      ...next.counter, mergedAt: FieldValue.serverTimestamp(), ...(counterDoc.exists ? {} : { importedAt: FieldValue.serverTimestamp() }),
+    }, { merge: true });
     t.set(lockRef, { deploymentId: ref.id, until: Date.now() + USER_LOCK_MS, uid });
     t.set(ref, {
       ownerUid: uid, admin, repo: r.name, branche: info.branche, commit: info.commit, sha7: info.sha7,
       srcCommit: src.sha, srcSha7: src.sha.slice(0, 7), srcSubject: src.subject.slice(0, 500), srcMessage: src.message.slice(0, 10_000),
       srcCommittedAt: src.committedAt, titre: (info.titre ?? src.subject).slice(0, 300), numero: next.number, hash,
-      etat: "en cours", comptes, ordre: accounts.map((a) => a.farmerId), supprimer, corbeilleConfirmee: confirmes, createdAt: FieldValue.serverTimestamp(), endedAt: null,
+      etat: "en cours", comptes, ordre: accounts.map((c) => c.farmerId), supprimer, corbeilleConfirmee: confirmes, createdAt: FieldValue.serverTimestamp(), endedAt: null,
+      origin: who.origin, auteur: who.auteur, ...(who.tickets ? { tickets: who.tickets } : {}),
+      dejaPubliee: target.dejaPubliee, retour: target.retour, versionRemplacee: target.versionRemplacee,
     });
     return next.number;
   });
 
-  if (imported) await stampHistory(uid, imported.raw);
-
   // Une tâche par compte ; la file n'en joue qu'une à la fois (tous éleveurs confondus).
   try {
     const queue = getFunctions().taskQueue<{ deploymentId: string; farmerId: number }>(QUEUE);
-    for (const a of accounts) {
-      await queue.enqueue({ deploymentId: ref.id, farmerId: a.farmerId }, { id: `${ref.id}-${a.farmerId}`, dispatchDeadlineSeconds: TASK_TIMEOUT_S + 60 });
+    for (const c of accounts) {
+      await queue.enqueue({ deploymentId: ref.id, farmerId: c.farmerId }, { id: `${ref.id}-${c.farmerId}`, dispatchDeadlineSeconds: TASK_TIMEOUT_S + 60 });
     }
   } catch (e: any) {
     console.error(`Déploiement ${ref.id} : mise en file impossible`, e?.message ?? e);
@@ -249,36 +255,22 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
     await abandon(ref.id, uid, msg);
     throw new HttpsError("unavailable", msg);
   }
-  return { id: ref.id, numero };
+  return { id: ref.id, numero, retour: target.retour, versionRemplacee: target.versionRemplacee, comptes: accounts.map((c) => c.farmerId) };
+}
+
+/**
+ * Lance le déploiement par HQ du commit `commit` (celui de l'aperçu), ou de la version `version` (retour arrière), sur les
+ * comptes `comptes` de l'appelant (tous par défaut). Rend l'id du déploiement, son numéro de version, `retour`, la version
+ * remplacée et les comptes visés ; l'écriture se fait ensuite, compte par compte, dans `deployAccount`.
+ */
+export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
+  const uid = await requireMember(req);
+  const admin = req.auth?.token.admin === true;
+  const asked = await startGate(uid, admin, req.data);
+  const email = req.auth?.token.email;
+  const auteur = typeof email === "string" && email ? email.slice(0, 200) : uid;
+  return await launchDeploy(uid, admin, asked, req.data?.comptes, { origin: "hq", auteur, tickets: null, strict: false });
 });
-
-/** Lit `data/publications.json` du dépôt de l'administrateur : compteur repris et publications à rattacher à lui. */
-async function importHistory(r: Repo): Promise<{ counter: Counter; raw: any[] }> {
-  try {
-    const raw = await readPublications(r);
-    const counter = counterFromPublications(raw);
-    return { counter, raw: raw as any[] };
-  } catch (e: any) {
-    console.error("Déploiement : historique des publications illisible", e?.message ?? e);
-    throw new HttpsError("failed-precondition", "Historique data/publications.json illisible : HQ ne peut pas continuer la numérotation des versions.");
-  }
-}
-
-/** Rattache à l'administrateur les publications importées (`publications/{compte}-{id}`, mêmes ids que l'archivage). */
-async function stampHistory(uid: string, raw: any[]) {
-  const db = getFirestore();
-  const ok = raw.filter((p: any) => typeof p?.account === "string" && typeof p?.id === "string" && /^[\w-]{1,60}$/.test(`${p.account}-${p.id}`));
-  try {
-    for (let i = 0; i < ok.length; i += 400) {
-      const batch = db.batch();
-      for (const p of ok.slice(i, i + 400)) batch.set(db.doc(`publications/${p.account}-${p.id}`), { ...p, ownerUid: uid }, { merge: true });
-      await batch.commit();
-    }
-  } catch (e: any) {
-    // Le compteur est déjà repris ; l'archivage rattache aussi ces publications toutes les 2 heures.
-    console.error("Déploiement : publications importées non rattachées", e?.message ?? e);
-  }
-}
 
 /** Déploiement abandonné avant toute écriture : comptes en échec, verrou rendu. */
 async function abandon(id: string, uid: string, erreur: string) {
@@ -489,16 +481,24 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
   }
 }
 
-/** Publication du compte (champs de `publications.json`), sauf si sa dernière publication est déjà cette version. */
+/**
+ * Publication du compte (champs de `publications.json`, plus `origin`, `actor`, `rollback_of`, `tickets`), sauf si sa dernière
+ * publication est déjà cette version : celle vue au lancement toutes origines confondues (`enLigneAvant`), sinon, pour un
+ * déploiement d'avant ce champ, la dernière publiée par HQ (`lastPublished`).
+ */
 async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: string, p: Progress, trash: TrashReport | null) {
   const db = getFirestore();
   const uid = String(dep.get("ownerUid"));
   const counterRef = db.doc(`deployCounters/${uid}`);
   const srcSha7 = String(dep.get("srcSha7"));
   const now = Math.trunc(Date.now() / 1000);
+  const entry = dep.get(`comptes.${farmerId}`) ?? {};
+  const rollbackOf = Number.isInteger(entry.versionRemplacee) ? entry.versionRemplacee : null;
+  const tickets = dep.get("tickets");
   await db.runTransaction(async (t) => {
     const counter = await t.get(counterRef);
-    if (counter.get(`lastPublished.${farmerId}`) === srcSha7) return;
+    const before = "enLigneAvant" in entry ? entry.enLigneAvant : counter.get(`lastPublished.${farmerId}`);
+    if (before === srcSha7) return;
     const message = String(dep.get("srcMessage") ?? "");
     t.set(db.doc(`publications/hq-${dep.id}-${farmerId}`), {
       id: srcSha7, number: dep.get("numero"), account: nom, published_at: now,
@@ -506,7 +506,9 @@ async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: s
       commit: dep.get("srcCommit"), committed_at: dep.get("srcCommittedAt") ?? null, subject: dep.get("srcSubject") ?? "", message,
       has_strategy_section: hasStrategySection(message), dirty: false, dirty_files: [],
       changes: { created: p.creees, updated: p.maj, deleted_files: trash?.supprimees ?? 0, deleted_folders: trash?.dossiersSupprimes ?? 0 },
-      ownerUid: uid, farmerId, deploymentId: dep.id, source: "hq",
+      ownerUid: uid, farmerId, deploymentId: dep.id, source: "hq", origin: dep.get("origin") === "ticket" ? "ticket" : "hq",
+      actor: typeof dep.get("auteur") === "string" ? dep.get("auteur") : null, rollback_of: rollbackOf,
+      ...(Array.isArray(tickets) ? { tickets } : {}),
     });
     t.set(counterRef, { lastPublished: { [farmerId]: srcSha7 } }, { merge: true });
   });

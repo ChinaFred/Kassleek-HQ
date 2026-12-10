@@ -12,6 +12,10 @@ L'app s'en sert pour trois choses :
   n'utilisent pas le dépôt.
 - **Tickets** : une recommandation de configuration ou de speechs devient une issue dans ce dépôt (sans bouton
   depuis J9, comme ci-dessus).
+- **Comparer avec la version actuelle** (analyse d'un combat) : elle lance le workflow `rejeu-tour.yml` du dépôt
+  (`workflow_dispatch`, entrées `fight`, `turns`, `leek`, `ref`, `demande` ; run nommé « Rejeu <demande> … »), puis lit son
+  artefact `rejeu-<demande>` (`resultat.json`, format `rejeu-tour/1`). Il faut la permission Actions *Read and write*.
+  30 comparaisons par jour.
 
 L'administrateur garde `ChinaFred/Leekwars-AIs` et le jeton du serveur tant qu'il n'en choisit pas un autre.
 L'import quotidien de l'archive des combats ne lit que ce dépôt-là, pour les comptes de l'administrateur.
@@ -78,6 +82,7 @@ Menu ⋮ › « Mon dépôt d'IA » : le dépôt (`propriétaire/nom`, ou son ad
 | GitHub refuse (404) | dépôt mal écrit, ou jeton limité à un autre dépôt |
 | … mais pas son workflow deploy-leek.yml | workflow absent, ou permission Actions manquante |
 | Aperçu : « checks illisibles » | permissions Checks ou Commit statuses manquantes sur le jeton |
+| … pas encore le workflow « Rejeu d'un tour » | `.github/workflows/rejeu-tour.yml` absent de la branche par défaut, ou sans `workflow_dispatch` |
 | Le déploiement échoue sur GitHub | secrets Leek Wars absents ou faux : voir le run sur l'onglet Actions |
 | Mode HQ : « Checks GitHub en échec / en cours / aucun » | HQ ne déploie qu'un commit aux checks verts |
 | Mode HQ : compte « partiel » | une écriture a échoué en cours de route : relance, seul ce qui diffère est réécrit |

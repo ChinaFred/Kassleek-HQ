@@ -62,4 +62,7 @@ abstract final class HqIcons {
 
   /// Rejouer un combat solo en défi (même seed, même côté, même adversaire).
   static const rejouerEnDefi = Icons.restart_alt;
+
+  /// Comparer les décisions d'un combat avec la version actuelle de l'IA (rejeu calculé, gratuit).
+  static const comparerVersion = Icons.compare_arrows;
 }

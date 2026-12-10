@@ -12,6 +12,7 @@ import { aggregate } from "./indicators";
 import { eloVerdict, reduceLogs, RawLogs } from "./reviewData";
 import { withFarmerTalents } from "./fightSet";
 import { countIssue, quiet } from "./aiSettings";
+import { REVIEW_REPLAY_NOTE, replaysForReview, reviewInput } from "./turnReplay";
 
 /** Combats dont le journal est lu (défaites les plus serrées d'abord). */
 const READ_FIGHTS = 4;
@@ -85,8 +86,10 @@ const names = (s: any[] | undefined) => (s ?? []).map((l) => `${l.name} (talent 
 /**
  * Revue des 50 derniers combats d'une version par Claude (J12, poste `revue-combats`) : verdict Elo, agrégat des indicateurs
  * rangés, une ligne par combat et le journal de décision réduit des 4 défaites les plus serrées (ou des combats les plus
- * longs sans défaite). Au plus 3 failles, chacune avec son ticket proposé ; rangée dans `reviews`. Rien n'est ouvert sur
- * GitHub sans `reviewIssue`.
+ * longs sans défaite). Si l'éleveur a comparé certains de ces combats avec la version actuelle (`turnReplays`), leurs tours
+ * divergents sont joints (`replaysForReview`, 3 combats et 20 tours chacun au plus), déclarés non fiables ; sans rejeu, rien ne
+ * change. Au plus 3 failles, chacune avec son ticket proposé ; rangée dans `reviews`. Rien n'est ouvert sur GitHub sans
+ * `reviewIssue`.
  */
 export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 540, memory: "512MiB" }, async (req) => {
   const uid = await requireMember(req);
@@ -157,16 +160,24 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 54
   const versionPrecedente = previous
     ? { version: previous.versionLabel, verdictElo: eloVerdict(await withFarmerTalents(previous.picked)) }
     : null;
-  const input = JSON.stringify({
+  const base = {
     poireau: { nom: name, niveau: leek.level, talent: leek.talent, statistiques: leek.stats },
     version: versionLabel, verdictElo: elo, versionPrecedente, agregat: agg, combats: rows.map(lineOf), journaux: journals,
+  };
+  // Rejeux « Comparer avec la version actuelle » de ces combats (calcul gratuit) : tours divergents seulement, s'ils tiennent.
+  const replays = await replaysForReview(uid, picked.map((d) => Number(d.id))).catch((e: any) => {
+    console.error(`Revue de ${name} : rejeux illisibles, revue sans eux`, e?.message ?? e);
+    return [];
   });
+  const { input, rejeux } = reviewInput(base, replays, MAX_INPUT);
+  if (rejeux < replays.length) console.error(`Revue de ${name} : ${replays.length - rejeux} rejeu(x) écarté(s), au-delà de ${MAX_INPUT} caractères`);
   if (input.length > MAX_INPUT) {
     console.error(`Revue de ${name} : ${input.length} caractères, au-delà de ${MAX_INPUT}`);
     throw new HttpsError("failed-precondition", "Trop de données pour une revue : réessaie sur une version avec moins de combats.");
   }
   const msg = await callClaude(uid, {
-    costItem: "revue-combats", system: SYSTEM, content: input, format: FORMAT, effort: "high", maxTokens: 16000,
+    costItem: "revue-combats", system: rejeux > 0 ? SYSTEM + REVIEW_REPLAY_NOTE : SYSTEM, content: input, format: FORMAT, effort: "high",
+    maxTokens: 16000,
   });
   const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
   let out: { verdict: string; failles: any[] };

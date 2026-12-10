@@ -11,6 +11,7 @@ import '../../core/theme.dart';
 import '../../core/versions.dart';
 import '../reglages/menu_compte.dart';
 import '../stats/stats.dart' show versionRapport;
+import 'comparaison.dart';
 import 'fight_tile.dart';
 import 'rejeu.dart';
 
@@ -528,6 +529,8 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
           ),
         ),
         if (!widget.adversaire) RejeuEnDefi(f),
+        if (!widget.adversaire && f['test'] != true && f['status'] == 'done')
+          ComparaisonVersion(f),
       ],
     );
   }

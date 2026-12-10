@@ -59,13 +59,13 @@ export { enc, encPath };
 const GH_TIMEOUT_MS = 20_000;
 
 /** Corps d'une réponse lu jusqu'à `maxBytes` octets ; null au-delà (lecture arrêtée, rien de plus n'est gardé en mémoire). */
-async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
+async function readCappedBytes(res: Response, maxBytes: number): Promise<Buffer | null> {
   if (Number(res.headers.get("content-length") ?? "") > maxBytes) {
     await res.body?.cancel().catch(() => undefined);
     return null;
   }
   const reader = res.body?.getReader();
-  if (!reader) return "";
+  if (!reader) return Buffer.alloc(0);
   const chunks: Uint8Array[] = [];
   let size = 0;
   for (;;) {
@@ -78,7 +78,49 @@ async function readCapped(res: Response, maxBytes: number): Promise<string | nul
     }
     chunks.push(value);
   }
-  return Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
+}
+
+async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
+  return (await readCappedBytes(res, maxBytes))?.toString("utf8") ?? null;
+}
+
+/**
+ * Fichier binaire du dépôt servi par une redirection (archive d'un artefact : 302 vers un stockage de GitHub). La
+ * redirection est suivie à la main, sans le jeton ; le corps est refusé au-delà de `maxBytes` octets (`failed-precondition`).
+ */
+export async function ghDownload(r: Repo, sub: string, maxBytes: number): Promise<Buffer> {
+  const get = async (url: string, auth: boolean) => {
+    try {
+      return await fetch(url, {
+        redirect: "manual",
+        headers: auth ? { Authorization: `Bearer ${r.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" } : {},
+        signal: AbortSignal.timeout(GH_TIMEOUT_MS),
+      });
+    } catch (e: any) {
+      console.error(`GitHub ${sub} : ${e?.name === "TimeoutError" ? `pas de réponse en ${GH_TIMEOUT_MS / 1000} s` : "requête impossible"}`, e?.name ?? "");
+      throw new HttpsError("unavailable", "GitHub injoignable : réessaie plus tard.");
+    }
+  };
+  let res = await get(`https://api.github.com/repos/${r.name}${sub}`, true);
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.get("location") ?? "";
+    await res.body?.cancel().catch(() => undefined);
+    if (!location.startsWith("https://")) throw new HttpsError("failed-precondition", "Redirection inattendue de GitHub.");
+    res = await get(location, false);
+  }
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    console.error(`GitHub ${sub} : ${res.status}`);
+    if (res.status === 401) throw new HttpsError("permission-denied", "Jeton GitHub refusé ou expiré : remplace-le (menu ⋮ › Mon dépôt d'IA).");
+    throw new HttpsError(res.status === 403 || res.status === 404 || res.status === 410 ? "permission-denied" : "unavailable", `GitHub refuse (${res.status}).`);
+  }
+  const bytes = await readCappedBytes(res, maxBytes);
+  if (bytes === null) {
+    console.error(`GitHub ${sub} : fichier de plus de ${maxBytes} octets refusé`);
+    throw new HttpsError("failed-precondition", `Fichier trop gros sur GitHub (${maxBytes} octets au plus).`);
+  }
+  return bytes;
 }
 
 /** Appel à l'API GitHub ; `maxBytes` : réponse JSON refusée au-delà de cette taille (`failed-precondition`). */

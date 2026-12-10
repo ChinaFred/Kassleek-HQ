@@ -27,6 +27,8 @@ service cloud.firestore {
     // Combats de test contre les robots : séries et combats, à part des combats classés (fights).
     match /testSeries/{id} { allow read: if mine(); }
     match /testFights/{id} { allow read: if mine(); }
+    // « Comparer avec la version actuelle » : rejeu d'un combat par le workflow du dépôt d'IA, résultat validé par le serveur.
+    match /turnReplays/{id} { allow read: if mine(); }
     // Déploiements des IA par HQ (ADR-003) et versions publiées : écrits par les Functions seules.
     match /deployments/{id} { allow read: if mine(); }
     match /publications/{id} { allow read: if mine(); }

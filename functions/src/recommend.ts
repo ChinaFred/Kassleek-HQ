@@ -97,7 +97,9 @@ export const recommend = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
   const leek = found.docs[0].data();
   // Une demande à la fois par poireau (marqueur `recommend-{leekId}`, voir claudeRun.ts).
   const run = { label: `les recommandations de ${leek.name}`, timeoutSeconds: RECOMMEND_TIMEOUT_S };
-  return withClaudeRun(uid, `recommend-${Number(leek.id)}`, run, async () => {
+  const leekKey = Number(leek.id);
+  if (!Number.isInteger(leekKey) || leekKey <= 0) throw new HttpsError("failed-precondition", "Poireau illisible : lance une synchro.");
+  return withClaudeRun(uid, `recommend-${leekKey}`, run, async () => {
     const account = await ownedDoc(`accounts/${leek.farmerId}`, uid, "Compte inconnu.");
     const catalog: Record<string, any> = (await db.doc("meta/catalog").get()).get("items") ?? {};
     const nameOf = (kind: string, template: number) => catalog[`${kind}_${template}`]?.name ?? `#${template}`;

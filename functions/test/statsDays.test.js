@@ -17,7 +17,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   SCHEMA, FIGHT_FIELDS, counts, dayKey, dayBounds, isDayKey, relevantView, daysToMark, dayAggregate, docSize, checkForced,
-  trancheOf,
+  trancheOf, retryState, encoreOf, MAX_FAILURES, RETRY_BASE_MS, FORCED_WINDOW_DAYS,
 } = require("../lib/statsDays.js");
 const { tally, talentsOf, expectedScore, versionKey } = require("../lib/fightSet.js");
 const { leekItemUsage, reportAggregate } = require("../lib/statsQuestions.js");
@@ -134,13 +134,72 @@ test("jour civil de Paris : minuit, changements d'heure", () => {
   assert.strictEqual(dayBounds("2027-01-01").debut, Date.UTC(2026, 11, 31, 23) / 1000);
 });
 
-test("jours de forcer : format, doublons, borne", () => {
-  assert.deepStrictEqual(checkForced(undefined), { ok: true, jours: [] });
-  assert.deepStrictEqual(checkForced(["2026-12-09", "2026-12-10", "2026-12-09"]), { ok: true, jours: ["2026-12-09", "2026-12-10"] });
+test("jours de forcer : format, doublons, borne, fenêtre des 400 derniers jours", () => {
+  const now = Date.UTC(2026, 11, 10, 12);
+  assert.deepStrictEqual(checkForced(undefined, now), { ok: true, jours: [], horsFenetre: [] });
+  assert.deepStrictEqual(checkForced(["2026-12-09", "2026-12-10", "2026-12-09"], now), { ok: true, jours: ["2026-12-09", "2026-12-10"], horsFenetre: [] });
   for (const bad of ["2026-12-10", ["2026-02-30"], ["10/12/2026"], [20261210], Array(41).fill("2026-12-10")]) {
-    assert.strictEqual(checkForced(bad).ok, false, JSON.stringify(bad).slice(0, 40));
+    assert.strictEqual(checkForced(bad, now).ok, false, JSON.stringify(bad).slice(0, 40));
   }
   assert.ok(isDayKey("2028-02-29") && !isDayKey("2026-02-29"));
+  // 400 jours avant le 10 décembre 2026 : 5 novembre 2025 ; demain (horloges décalées) accepté, après-demain non.
+  assert.strictEqual(FORCED_WINDOW_DAYS, 400);
+  assert.deepStrictEqual(checkForced(["2025-11-04", "2025-11-05", "2026-12-11", "2026-12-12", "2016-01-01"], now), {
+    ok: true, jours: ["2025-11-05", "2026-12-11"], horsFenetre: ["2025-11-04", "2026-12-12", "2016-01-01"],
+  });
+});
+
+test("jour marqué en échec : attente croissante, puis abandon", () => {
+  const now = Date.UTC(2026, 11, 10, 12);
+  const min = 60_000;
+  assert.strictEqual(RETRY_BASE_MS, 15 * min);
+  for (const e of [undefined, null, 0, NaN, "2"]) assert.strictEqual(retryState(e, now, now), "pret", String(e));
+  assert.strictEqual(retryState(1, now - 14 * min, now), "differe");
+  assert.strictEqual(retryState(1, now - 15 * min, now), "pret");
+  assert.strictEqual(retryState(2, now - 29 * min, now), "differe");
+  assert.strictEqual(retryState(3, now - 59 * min, now), "differe");
+  assert.strictEqual(retryState(3, now - 60 * min, now), "pret");
+  assert.strictEqual(retryState(MAX_FAILURES, now - 1e9, now), "abandon");
+  assert.strictEqual(retryState(1, undefined, now), "pret");
+});
+
+test("encore : ni jour différé ou en échec, ni reprise arrêtée par une erreur ne font rappeler", () => {
+  assert.strictEqual(encoreOf(0, 0, "faite", false), false);
+  assert.strictEqual(encoreOf(1, 0, "faite", false), true);
+  // Jour en échec pendant l'appel (marqueur remis) ou en attente : seul marqueur restant, pas de rappel.
+  assert.strictEqual(encoreOf(1, 1, "faite", false), false);
+  assert.strictEqual(encoreOf(3, 1, "faite", false), true);
+  assert.strictEqual(encoreOf(0, 0, "en-cours", false), true);
+  assert.strictEqual(encoreOf(0, 0, "en-cours", true), false);
+  assert.strictEqual(encoreOf(0, 0, "occupee", false), true);
+});
+
+test("valeurs non finies (NaN, ±Infinity) : hors de tout total et de toute dernière valeur", () => {
+  const f = all.find((x) => counts(x) && x.type === 0 && x.result === "loss" && x.indicators?.leeks?.length);
+  const leek = f.indicators.leeks[0].name;
+  for (const bad of [NaN, Infinity, -Infinity]) {
+    const g = {
+      ...f,
+      us: f.us.map((l) => ({ ...l, talent: bad, level: bad })),
+      them: (f.them ?? []).map((l) => ({ ...l, talent: bad })),
+      indicators: {
+        ...f.indicators, turns: bad, enemyLifePct: bad, turnLimit: false,
+        leeks: f.indicators.leeks.map((l) => ({ ...l, turns: bad, tpUnder: bad, deathTurn: bad, uses: { chip_1: bad } })),
+      },
+    };
+    const d = dayAggregate([g]);
+    const walk = (v, where) => {
+      if (typeof v === "number") assert.ok(Number.isFinite(v), `${where} = ${v}`);
+      else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${where}[${i}]`));
+      else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walk(x, `${where}.${k}`);
+    };
+    walk(d, String(bad));
+    const p = d.groupes[0].poireaux.find((x) => x.nom === leek);
+    assert.strictEqual(p.talent, null);
+    assert.strictEqual(p.niveau, null);
+    assert.strictEqual(p.usage.combats, 0);
+    assert.strictEqual(d.groupes[0].defaites.sansIndicateurs, 1);
+  }
 });
 
 test("combat compté : terminé, hors test et défi, solo, fermier ou équipe, daté", () => {

@@ -172,7 +172,7 @@ const namesOf = (f: any): string[] => list(f.us).filter((x) => isObj(x) && typeo
 const idOf = (f: any): number | null => (Number.isInteger(f.id) ? f.id : null);
 /** Tour de mort du premier de nos poireaux mort, comme `premiereMort`. */
 function firstDeath(ind: any): number | null {
-  const t = list(ind?.leeks).map((l) => l?.deathTurn).filter((x): x is number => typeof x === "number").map(Math.trunc);
+  const t = list(ind?.leeks).map((l) => l?.deathTurn).filter(isNum).map(Math.trunc);
   return t.length ? Math.min(...t) : null;
 }
 
@@ -235,7 +235,7 @@ function addWaste(w: Waste, f: any, leek: string | null): boolean {
     if (!isObj(l) || (leek != null && l.name !== leek)) continue;
     const under = l.tpUnder;
     const turns = l.turns ?? ind?.turns;
-    if (typeof under !== "number" || typeof turns !== "number" || !(turns > 0)) continue;
+    if (!isNum(under) || !isNum(turns) || !(turns > 0)) continue;
     w.tours += Math.trunc(turns);
     w.toursSous += Math.trunc(under);
   }
@@ -260,14 +260,14 @@ function addLeekFight(p: LeekDay, f: any, items: Map<string, { cle: string; u: n
   const id = idOf(f);
   const us = list(f.us).find((x) => isObj(x) && x.name === p.nom);
   const last = (old: LastValue | null, v: unknown): LastValue | null =>
-    typeof v === "number" ? { t, id, v, n: (old?.n ?? 0) + 1 } : old;
+    isNum(v) ? { t, id, v, n: (old?.n ?? 0) + 1 } : old;
   p.talent = last(p.talent, us?.talent);
   p.niveau = last(p.niveau, us?.level);
   addWaste(p.gaspillage, f, p.nom);
   // Carte 7, comme `usageEquipement` : combats où le poireau a ses indicateurs.
   const l = list(f.indicators?.leeks).find((x) => isObj(x) && x.name === p.nom);
   const turns = l?.turns ?? f.indicators?.turns;
-  if (l && typeof turns === "number") {
+  if (l && isNum(turns)) {
     const n = Math.trunc(turns);
     p.usage.combats++;
     p.usage.tours += n;
@@ -279,7 +279,8 @@ function addLeekFight(p: LeekDay, f: any, items: Map<string, { cle: string; u: n
       let it = items.get(k);
       if (!it) items.set(k, (it = { cle: k, u: 0, t: 0 }));
       it.t += n;
-      it.u += typeof uses[k] === "number" ? Math.trunc(uses[k] as number) : 0;
+      const u = uses[k];
+      it.u += isNum(u) ? Math.trunc(u) : 0;
     }
   }
   if (isObj(f.fightReport)) {
@@ -346,7 +347,7 @@ export function dayAggregate(fights: any[]): DayAggregate {
       const ind = isObj(f.indicators) ? f.indicators : null;
       const enemy = ind?.enemyLifePct;
       const death = firstDeath(ind);
-      if (ind?.turnLimit === true && typeof enemy === "number") {
+      if (ind?.turnLimit === true && isNum(enemy)) {
         if (enemy >= 50) d.limiteLoin++;
         else d.limitePresque++;
       } else if (ind?.turnLimit !== true && death != null) {
@@ -393,11 +394,47 @@ export function docSize(path: string, data: unknown): number {
 /** Jours demandés par `refreshStats` (`forcer`) au plus par appel. */
 export const MAX_FORCED_DAYS = 40;
 
-/** `forcer` de `refreshStats` vérifié : liste de jours `AAAA-MM-JJ`, sans doublon, MAX_FORCED_DAYS au plus. */
-export function checkForced(raw: unknown): { ok: true; jours: string[] } | { ok: false; error: string } {
-  if (raw == null) return { ok: true, jours: [] };
+/** Jours forcés acceptés : les FORCED_WINDOW_DAYS derniers jours de Paris, jusqu'à demain (horloges décalées). */
+export const FORCED_WINDOW_DAYS = 400;
+
+/**
+ * `forcer` de `refreshStats` vérifié à l'instant `now` (ms) : liste de jours `AAAA-MM-JJ`, sans doublon, MAX_FORCED_DAYS
+ * au plus. `jours` : ceux de la fenêtre (FORCED_WINDOW_DAYS derniers jours) ; `horsFenetre` : les autres, ignorés.
+ */
+export function checkForced(
+  raw: unknown, now: number = Date.now(),
+): { ok: true; jours: string[]; horsFenetre: string[] } | { ok: false; error: string } {
+  if (raw == null) return { ok: true, jours: [], horsFenetre: [] };
   if (!Array.isArray(raw)) return { ok: false, error: "forcer : liste de jours attendue." };
   if (raw.length > MAX_FORCED_DAYS) return { ok: false, error: `forcer : ${MAX_FORCED_DAYS} jours au plus.` };
   if (!raw.every(isDayKey)) return { ok: false, error: "forcer : jour invalide (AAAA-MM-JJ attendu)." };
-  return { ok: true, jours: [...new Set(raw as string[])] };
+  const min = dayKey(now / 1000 - FORCED_WINDOW_DAYS * 86_400);
+  const max = dayKey(now / 1000 + 86_400);
+  const all = [...new Set(raw as string[])];
+  return { ok: true, jours: all.filter((j) => j >= min && j <= max), horsFenetre: all.filter((j) => j < min || j > max) };
+}
+
+/** Échecs de suite après lesquels un jour marqué n'est plus repris de lui-même (abandon signalé). */
+export const MAX_FAILURES = 4;
+/** Attente avant de reprendre un jour marqué après son n-ième échec : RETRY_BASE_MS × 2^(n-1). */
+export const RETRY_BASE_MS = 15 * 60_000;
+
+/**
+ * État d'un jour marqué d'après ses échecs de suite (`echecs`) et l'heure du dernier essai (`dernierEssai`, ms) :
+ * `pret` (à recalculer), `differe` (attente après un échec), `abandon` (MAX_FAILURES échecs). Une nouvelle écriture de
+ * combat repose le marqueur sans échec ; un jour forcé est recalculé quel que soit son état.
+ */
+export function retryState(echecs: unknown, dernierEssai: unknown, now: number): "pret" | "differe" | "abandon" {
+  if (!isNum(echecs) || echecs < 1) return "pret";
+  if (echecs >= MAX_FAILURES) return "abandon";
+  if (!isNum(dernierEssai)) return "pret";
+  return now - dernierEssai < RETRY_BASE_MS * 2 ** (Math.trunc(echecs) - 1) ? "differe" : "pret";
+}
+
+/**
+ * `encore` de `refreshStats` : rappeler tout de suite fera avancer quelque chose. Jours marqués (`reste`) hors jours
+ * différés ou abandonnés, ou en échec pendant l'appel (`differes`) ; reprise ni finie ni arrêtée par une erreur.
+ */
+export function encoreOf(reste: number, differes: number, reprise: "faite" | "en-cours" | "occupee", repriseEnErreur: boolean): boolean {
+  return reste - differes > 0 || (reprise !== "faite" && !repriseEnErreur);
 }

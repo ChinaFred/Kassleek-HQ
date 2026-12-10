@@ -633,10 +633,7 @@ class _OpponentSheet extends StatefulWidget {
 }
 
 class _OpponentSheetState extends State<_OpponentSheet> {
-  late final Future<dynamic> _opponents = callServer(
-    'fightOpponents',
-    widget.target,
-  );
+  late Future<dynamic> _opponents = callServer('fightOpponents', widget.target);
 
   @override
   Widget build(BuildContext context) {
@@ -644,7 +641,13 @@ class _OpponentSheetState extends State<_OpponentSheet> {
       future: _opponents,
       builder: (context, snap) {
         if (snap.hasError) {
-          return EtatErreur('Adversaires indisponibles.', detail: snap.error);
+          return EtatErreur(
+            'Adversaires indisponibles.',
+            detail: snap.error,
+            onRetry: () => setState(
+              () => _opponents = callServer('fightOpponents', widget.target),
+            ),
+          );
         }
         if (!snap.hasData) {
           return const EtatChargement(message: 'Recherche d\'adversaires…');

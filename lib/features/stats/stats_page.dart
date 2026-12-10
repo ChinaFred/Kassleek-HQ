@@ -914,6 +914,8 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
           corps = EtatErreur(
             'Lecture des décryptages impossible.',
             detail: snap.error,
+            // Le flux est recréé à chaque rendu : redessiner suffit à relancer la lecture.
+            onRetry: () => setState(() {}),
           );
         } else if (autre != null) {
           final fa = autre['filters'] as Map?;

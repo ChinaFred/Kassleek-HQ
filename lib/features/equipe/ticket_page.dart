@@ -60,6 +60,7 @@ class TicketPage extends StatefulWidget {
 
 class _TicketPageState extends State<TicketPage> {
   bool _busy = false;
+  int _essai = 0;
 
   Future<void> _decider(String action) async {
     String? reason;
@@ -93,6 +94,28 @@ class _TicketPageState extends State<TicketPage> {
       reason = ctrl.text;
       ctrl.dispose();
       if (ok != true) return;
+    } else {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Valider le traitement ?'),
+          content: const Text(
+            'L\'étiquette de validation sera posée sur le ticket : la session du dépôt d\'IA '
+            'implémentera la proposition telle qu\'elle est écrite.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Valider le traitement'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
     }
     if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
@@ -123,12 +146,17 @@ class _TicketPageState extends State<TicketPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Ticket'), actions: const [MenuCompte()]),
     body: StreamBuilder(
+      key: ValueKey(_essai),
       stream: FirebaseFirestore.instance
           .doc('aiRequests/${widget.id}')
           .snapshots(),
       builder: (context, snap) {
         if (snap.hasError) {
-          return EtatErreur('Ticket illisible.', detail: snap.error);
+          return EtatErreur(
+            'Ticket illisible.',
+            detail: snap.error,
+            onRetry: () => setState(() => _essai++),
+          );
         }
         if (!snap.hasData) return const EtatChargement();
         final t = snap.data!.data();

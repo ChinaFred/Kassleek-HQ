@@ -519,19 +519,59 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
         const SizedBox(height: 8),
         if (version != null)
           Text('IA : ${versionIa(version)}', style: theme.textTheme.bodySmall),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            icon: const Icon(HqIcons.voirSurLeekWars, size: 18),
-            label: const Text('Voir sur Leek Wars'),
-            onPressed: () =>
-                launchUrl(Uri.parse('https://leekwars.com/fight/${f['id']}')),
+        // Suites, de la plus légère (lecture) à celle qui consomme un défi du compte.
+        const SizedBox(height: 16),
+        Text('Aller plus loin', style: theme.textTheme.titleMedium),
+        _suite(
+          context,
+          'Le combat sur le site, avec son rejeu graphique. Lecture seule.',
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(HqIcons.voirSurLeekWars, size: 18),
+              label: const Text('Voir sur Leek Wars'),
+              onPressed: () =>
+                  launchUrl(Uri.parse('https://leekwars.com/fight/${f['id']}')),
+            ),
           ),
         ),
-        if (!widget.adversaire) RejeuEnDefi(f),
         if (!widget.adversaire && f['test'] != true && f['status'] == 'done')
-          ComparaisonVersion(f),
+          _suite(
+            context,
+            'Rejoue ces tours avec la version actuelle de l\'IA et montre où ses décisions changent. '
+            'Calcul gratuit dans ton dépôt d\'IA, sans combat sur Leek Wars (nombre limité par jour).',
+            ComparaisonVersion(f),
+          ),
+        if (!widget.adversaire)
+          peutRejouer(f)
+              ? _suite(
+                  context,
+                  'Relance ce combat en défi : même graine, même côté, même adversaire (avec son IA du jour). '
+                  'Utilise un défi du compte.',
+                  RejeuEnDefi(f),
+                )
+              : RejeuEnDefi(f),
       ],
+    );
+  }
+
+  /// Une suite de « Aller plus loin » : ce qu'elle fait en une ligne, puis l'action.
+  Widget _suite(BuildContext context, String explication, Widget action) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            explication,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          action,
+        ],
+      ),
     );
   }
 

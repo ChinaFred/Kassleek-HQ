@@ -147,27 +147,38 @@ class _Run extends StatelessWidget {
 }
 
 /// Journal des 10 derniers déploiements par HQ ; ceux en cours sont suivis en direct, compte par compte.
-class _JournalHq extends StatelessWidget {
+class _JournalHq extends StatefulWidget {
   const _JournalHq({required this.suivi, this.onFin});
   final String? suivi;
   final VoidCallback? onFin;
 
   @override
+  State<_JournalHq> createState() => _JournalHqState();
+}
+
+class _JournalHqState extends State<_JournalHq> {
+  int _essai = 0;
+
+  @override
   Widget build(BuildContext context) => StreamBuilder(
+    key: ValueKey(_essai),
     stream: deploiements().snapshots(),
     builder: (context, snap) {
       if (snap.hasError) {
-        debugPrint('Journal des déploiements illisible : ${snap.error}');
-        return const EtatErreur('Journal des déploiements illisible.');
+        return EtatErreur(
+          'Journal des déploiements illisible.',
+          detail: snap.error,
+          onRetry: () => setState(() => _essai++),
+        );
       }
       final docs = recents(snap.data, 10);
       final enCours = docs.where(
-        (d) => d.data()['etat'] == 'en cours' && d.id != suivi,
+        (d) => d.data()['etat'] == 'en cours' && d.id != widget.suivi,
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final d in enCours) SuiviDeploiement(d.id, onFin: onFin),
+          for (final d in enCours) SuiviDeploiement(d.id, onFin: widget.onFin),
           const SizedBox(height: 8),
           Text('Par HQ', style: Theme.of(context).textTheme.titleSmall),
           if (snap.hasData && docs.isEmpty)
@@ -213,16 +224,21 @@ class SuiviDeploiement extends StatefulWidget {
 
 class _SuiviDeploiementState extends State<SuiviDeploiement> {
   bool _finSignalee = false;
+  int _essai = 0;
 
   @override
   Widget build(BuildContext context) => StreamBuilder(
+    key: ValueKey(_essai),
     stream: FirebaseFirestore.instance
         .doc('deployments/${widget.id}')
         .snapshots(),
     builder: (context, snap) {
       if (snap.hasError) {
-        debugPrint('Déploiement ${widget.id} illisible : ${snap.error}');
-        return const EtatErreur('Suivi du déploiement illisible.');
+        return EtatErreur(
+          'Suivi du déploiement ${widget.id} illisible.',
+          detail: snap.error,
+          onRetry: () => setState(() => _essai++),
+        );
       }
       final d = snap.data?.data();
       if (d == null) return const SizedBox.shrink();

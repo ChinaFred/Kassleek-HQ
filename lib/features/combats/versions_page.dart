@@ -4,6 +4,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/etats.dart';
+import '../../core/icones.dart';
 import '../../core/server.dart';
 import '../reglages/menu_compte.dart';
 import 'analyse_combat_page.dart' show entier;
@@ -72,7 +73,8 @@ String? verdictComparaison(Map v, Map? prev) {
 }
 
 /// Page « Évolution des versions » d'un poireau depuis la reprise : verdict de la dernière version, courbe du talent avec
-/// les périodes de chaque version, bilan par version (solo, fermier, équipe), revue par Claude de la dernière version.
+/// les périodes de chaque version, revue par Claude de la dernière version (repliée), bilan par version (solo, fermier,
+/// équipe).
 class VersionsPage extends StatefulWidget {
   const VersionsPage({super.key, this.leekId});
   final int? leekId;
@@ -201,8 +203,10 @@ class _VersionsPageState extends State<VersionsPage> {
                 )
               else if (_history == null ||
                   ((_history!['versions'] as List?) ?? const []).isEmpty)
-                const EtatVide(
-                  'Aucun combat depuis la reprise du 27 novembre pour ce poireau.',
+                EtatVide(
+                  _history?['since'] is num
+                      ? 'Aucun combat depuis la reprise du ${_date(_history!['since'] as num)} pour ce poireau.'
+                      : 'Aucun combat compté pour ce poireau.',
                 )
               else
                 ..._contenu(context),
@@ -246,16 +250,30 @@ class _VersionsPageState extends State<VersionsPage> {
           ),
         ),
       ),
+      // Revue repliée en tête : accessible sans faire défiler ; gardée en vie repliée (appel en cours, relevé).
+      if (last['key'] != 'inconnue' && _leekId != null)
+        Card(
+          child: ExpansionTile(
+            leading: const Icon(HqIcons.claude),
+            title: const Text('Revue par Claude'),
+            subtitle: Text(
+              'Verdict et 3 failles au plus pour la ${nomVersion(last).toLowerCase()}, lus dans ses combats.',
+            ),
+            maintainState: true,
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              RevueCombats(
+                leekId: _leekId!,
+                leekName: leekName,
+                version: last['key'] as String,
+              ),
+            ],
+          ),
+        ),
       _TalentCarte(h),
       for (final (i, v) in versions.indexed.toList().reversed)
         _VersionCarte(v, prev: i > 0 ? versions[i - 1] : null),
       const _Methode(),
-      if (last['key'] != 'inconnue' && _leekId != null)
-        RevueCombats(
-          leekId: _leekId!,
-          leekName: leekName,
-          version: last['key'] as String,
-        ),
     ];
   }
 }

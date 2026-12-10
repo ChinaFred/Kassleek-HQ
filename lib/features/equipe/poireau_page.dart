@@ -507,8 +507,11 @@ class _PoireauPageState extends State<PoireauPage> {
                     ),
                 ];
                 final plusLoin = [
-                  _Titre('Aller plus loin'),
-                  _AllerPlusLoin(leek: l),
+                  _Titre('Comprendre'),
+                  _Comprendre(leek: l),
+                  const SizedBox(height: 16),
+                  _Titre('Agir'),
+                  _Agir(leek: l),
                   const SizedBox(height: 16),
                 ];
                 final combats = [
@@ -571,73 +574,81 @@ class _PoireauPageState extends State<PoireauPage> {
   }
 }
 
-/// Accès aux ateliers du poireau : recommandations, IA, versions, analyse des combats.
-class _AllerPlusLoin extends StatelessWidget {
-  const _AllerPlusLoin({required this.leek});
+void _ouvrir(BuildContext context, Widget page) =>
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+
+/// Ateliers pour comprendre le poireau : évolution des versions, bilan des combats (calculs de HQ, sans effet).
+class _Comprendre extends StatelessWidget {
+  const _Comprendre({required this.leek});
   final Map<String, dynamic> leek;
 
-  void _ouvrir(BuildContext context, Widget page) =>
-      Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Column(
+      children: [
+        ListTile(
+          leading: const Icon(HqIcons.evolutionVersions),
+          title: const Text('Évolution des versions'),
+          subtitle: const Text('Victoires et talent, version par version'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () =>
+              _ouvrir(context, VersionsPage(leekId: leek['id'] as int)),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(HqIcons.bilanCombats),
+          title: const Text('Bilan des 50 derniers combats'),
+          subtitle: const Text('Victoires, nuls et défaites comparés'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => ouvrirAnalyse(
+            context,
+            leekId: leek['id'] as int,
+            leekName: leek['name'] as String,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Ateliers pour agir sur le poireau : recommandations, réglages de l'IA, combats de test.
+class _Agir extends StatelessWidget {
+  const _Agir({required this.leek});
+  final Map<String, dynamic> leek;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Card(
-        child: Column(
-          children: [
-            ListTile(
-              leading: const Icon(HqIcons.recommandations),
-              title: const Text('Recommandations'),
-              subtitle: ResumeRecommandations(leekId: leek['id'] as int),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _ouvrir(context, RecommandationsPage(leek: leek)),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.tune),
-              title: const Text('Profil et répliques de l\'IA'),
-              subtitle: ResumeIa(leekId: leek['id'] as int),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => _ouvrir(context, IaPoireauPage(leek: leek)),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(HqIcons.evolutionVersions),
-              title: const Text('Évolution des versions'),
-              subtitle: const Text('Victoires et talent, version par version'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () =>
-                  _ouvrir(context, VersionsPage(leekId: leek['id'] as int)),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(HqIcons.bilanCombats),
-              title: const Text('Bilan des 50 derniers combats'),
-              subtitle: const Text('Victoires, nuls et défaites comparés'),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => ouvrirAnalyse(
-                context,
-                leekId: leek['id'] as int,
-                leekName: leek['name'] as String,
-              ),
-            ),
-            const Divider(height: 1),
-            ListTile(
-              leading: const Icon(Icons.science_outlined),
-              title: const Text('Combats de test'),
-              subtitle: _ResumeTests(leekId: leek['id'] as int),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () => ouvrirTest(
-                context,
-                target: {'kind': 'solo', 'leekId': leek['id']},
-                label: leek['name'] as String,
-              ),
-            ),
-          ],
+  Widget build(BuildContext context) => Card(
+    child: Column(
+      children: [
+        ListTile(
+          leading: const Icon(HqIcons.recommandations),
+          title: const Text('Recommandations'),
+          subtitle: ResumeRecommandations(leekId: leek['id'] as int),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _ouvrir(context, RecommandationsPage(leek: leek)),
         ),
-      ),
-    ],
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.tune),
+          title: const Text('Profil et répliques de l\'IA'),
+          subtitle: ResumeIa(leekId: leek['id'] as int),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _ouvrir(context, IaPoireauPage(leek: leek)),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.science_outlined),
+          title: const Text('Combats de test'),
+          subtitle: _ResumeTests(leekId: leek['id'] as int),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => ouvrirTest(
+            context,
+            target: {'kind': 'solo', 'leekId': leek['id']},
+            label: leek['name'] as String,
+          ),
+        ),
+      ],
+    ),
   );
 }
 

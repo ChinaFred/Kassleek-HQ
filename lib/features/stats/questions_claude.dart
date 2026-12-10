@@ -242,77 +242,81 @@ class ChampQuestion extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
-    return StreamBuilder(
-      stream: FirebaseFirestore.instance.doc('users/$uid').snapshots(),
-      builder: (context, snap) {
-        if (snap.hasError) {
-          return EtatErreur(
-            'Lecture de ta clé Claude impossible.',
-            detail: snap.error,
-          );
-        }
-        if (snap.hasData && snap.data!.data()?['claudeKeyHint'] == null) {
-          return Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              const Text('Ajoute ta clé Claude pour poser une question.'),
-              FilledButton.tonalIcon(
-                onPressed: () => showCleClaudeDialog(context),
-                icon: const Icon(Icons.key),
-                label: const Text('Ajouter ma clé'),
-              ),
-            ],
-          );
-        }
-        return ListenableBuilder(
-          listenable: ctrl,
-          builder: (context, _) {
-            if (ctrl.posees >= maxQuestionsFil) {
-              return Wrap(
-                spacing: 12,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  const Text('$maxQuestionsFil questions posées sur ce fil.'),
-                  FilledButton(
-                    onPressed: ctrl.nouveauFil,
-                    child: const Text('Nouveau fil'),
-                  ),
-                ],
-              );
-            }
-            final sansCombat = ctrl.threadId == null && courant.vide;
-            final actif = !ctrl.busy && !sansCombat;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    // Le flux est recréé à chaque rendu : redessiner (« Réessayer ») relance la lecture.
+    return StatefulBuilder(
+      builder: (context, redessiner) => StreamBuilder(
+        stream: FirebaseFirestore.instance.doc('users/$uid').snapshots(),
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return EtatErreur(
+              'Lecture de ta clé Claude impossible.',
+              detail: snap.error,
+              onRetry: () => redessiner(() {}),
+            );
+          }
+          if (snap.hasData && snap.data!.data()?['claudeKeyHint'] == null) {
+            return Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: ctrl.question,
-                    enabled: actif,
-                    minLines: 1,
-                    maxLines: 5,
-                    maxLength: maxLongueurQuestion,
-                    decoration: InputDecoration(
-                      labelText: 'Ta question sur ces combats',
-                      helperText: sansCombat
-                          ? 'Aucun combat dans ces filtres.'
-                          : null,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: actif ? onEnvoyer : null,
-                  child: Text(ctrl.busy ? 'Envoi…' : 'Envoyer'),
+                const Text('Ajoute ta clé Claude pour poser une question.'),
+                FilledButton.tonalIcon(
+                  onPressed: () => showCleClaudeDialog(context),
+                  icon: const Icon(Icons.key),
+                  label: const Text('Ajouter ma clé'),
                 ),
               ],
             );
-          },
-        );
-      },
+          }
+          return ListenableBuilder(
+            listenable: ctrl,
+            builder: (context, _) {
+              if (ctrl.posees >= maxQuestionsFil) {
+                return Wrap(
+                  spacing: 12,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text('$maxQuestionsFil questions posées sur ce fil.'),
+                    FilledButton(
+                      onPressed: ctrl.nouveauFil,
+                      child: const Text('Nouveau fil'),
+                    ),
+                  ],
+                );
+              }
+              final sansCombat = ctrl.threadId == null && courant.vide;
+              final actif = !ctrl.busy && !sansCombat;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: ctrl.question,
+                      enabled: actif,
+                      minLines: 1,
+                      maxLines: 5,
+                      maxLength: maxLongueurQuestion,
+                      decoration: InputDecoration(
+                        labelText: 'Ta question sur ces combats',
+                        helperText: sansCombat
+                            ? 'Aucun combat dans ces filtres.'
+                            : null,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: actif ? onEnvoyer : null,
+                    child: Text(ctrl.busy ? 'Envoi…' : 'Envoyer'),
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -499,55 +503,59 @@ class FilsPrecedents extends StatelessWidget {
   final String? sauf;
   final Map<String, int> ids;
 
+  // Le flux est recréé à chaque rendu : redessiner (« Réessayer ») relance la lecture.
   @override
-  Widget build(BuildContext context) => StreamBuilder(
-    // Pas de tri côté serveur (pas d'index composite) : peu de fils par périmètre.
-    stream: mine('statsThreads').where('scope', isEqualTo: scope).snapshots(),
-    builder: (context, snap) {
-      if (snap.hasError) {
-        return EtatErreur(
-          'Lecture des fils précédents impossible.',
-          detail: snap.error,
-        );
-      }
-      int at(Map d) =>
-          (d['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
-      final fils = [...?snap.data?.docs.where((d) => d.id != sauf)]
-        ..sort((a, b) => at(b.data()).compareTo(at(a.data())));
-      if (fils.isEmpty) return const SizedBox.shrink();
-      return ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        title: Text(
-          'Fils précédents (${fils.length})',
-          style: Theme.of(context).textTheme.titleSmall,
-        ),
-        expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final f in fils)
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              title: Text('Fil du ${_date(f.data()['createdAt'])}'),
-              subtitle: Text(
-                '${libellePerimetre(scope, (f.data()['filtres'] as Map?) ?? const {})} · '
-                '${f.data()['questions'] ?? 0} / ${f.data()['maxQuestions'] ?? maxQuestionsFil}',
-              ),
-              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                MessagesStats(
-                  id: f.id,
-                  scope: scope,
-                  leekNames: [
-                    for (final n
-                        in (f.data()['leekNames'] as List?) ?? const [])
-                      '$n',
-                  ],
-                  ids: ids,
+  Widget build(BuildContext context) => StatefulBuilder(
+    builder: (context, redessiner) => StreamBuilder(
+      // Pas de tri côté serveur (pas d'index composite) : peu de fils par périmètre.
+      stream: mine('statsThreads').where('scope', isEqualTo: scope).snapshots(),
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return EtatErreur(
+            'Lecture des fils précédents impossible.',
+            detail: snap.error,
+            onRetry: () => redessiner(() {}),
+          );
+        }
+        int at(Map d) =>
+            (d['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 0;
+        final fils = [...?snap.data?.docs.where((d) => d.id != sauf)]
+          ..sort((a, b) => at(b.data()).compareTo(at(a.data())));
+        if (fils.isEmpty) return const SizedBox.shrink();
+        return ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          title: Text(
+            'Fils précédents (${fils.length})',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final f in fils)
+              ExpansionTile(
+                tilePadding: EdgeInsets.zero,
+                title: Text('Fil du ${_date(f.data()['createdAt'])}'),
+                subtitle: Text(
+                  '${libellePerimetre(scope, (f.data()['filtres'] as Map?) ?? const {})} · '
+                  '${f.data()['questions'] ?? 0} / ${f.data()['maxQuestions'] ?? maxQuestionsFil}',
                 ),
-              ],
-            ),
-        ],
-      );
-    },
+                expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  MessagesStats(
+                    id: f.id,
+                    scope: scope,
+                    leekNames: [
+                      for (final n
+                          in (f.data()['leekNames'] as List?) ?? const [])
+                        '$n',
+                    ],
+                    ids: ids,
+                  ),
+                ],
+              ),
+          ],
+        );
+      },
+    ),
   );
 }
 

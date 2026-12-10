@@ -122,6 +122,30 @@ class _CleClaudeDialogState extends State<_CleClaudeDialog> {
     }
   }
 
+  Future<void> _supprimer(String hint) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Supprimer ta clé Claude ?'),
+        content: Text(
+          'La clé $hint sera effacée du serveur : les appels à Claude seront désactivés pour toi '
+          'jusqu\'à ce que tu en enregistres une. Elle reste valide dans la console Claude.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Supprimer la clé'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await _save('');
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -182,7 +206,7 @@ class _CleClaudeDialogState extends State<_CleClaudeDialog> {
                   Align(
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
-                      onPressed: () => _save(''),
+                      onPressed: () => _supprimer(hint),
                       icon: const Icon(Icons.delete_outline),
                       label: const Text('Supprimer ma clé'),
                     ),

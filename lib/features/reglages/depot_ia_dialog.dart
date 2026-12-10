@@ -62,6 +62,39 @@ class _DepotIaDialogState extends State<_DepotIaDialog> {
     }
   }
 
+  Future<void> _retirer(String repo) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(
+          widget.isAdmin
+              ? 'Revenir au dépôt par défaut ?'
+              : 'Retirer le dépôt $repo ?',
+        ),
+        content: Text(
+          widget.isAdmin
+              ? 'Le dépôt $repo et son jeton seront oubliés : HQ repassera par ChinaFred/Leekwars-AIs. '
+                    'Pour y revenir, il faudra ressaisir le dépôt et un jeton.'
+              : 'Le dépôt $repo et son jeton seront oubliés : déploiement des IA et tickets désactivés '
+                    'pour toi. Pour y revenir, il faudra ressaisir le dépôt et un jeton.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Annuler'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(
+              widget.isAdmin ? 'Revenir au défaut' : 'Retirer le dépôt',
+            ),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await _save('', '');
+  }
+
   @override
   Widget build(BuildContext context) {
     final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -133,7 +166,7 @@ class _DepotIaDialogState extends State<_DepotIaDialog> {
                     Align(
                       alignment: Alignment.centerLeft,
                       child: TextButton.icon(
-                        onPressed: () => _save('', ''),
+                        onPressed: () => _retirer(repo),
                         icon: const Icon(Icons.delete_outline),
                         label: Text(
                           widget.isAdmin

@@ -30,6 +30,7 @@ class RevueCombats extends StatefulWidget {
 
 class _RevueCombatsState extends State<RevueCombats> {
   bool _busy = false;
+  int _essai = 0;
   final _opening = <String>{};
 
   /// Relevé des combats fait après la confirmation, avant l'appel à Claude.
@@ -110,19 +111,13 @@ class _RevueCombatsState extends State<RevueCombats> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SizedBox(height: 12),
+        // Titre porté par le bloc replié de la page Versions.
         Row(
           children: [
-            Expanded(
-              child: Text(
-                'Revue par Claude',
-                style: theme.textTheme.titleMedium,
-              ),
-            ),
+            const Spacer(),
             ListenableBuilder(
               listenable: _releve,
               builder: (_, _) => FilledButton.tonalIcon(
@@ -146,12 +141,17 @@ class _RevueCombatsState extends State<RevueCombats> {
             child: LinearProgressIndicator(),
           ),
         StreamBuilder(
+          key: ValueKey(_essai),
           stream: mine('reviews')
               .where('leekId', isEqualTo: widget.leekId)
               .snapshots(),
           builder: (context, snap) {
             if (snap.hasError) {
-              return EtatErreur('Revues illisibles.', detail: snap.error);
+              return EtatErreur(
+                'Revues illisibles.',
+                detail: snap.error,
+                onRetry: () => setState(() => _essai++),
+              );
             }
             final docs =
                 [...?snap.data?.docs]

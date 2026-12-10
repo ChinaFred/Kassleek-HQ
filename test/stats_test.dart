@@ -455,4 +455,139 @@ void main() {
     ]);
     expect(gaspillageParVersion(all).first.cle, 'ccc3333');
   });
+
+  test('combats allégés : mêmes statistiques que les documents entiers', () {
+    // Documents tels que le serveur les écrit : champs que les statistiques ne lisent pas compris.
+    Map<String, dynamic> entier(Map<String, dynamic> f) => {
+      ...f,
+      'ownerUid': 'u',
+      'farmerId': 7,
+      'usNames': ['A'],
+      'seed': 12,
+      'us': [
+        for (final l in f['us'] as List)
+          {
+            ...l as Map,
+            'id': 1,
+            'farmerId': 7,
+            'stats': {'life': 900, 'tp': 14},
+          },
+      ],
+      'them': [
+        for (final l in f['them'] as List)
+          {
+            ...l as Map,
+            'name': 'X',
+            'level': 80,
+            'stats': {'life': 800},
+            'equipment': {'weapons': [], 'chips': []},
+          },
+      ],
+      'aiVersion': {
+        ...?f['aiVersion'] as Map?,
+        'subject': 'feat: sujet',
+        'version': 'Une phrase pour un humain.',
+        'from': 'journal',
+      },
+    };
+    final rapport = {
+      'version': versionRapport,
+      'searchCuts': [
+        {'who': 'A', 'count': 2},
+      ],
+      'gameCuts': [
+        {'who': 'A (bulbe de A)', 'turn': 4},
+      ],
+      'tp': [
+        {'who': 'A', 'turns': 10, 'tpLost': 6},
+      ],
+    };
+    Map ind(int? mort, {bool limite = false, num ennemi = 0}) => {
+      'version': 1,
+      'turns': 12,
+      'turnLimit': limite,
+      'enemyLifePct': ennemi,
+      'leeks': [
+        {
+          'name': 'A',
+          'deathTurn': mort,
+          'tpUnder': 3,
+          'turns': 12,
+          'uses': {'chip_1': 4, 'weapon_2': 6},
+          'dmgOut': 300,
+          'tpAvg': 9.5,
+        },
+      ],
+    };
+    final full = [
+      entier(
+        combat(
+          'win',
+          jour: 1,
+          version: 1,
+          indicators: ind(null),
+          report: rapport,
+          chips: [1],
+          level: 50,
+        ),
+      ),
+      entier(
+        combat(
+          'loss',
+          jour: 2,
+          us: 480,
+          them: 560,
+          version: 1,
+          indicators: ind(3),
+          level: 51,
+        ),
+      ),
+      entier({
+        ...combat(
+          'loss',
+          jour: 3,
+          type: 1,
+          version: 2,
+          indicators: ind(null, limite: true, ennemi: 30),
+          report: {
+            'version': 2,
+            'cuts': [
+              {'who': 'A', 'count': 1},
+            ],
+            'interruptions': [
+              {'who': 'A', 'count': 2},
+            ],
+          },
+        ),
+        'usFarmerTalent': 900,
+        'themFarmerTalent': 950,
+      }),
+      entier({
+        ...combat('draw', jour: 4, version: 2, chips: [1, 3]),
+        'fightReportUnavailable': true,
+      }),
+    ];
+    for (final (i, f) in full.indexed) {
+      f['id'] = 100 + i;
+    }
+    final leger = [for (final f in full) combatPourStats(f)];
+    expect(jsonEncode(leger).length, lessThan(jsonEncode(full).length));
+    for (final leek in [null, 'A']) {
+      String resume(List<Map<String, dynamic>> f) => jsonEncode(
+        resumePourClaude(
+          fights: f,
+          leek: leek,
+          type: null,
+          jours: null,
+          nomItem: (k) => k,
+        ),
+      );
+      expect(resume(leger), resume(full), reason: 'poireau $leek');
+    }
+    expect(combatsAAnalyser(leger), combatsAAnalyser(full));
+    expect(
+      versionsPresentes(leger).toString(),
+      versionsPresentes(full).toString(),
+    );
+  });
 }

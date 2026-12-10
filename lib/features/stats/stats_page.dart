@@ -1,7 +1,5 @@
 import '../../core/icones.dart';
 
-import 'dart:async';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,6 +18,14 @@ import 'questions_claude.dart';
 import 'stats.dart';
 import 'stats_cartes.dart';
 import 'stats_questions.dart';
+
+/// Combats lus par page (`_StatsPageState._lirePages`) : une page entière pèse environ 20 Mo en mémoire (documents et
+/// changements), le temps d'être allégée.
+const _parPage = 500;
+
+/// Combats lus au plus pour une période : environ 35 Mo une fois allégés. Au-delà, les plus anciens ne sont pas lus et
+/// l'écran le dit.
+const maxCombatsLus = 5000;
 
 /// Statistiques en tableau de bord : filtres fixes (poireau, type, période), constats et questions à Claude, puis
 /// 7 cartes qui répondent chacune à une question. Calculs dans `stats.dart`, cartes dans `stats_cartes.dart`.
@@ -43,99 +49,131 @@ class _StatsPageState extends State<StatsPage> {
     null,
   ); // commit ; null = toutes les versions
 
-  /// Relevé des combats du périmètre affiché : à l'ouverture (tous les comptes), puis à la demande. Les cartes se
-  /// mettent à jour seules par le flux des combats.
+  /// Relevé des combats du périmètre affiché : à l'ouverture (tous les comptes), puis à la demande. Les combats sont
+  /// relus à la fin de chaque relevé (`_suivreReleve`).
   final _releve = Releve();
 
   /// Fil de questions à Claude en cours : gardé quand les filtres changent.
   final _questions = QuestionsStats();
 
-  /// Incrémenté par « Réessayer » : recrée le flux Firestore après une erreur.
+  /// Incrémenté par « Réessayer » : recrée les flux des comptes et des poireaux après une erreur.
   int _essai = 0;
 
-  /// Combats terminés hors test, tels qu'affichés : recalculés une fois par instantané appliqué, pas à chaque build.
+  /// Combats terminés de la période, hors test et hors défi, allégés (`combatPourStats`) ; null avant la première lecture.
   List<Map<String, dynamic>>? _combats;
   Object? _erreurCombats;
 
-  /// Dernier instantané reçu des combats, appliqué ou non.
-  QuerySnapshot<Map<String, dynamic>>? _recu;
-  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _abonnement;
+  /// Date du plus ancien combat lu quand le plafond [maxCombatsLus] est atteint, sinon null.
+  DateTime? _tronqueDepuis;
 
-  /// Analyse des journaux en lot en cours : les instantanés reçus ne sont pas appliqués (chaque rapport écrit en renvoie
-  /// un) ; l'écran montre la progression, puis les cartes sont calculées une fois, à la fin.
+  /// Lecture des combats en cours : les cartes gardent la précédente jusqu'à la fin.
+  final _enLecture = ValueNotifier(false);
+
+  /// Numéro de la dernière lecture lancée, et sa fin : une lecture dépassée par une plus récente attend celle-ci.
+  int _lecture = 0;
+  Future<void> _derniere = Future.value();
+
+  /// Le relevé était en cours à sa dernière notification : sa fin relance la lecture.
+  bool _releveEnCours = false;
+
+  /// Analyse des journaux en lot en cours : l'écran montre la progression, puis les combats sont relus et les cartes
+  /// calculées une fois, à la fin.
   final _lot = ValueNotifier(false);
   late final _lotApi = LotJournaux(
     debut: () {
       if (mounted) _lot.value = true;
     },
-    attendre: _attendreRapports,
     fin: _finLot,
   );
 
   @override
   void initState() {
     super.initState();
-    _ecouter();
+    _lire();
+    _jours.addListener(_lire);
+    _releve.addListener(_suivreReleve);
     _releve.lancer(const {}, 'Tous les comptes');
   }
 
-  void _ecouter() {
-    _abonnement?.cancel();
-    _erreurCombats = null;
-    _combats = null;
-    _recu = null;
-    _abonnement = mine('fights')
-        .where('status', isEqualTo: 'done')
-        .snapshots()
-        .listen(
-          (s) {
-            _recu = s;
-            if (!_lot.value) _appliquer();
-          },
-          onError: (Object e, StackTrace st) {
-            debugPrint('Lecture des combats impossible : $e\n$st');
-            if (mounted) setState(() => _erreurCombats = e);
-          },
+  /// Fin d'un relevé : les combats rangés entre-temps (par lui ou par l'archivage planifié) sont relus, une fois.
+  void _suivreReleve() {
+    final avant = _releveEnCours;
+    _releveEnCours = _releve.enCours;
+    if (avant && !_releveEnCours) _lire();
+  }
+
+  /// Lit les combats de la période choisie (lecture ponctuelle, pas d'écoute) : à l'ouverture, au changement de période,
+  /// à la fin d'un relevé ou d'une analyse en lot, et par « Réessayer ». Rend la fin de la lecture la plus récente.
+  Future<void> _lire() => _derniere = _lirePages(++_lecture, _jours.value);
+
+  /// Pages de [_parPage] combats, du plus récent au plus ancien, [maxCombatsLus] au plus. Chaque page est allégée avant
+  /// la suivante : la mémoire ne garde jamais qu'une page entière. Une écoute de tous les combats renvoyait l'ensemble à
+  /// chaque combat écrit par un relevé (plus de 2 600 documents, environ 50 Mo par envoi) : l'app était tuée.
+  Future<void> _lirePages(int lecture, int? jours) async {
+    _enLecture.value = true;
+    try {
+      var q = mine('fights').where('status', isEqualTo: 'done');
+      if (jours != null) {
+        final depuis = DateTime.now().subtract(Duration(days: jours));
+        q = q.where(
+          'date',
+          isGreaterThanOrEqualTo: depuis.millisecondsSinceEpoch ~/ 1000,
         );
-  }
-
-  /// Applique le dernier instantané reçu : liste des combats hors test et hors défi (`compteEnStats`), recalculée ici une seule fois.
-  void _appliquer() {
-    final s = _recu;
-    if (s == null || !mounted) return;
-    setState(() {
-      _combats = [
-        for (final d in s.docs)
-          if (d.data() case final f when compteEnStats(f)) f,
-      ];
-    });
-  }
-
-  /// Attend, `max` au plus, que les combats `ids` aient leur rapport (ou la marque « plus disponible ») dans le dernier
-  /// instantané reçu. Lit seulement ces combats, toutes les 300 ms.
-  Future<void> _attendreRapports(Set<int> ids, Duration max) async {
-    bool attendu() =>
-        _recu?.docs.any(
-          (d) => ids.contains(int.tryParse(d.id)) && journalAAnalyser(d.data()),
-        ) ??
-        false;
-    final limite = DateTime.now().add(max);
-    while (mounted && DateTime.now().isBefore(limite) && attendu()) {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+      q = q.orderBy('date', descending: true);
+      final lus = <Map<String, dynamic>>[];
+      var n = 0;
+      var plein = false;
+      DocumentSnapshot<Map<String, dynamic>>? dernier;
+      while (true) {
+        final page = await (dernier == null ? q : q.startAfterDocument(dernier))
+            .limit(_parPage)
+            .get();
+        if (!mounted) return;
+        if (lecture != _lecture) return await _derniere;
+        for (final d in page.docs) {
+          final f = d.data();
+          if (compteEnStats(f)) lus.add(combatPourStats(f));
+        }
+        n += page.docs.length;
+        if (page.docs.length < _parPage) break;
+        if (n >= maxCombatsLus) {
+          plein = true;
+          break;
+        }
+        dernier = page.docs.last;
+      }
+      setState(() {
+        _combats = lus;
+        _erreurCombats = null;
+        _tronqueDepuis = plein && lus.isNotEmpty ? dateDe(lus.last) : null;
+      });
+    } catch (e, s) {
+      // Index pas encore construit après un déploiement, réseau, droits : l'écran montre l'erreur et « Réessayer ».
+      debugPrint('Lecture des combats impossible : $e\n$s');
+      if (!mounted) return;
+      if (lecture != _lecture) return await _derniere;
+      setState(() => _erreurCombats = e);
+    } finally {
+      if (mounted && lecture == _lecture) _enLecture.value = false;
     }
   }
 
-  /// Fin du lot : applique le dernier instantané (cartes et résumé calculés une fois) et attend l'image suivante.
+  /// Fin du lot : relit les combats (les rapports sont écrits avant la réponse du serveur), affiche les cartes, calculées
+  /// une fois, et attend l'image suivante.
   Future<void> _finLot() async {
     if (!mounted) return;
+    await _lire();
+    if (!mounted) return;
     _lot.value = false;
-    _appliquer();
     await WidgetsBinding.instance.endOfFrame;
   }
 
   @override
   void dispose() {
-    _abonnement?.cancel();
+    _releve.removeListener(_suivreReleve);
+    _jours.removeListener(_lire);
+    _enLecture.dispose();
     _lot.dispose();
     _leek.dispose();
     _compte.dispose();
@@ -197,21 +235,27 @@ class _StatsPageState extends State<StatsPage> {
       return EtatErreur(
         'Lecture des combats impossible.',
         detail: _erreurCombats,
-        onRetry: () => setState(() {
-          _essai++;
-          _ecouter();
-        }),
+        onRetry: () {
+          setState(() {
+            _essai++;
+            _erreurCombats = null;
+            _combats = null;
+          });
+          _lire();
+        },
       );
     }
     final all = _combats;
     if (all == null) {
       return const EtatChargement(message: 'Chargement des combats…');
     }
-    if (all.isEmpty) {
+    // Période bornée sans combat : les filtres restent affichés, pour l'élargir.
+    if (all.isEmpty && _jours.value == null) {
       return const EtatVide(
         'Aucun combat pour l\'instant : HQ range les combats toutes les deux heures, ou lance des combats depuis l\'app.',
       );
     }
+    final tronque = _tronqueDepuis;
     return ListenableBuilder(
       listenable: Listenable.merge([
         _leek,
@@ -256,15 +300,45 @@ class _StatsPageState extends State<StatsPage> {
             (compte == null ? 'Tous les poireaux' : 'Compte ${compte.nom}');
         // Relevé des comptes du périmètre affiché : celui du poireau, le compte choisi, ou tous.
         final leekId = leek == null ? null : fiches[leek]?['id'];
-        final releve = BandeauReleve(
-          releve: _releve,
-          onActualiser: () => leekId is int
-              ? _releve.lancer({'leekId': leekId}, leek)
-              : compte != null
-              ? _releve.lancer({
-                  'farmerIds': [compte.id],
-                }, 'Compte ${compte.nom}')
-              : _releve.lancer(const {}, 'Tous les comptes'),
+        final petit = Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant);
+        final releve = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            BandeauReleve(
+              releve: _releve,
+              onActualiser: () => leekId is int
+                  ? _releve.lancer({'leekId': leekId}, leek)
+                  : compte != null
+                  ? _releve.lancer({
+                      'farmerIds': [compte.id],
+                    }, 'Compte ${compte.nom}')
+                  : _releve.lancer(const {}, 'Tous les comptes'),
+            ),
+            // Écouté à part : le début et la fin d'une lecture ne recalculent pas les cartes.
+            ValueListenableBuilder(
+              valueListenable: _enLecture,
+              builder: (context, enLecture, _) => enLecture
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Lecture des combats de la période…',
+                          style: petit,
+                        ),
+                        const SizedBox(height: 4),
+                        const LinearProgressIndicator(),
+                      ],
+                    )
+                  : const SizedBox.shrink(),
+            ),
+            if (tronque != null)
+              Text(
+                'Plafond de lecture atteint ($maxCombatsLus combats) : les cartes couvrent les combats depuis le '
+                '${tronque.day}/${tronque.month} seulement.',
+                style: petit,
+              ),
+          ],
         );
         return _Tableau(
           questions: _questions,
@@ -430,16 +504,11 @@ class _Filtres extends StatelessWidget {
 
 /// Constats de Claude, questions à Claude puis les 7 cartes, sur une colonne (téléphone, ou panneau du fil ouvert)
 /// ou deux (grand écran). Le fil s'ouvre en panneau à droite à partir de [largeurPanneauQuestions], sinon en page.
-/// Analyse des journaux en lot, pilotée par « Constats Claude » et appliquée par la page : `debut` suspend l'application
-/// des instantanés des combats, `attendre` guette l'arrivée des rapports, `fin` applique le dernier instantané.
+/// Analyse des journaux en lot, pilotée par « Constats Claude » et appliquée par la page : `debut` remplace les cartes par
+/// la progression, `fin` relit les combats (rapports compris) puis affiche les cartes.
 class LotJournaux {
-  const LotJournaux({
-    required this.debut,
-    required this.attendre,
-    required this.fin,
-  });
+  const LotJournaux({required this.debut, required this.fin});
   final VoidCallback debut;
-  final Future<void> Function(Set<int> ids, Duration max) attendre;
   final Future<void> Function() fin;
 }
 
@@ -771,16 +840,15 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texte)));
   }
 
-  /// Analyse les journaux de `ids` par lots, tant qu'il en reste, puis attend que les rapports arrivent par le flux des
-  /// combats (15 s au plus). Rend false si l'éleveur a arrêté : le décryptage est alors annulé. La boucle s'arrête : chaque
-  /// appel retire de la file les combats traités, et un appel qui n'en traite aucun, ou qui atteint le plafond, l'arrête.
+  /// Analyse les journaux de `ids` par lots, tant qu'il en reste ; les rapports sont écrits avant chaque réponse, la page
+  /// les relit à la fin du lot (`LotJournaux.fin`). Rend false si l'éleveur a arrêté : le décryptage est alors annulé. La
+  /// boucle s'arrête : chaque appel retire de la file les combats traités, et un appel qui n'en traite aucun, ou qui
+  /// atteint le plafond, l'arrête.
   Future<bool> _analyserJournaux(List<int> ids) async {
     final total = ids.length;
     var file = ids;
     var faits = 0, aJour = 0, indisponibles = 0, erreurs = 0;
     var plafond = false;
-    // Combats traités dont le rapport (ou la marque « plus disponible ») doit arriver par le flux.
-    final attendus = <int>{};
     _arret.value = false;
     _progres.value = (0, total);
     while (file.isNotEmpty && !_arret.value && mounted) {
@@ -792,10 +860,6 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
       );
       int n(String k) => (r[k] as num?)?.toInt() ?? 0;
       final traites = n('traites').clamp(0, lot.length);
-      final aRevoir = {
-        ...((r['aRevoir'] as List?) ?? const []).whereType<int>(),
-      };
-      attendus.addAll(lot.take(traites).where((id) => !aRevoir.contains(id)));
       faits += n('faits');
       aJour += n('aJour');
       indisponibles += n('indisponibles');
@@ -815,7 +879,6 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
       );
       return false;
     }
-    await widget.lot.attendre(attendus, const Duration(seconds: 15));
     _message(
       'Journaux : $faits analysés, $aJour déjà à jour, $indisponibles plus disponibles, $erreurs en erreur'
       '${plafond ? ' ; plafond du jour atteint, ${file.length} non analysés' : ''}.',

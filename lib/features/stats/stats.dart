@@ -147,6 +147,58 @@ const typesCombat = {0: 'solo', 1: 'fermier', 2: 'équipe'};
 /// Libellé d'un filtre de type pour Claude et l'écran : « tous » (null), « solo », « fermier », « équipe ».
 String libelleType(int? type) => type == null ? 'tous' : typesCombat[type]!;
 
+/// Champs d'un combat lus par les statistiques : seul ce qui est gardé en mémoire par l'écran (caractéristiques, camp adverse
+/// détaillé, textes de version, dégâts… ne le sont pas). Une fonction de ce fichier qui lit un nouveau champ l'ajoute ici :
+/// `test/stats_test.dart` compare le résumé calculé sur le combat entier et sur sa version allégée.
+Map<String, dynamic> combatPourStats(Map f) {
+  Map<String, dynamic> garder(Map m, List<String> cles) => {
+    for (final k in cles)
+      if (m.containsKey(k)) k: m[k],
+  };
+  List<Map<String, dynamic>> liste(List l, List<String> cles) => [
+    for (final x in l)
+      if (x is Map) garder(x, cles),
+  ];
+  final us = f['us'], them = f['them'], v = f['aiVersion'];
+  final ind = f['indicators'], rapport = f['fightReport'];
+  return {
+    ...garder(f, const [
+      'id',
+      'date',
+      'type',
+      'context',
+      'result',
+      'usFarmerTalent',
+      'themFarmerTalent',
+      'fightReportUnavailable',
+    ]),
+    if (us is List)
+      'us': liste(us, const ['name', 'talent', 'level', 'equipment']),
+    if (them is List) 'them': liste(them, const ['talent']),
+    if (v is Map) 'aiVersion': garder(v, const ['commit', 'number']),
+    if (ind is Map)
+      'indicators': {
+        ...garder(ind, const ['turns', 'turnLimit', 'enemyLifePct']),
+        if (ind['leeks'] is List)
+          'leeks': liste(ind['leeks'] as List, const [
+            'name',
+            'deathTurn',
+            'tpUnder',
+            'turns',
+            'uses',
+          ]),
+      },
+    if (rapport is Map)
+      'fightReport': garder(rapport, const [
+        'version',
+        'searchCuts',
+        'gameCuts',
+        'cuts',
+        'interruptions',
+      ]),
+  };
+}
+
 /// Combat compté dans les statistiques : ni combat de test (contexte 0), ni défi (contexte 1 : talent inchangé, adversaire
 /// choisi, rejeux en défi compris). Même règle que `rejectReason` du serveur (`functions/src/fightSet.ts`).
 bool compteEnStats(Map f) => f['context'] != 0 && f['context'] != 1;

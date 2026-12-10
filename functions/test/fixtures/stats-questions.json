@@ -8,7 +8,9 @@
     { "cas": "caractéristiques inconnues", "item": { "cost": 2, "effects": [{ "id": 1, "value1": 10, "value2": 0 }] }, "stats": null, "attendu": null }
   ],
   "maxParTour": [
-    { "cas": "puce, recharge 2", "item": { "cost": 3, "cooldown": 2, "maxUses": null }, "tp": 10, "attendu": 0.3333 },
+    { "cas": "puce, recharge 2 : un usage tous les 2 tours", "item": { "cost": 3, "cooldown": 2, "maxUses": null }, "tp": 10, "attendu": 0.5 },
+    { "cas": "puce, recharge 3 (casque du combat 55193168 : tous les 3 tours)", "item": { "cost": 3, "cooldown": 3, "maxUses": null }, "tp": 10, "attendu": 0.3333 },
+    { "cas": "puce, recharge 1 (roche du combat 55193168 : à chaque tour)", "item": { "cost": 5, "cooldown": 1, "maxUses": 1 }, "tp": 10, "attendu": 1 },
     { "cas": "puce sans recharge, 2 usages par tour", "item": { "cost": 2, "cooldown": 0, "maxUses": 2 }, "tp": 10, "attendu": 2 },
     { "cas": "arme 3 usages, bornée par les PT", "item": { "cost": 4, "maxUses": 3 }, "tp": 10, "attendu": 2 },
     { "cas": "arme sans limite d'usages", "item": { "cost": 5, "maxUses": null }, "tp": 12, "attendu": 2 },

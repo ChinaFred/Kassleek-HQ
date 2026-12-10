@@ -70,8 +70,33 @@ test("sac à dos : coût fixe de prise en main et usages bornés", () => {
   // Arme à prendre en main (1 PT) 3 PT/usage valeur 10, 2 usages max ; puce 4 PT valeur 12. 10 PT : arme ×2 (7) = 20 + rien,
   // ou arme ×1 (4) + puce (4) = 22.
   const counts = knapsack([
-    { cost: 3, fixed: 1, max: 2, val: (k) => 10 * k },
-    { cost: 4, fixed: 0, max: 1, val: (k) => 12 * k },
+    { cost: 3, fixed: 1, max: 2, unit: 10, bonus: 0 },
+    { cost: 4, fixed: 0, max: 1, unit: 12, bonus: 0 },
   ], 10);
   assert.deepStrictEqual(counts, [1, 1]);
+});
+
+// Puces de boost de force synthétiques (+10 à +70, 1 PT, 2 tours, recharge 3) et une puce de dégâts (60, 2 PT, chaque tour).
+const boost = (n) => ({ key: `chip_9${n}`, kind: "chip", cost: 1, cooldown: 3, maxUses: 1, effects: [{ id: 38, value1: 10 * n, value2: 0, turns: 2, targets: 4 }] });
+const hit = { key: "chip_900", kind: "chip", cost: 2, cooldown: 1, maxUses: 1, effects: [{ id: 1, value1: 60, value2: 0, turns: 0, targets: 1 }] };
+const boosts = [1, 2, 3, 4, 5, 6, 7].map(boost);
+
+test("plus de 5 objets de boost : les 5 dont le boost seul rapporte le plus, quel que soit l'ordre de port", () => {
+  const s = { ...lvl20, agility: 0, tp: 20 };
+  const forward = bestRegime([hit, ...boosts], s, none, "degats");
+  const backward = bestRegime([...boosts].reverse().concat(hit), s, none, "degats");
+  assert.deepStrictEqual(forward, backward);
+  // +10 et +20 de force : hors calcul, nommés ; les 5 autres sont tenus actifs 2 tours sur 3.
+  assert.deepStrictEqual(forward.boostsIgnores, ["chip_91", "chip_92"]);
+  assert.ok(!("chip_91" in forward.uses) && forward.uses.chip_97 > 0);
+});
+
+test("sans cycle en MAX_TURNS tours : moyenne des tours simulés, plan non vide, signalée", () => {
+  // Recharges 7, 9, 11 et 13 : l'état ne se répète qu'au bout de 9 009 tours.
+  const chips = [7, 9, 11, 13].map((cd) => ({ ...hit, key: `chip_8${cd}`, cooldown: cd, cost: 1 }));
+  const r = bestRegime(chips, { ...lvl20, strength: 0, agility: 0 }, none, "degats");
+  assert.strictEqual(r.sansCycle, true);
+  assert.deepStrictEqual(Object.keys(r.uses).sort(), ["chip_811", "chip_813", "chip_87", "chip_89"]);
+  // 60 × (1/7 + 1/9 + 1/11 + 1/13) = 25,3 en moyenne, à l'arrondi des tours près.
+  assert.ok(Math.abs(r.value - 25.3) < 0.3, String(r.value));
 });

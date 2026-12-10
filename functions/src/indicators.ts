@@ -54,7 +54,8 @@ export type LeekIndicators = {
   uses: Record<string, number>;
   /**
    * Coups directs (dégâts et dégâts de vie, soumis aux boucliers) donnés par le poireau lui-même à un ennemi, et reçus d'un
-   * ennemi ; boucliers absolu et relatif (%) moyens de la cible au moment de nos coups (null sans coup). Absents des combats
+   * ennemi ; boucliers absolu et relatif (%) moyens de la cible au moment de nos coups (null sans coup). Un coup entièrement
+   * absorbé compte : le moteur émet alors une perte de 0 PV (relevé sur le combat 55193168, 12 coups sous 21 absolu). Absents des combats
    * analysés avant leur ajout : la version du calcul n'a pas changé, ils se remplissent au fil des nouveaux combats.
    */
   hitsOut?: number;

@@ -44,3 +44,9 @@ test("classement d'un objet : joué, partiel, non joué, inconnu", () => {
     { etat: "inconnue", exploite: [true], nonExploites: [], raison: "un effet de l'objet manque à la table" });
   assert.strictEqual(classify("chip", 7, [{ id: 1 }], null).etat, "inconnue");
 });
+
+test("garde du cache : 1 h pour une table lue, 5 min absente ou en erreur (l'éleveur peut l'ajouter ou la corriger)", () => {
+  const { compatTtl } = require("../lib/compat.js");
+  assert.strictEqual(compatTtl("lue"), 3600 * 1000);
+  for (const etat of ["absente", "illisible", "schema-inconnu"]) assert.strictEqual(compatTtl(etat), 5 * 60 * 1000, etat);
+});

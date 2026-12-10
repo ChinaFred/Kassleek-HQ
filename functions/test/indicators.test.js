@@ -31,6 +31,14 @@ test("combat 55193168 vu d'Elmex : mort au tour 48, 36 tours sur 47 sous 10 PT",
   );
 });
 
+test("combat 55193168 : un coup entièrement absorbé par le bouclier absolu est émis (perte de 0 PV) et compté", () => {
+  // Caillou et étincelle contre le casque d'Elmex (21 absolu) : 12 actions « PV perdus » de valeur 0, toutes sous bouclier.
+  const zero = fight.data.actions.filter((a) => a[0] === 101 && a[1] === 0 && a[2] === 0);
+  assert.equal(zero.length, 12);
+  const l = indicatorsOf(fight, ["Poireautecteur"], costOf).leeks[0];
+  assert.deepEqual([l.hitsOut, l.enemyAbsShield, l.enemyRelShield], [142, 8.3, 4.6]);
+});
+
 test("coût inconnu : PT absents, usage gardé sous le template", () => {
   const l = indicatorsOf(fight, ["Poireautecteur"], () => null).leeks[0];
   assert.equal(l.tpAvg, null);

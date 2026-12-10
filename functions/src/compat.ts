@@ -14,6 +14,8 @@ import { cached } from "./firestoreCache";
 export const COMPAT_PATH = "data/compatibilite.json";
 const MAX_BYTES = 300_000;
 const TTL_MS = 3600 * 1000;
+/** Table absente, illisible ou en erreur : gardée peu de temps, l'éleveur peut la corriger. */
+const SHORT_TTL_MS = 5 * 60 * 1000;
 const MAX_ENTRIES = 500;
 const MAX_TEXT = 400;
 const LEVELS = ["joue", "partiel", "ignore"] as const;
@@ -110,29 +112,33 @@ export function classify(kind: "weapon" | "chip", id: number, effects: { id?: un
   return { etat, exploite, nonExploites, raison: unknown ? "un effet de l'objet manque à la table" : null };
 }
 
+/** Durée de garde d'un état de la table : 1 h lue, 5 min absente, illisible ou d'un schéma inconnu. */
+export const compatTtl = (etat: CompatState["etat"]) => (etat === "lue" ? TTL_MS : SHORT_TTL_MS);
+
 /**
- * Table de compatibilité du dépôt d'IA de l'appelant, gardée 1 h (`cache/compat-{uid}-{dépôt}`). Fichier absent (404),
- * trop gros ou illisible : rangé tel quel pour 1 h. GitHub injoignable : rien n'est rangé, la dernière table connue sert.
+ * Table de compatibilité du dépôt d'IA de l'appelant (`cache/compat-{uid}-{dépôt}`), gardée selon `compatTtl` : 1 h lue ;
+ * fichier absent (404), trop gros ou illisible : 5 min. GitHub injoignable : rien n'est rangé, la dernière table connue sert.
  */
 export async function loadCompat(uid: string, admin: boolean): Promise<CompatState> {
   const repo = await repoOf(uid, admin);
   if (!repo) return { etat: "sans-depot", detail: "aucun dépôt d'IA choisi", repo: null, table: null };
   const path = `cache/compat-${uid}-${encodeURIComponent(repo.name)}`;
   return cached<CompatState>(path, TTL_MS, async () => {
+    const kept = (value: CompatState) => ({ value, keep: true, ttlMs: compatTtl(value.etat) });
     try {
       const raw = await gh<unknown>(repo, `/contents/${COMPAT_PATH}`, { headers: { Accept: "application/vnd.github.raw+json" } }, MAX_BYTES);
       const p = parseCompat(raw);
       if ("table" in p) {
         const detail = `${p.table.effets.length} effets, ${p.table.objetsExclus.length} objets exclus` +
           (p.table.ignorees ? `, ${p.table.ignorees} entrée(s) illisible(s) écartée(s)` : "");
-        return { value: { etat: "lue", detail, repo: repo.name, table: p.table }, keep: true };
+        return kept({ etat: "lue", detail, repo: repo.name, table: p.table });
       }
-      return { value: { etat: p.etat, detail: p.detail, repo: repo.name, table: null }, keep: true };
+      return kept({ etat: p.etat, detail: p.detail, repo: repo.name, table: null });
     } catch (e: any) {
       const msg = String(e?.message ?? e);
-      if (/\(404\)/.test(msg)) return { value: { etat: "absente", detail: `${COMPAT_PATH} absent de ${repo.name}`, repo: repo.name, table: null }, keep: true };
+      if (/\(404\)/.test(msg)) return kept({ etat: "absente", detail: `${COMPAT_PATH} absent de ${repo.name}`, repo: repo.name, table: null });
       if (e instanceof HttpsError && e.code === "failed-precondition") {
-        return { value: { etat: "illisible", detail: msg, repo: repo.name, table: null }, keep: true };
+        return kept({ etat: "illisible", detail: msg, repo: repo.name, table: null });
       }
       console.error(`Table de compatibilité de ${repo.name} illisible`, msg);
       return { value: { etat: "illisible", detail: `lecture impossible : ${msg}`, repo: repo.name, table: null }, keep: false };

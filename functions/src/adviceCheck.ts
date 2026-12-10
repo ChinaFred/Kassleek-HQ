@@ -38,14 +38,22 @@ export function findOption(d: Pick<Dossier, "candidats">, id: string): { c: Cand
   return null;
 }
 
+/** Caractéristiques du capital en clair, pour les raisons de retrait. */
+const STAT_NAMES: Record<string, string> = {
+  life: "vie", strength: "force", wisdom: "sagesse", agility: "agilité", resistance: "résistance", science: "science",
+  magic: "magie", frequency: "fréquence", cores: "cœurs", ram: "RAM", tp: "PT", mp: "PM",
+};
+const statName = (s: string) => STAT_NAMES[s] ?? s;
+
 /**
  * Verdict de chaque conseil, dans l'ordre (le premier arrivé garde l'emplacement, le budget et le capital) : null pour un
- * conseil dont la cible est déjà refusée, `error` pour un conseil retiré ici, `chiffres` sinon. `capitalGains` chiffre une
- * répartition de capital vérifiée (même modèle que le dossier).
+ * conseil dont la cible est déjà refusée, `error` pour un conseil retiré ici (phrase pour l'éleveur, sans identifiant
+ * interne), `chiffres` sinon. `prior` : conseils déjà donnés dans le fil, qui prennent leurs emplacements, habs et capital
+ * avant `recs` (sans verdict rendu). `capitalGains` chiffre une répartition de capital vérifiée (même modèle que le dossier).
  */
 export function checkSet(
   recs: Proposed[], d: Pick<Dossier, "candidats" | "emplacementsLibres" | "habs">, capital: number | null,
-  capitalGains: (gains: Record<string, number>) => Gains,
+  capitalGains: (gains: Record<string, number>) => Gains, prior: Proposed[] = [],
 ): Verdict[] {
   const items = new Set<string>();
   const replaced = new Set<string>();
@@ -53,24 +61,24 @@ export function checkSet(
   let spent = 0;
   let capitalSpent = 0;
   const stats = new Set<string>();
-  return recs.map((r): Verdict => {
+  const judge = (r: Proposed, priced: boolean): Verdict => {
     const t = r.target;
     if (!t) return null;
     if (t.type === "capital") {
       const overlap = Object.keys(t.gains).filter((s) => stats.has(s));
-      if (overlap.length) return { error: `${overlap.join(", ")} déjà visée par un autre conseil de capital` };
+      if (overlap.length) return { error: `${overlap.map(statName).join(", ")} : déjà visée par un autre conseil de capital` };
       if (capital != null && capitalSpent + t.cost > capital) {
         return { error: `avec les autres conseils de capital, coût ${capitalSpent + t.cost} pour ${capital} capital libre` };
       }
       capitalSpent += t.cost;
       Object.keys(t.gains).forEach((s) => stats.add(s));
-      return { chiffres: { source: "calcul", option: null, gains: capitalGains(t.gains), prix: null, obtention: null, perteNonChiffree: [], effetsNonChiffres: [] } };
+      return { chiffres: { source: "calcul", option: null, gains: priced ? capitalGains(t.gains) : {}, prix: null, obtention: null, perteNonChiffree: [], effetsNonChiffres: [] } };
     }
     const found = findOption(d, r.option);
-    if (!found) return { error: `option « ${String(r.option).slice(0, 20)} » absente du dossier : objet non chiffré par le serveur` };
+    if (!found) return { error: "objet absent des candidats chiffrés par HQ pour ce poireau" };
     const { c, o } = found;
     if (c.kind !== t.kind || o.item !== t.item || o.replaces !== (t.replaces ?? 0)) {
-      return { error: `cible incohérente avec l'option ${o.id} du dossier (${c.nom}${o.remplaceNom ? ` à la place de ${o.remplaceNom}` : ""})` };
+      return { error: `la cible ne correspond pas au changement chiffré par HQ (${c.nom}${o.remplaceNom ? ` à la place de ${o.remplaceNom}` : " ajouté"})` };
     }
     const key = `${t.kind}_${t.item}`;
     if (items.has(key)) return { error: `${c.nom} est déjà conseillé` };
@@ -94,7 +102,9 @@ export function checkSet(
         perteNonChiffree: o.perteNonChiffree, effetsNonChiffres: c.effetsNonChiffres,
       },
     };
-  });
+  };
+  prior.forEach((r) => judge(r, false));
+  return recs.map((r) => judge(r, true));
 }
 
 type Weight = { key: string; group: string | null; level: string | null };

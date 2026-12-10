@@ -37,7 +37,8 @@ const round1 = (v: number) => Math.round(v * 10) / 10;
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
 /**
- * Usages maximum d'un objet par tour : le plus petit des plafonds connus. Puce avec recharge r > 0 : 1 / (r + 1) ;
+ * Usages maximum d'un objet par tour : le plus petit des plafonds connus. Puce avec recharge r > 0 : 1 / r (un usage tous les r
+ * tours, relevé sur le combat 55193168 : casque recharge 3 tous les 3 tours, roche recharge 1 à chaque tour) ;
  * usages par tour du catalogue (`maxUses` > 0) ; PT du poireau / coût de l'objet (arrondi en dessous). Une puce sans
  * recharge se relance dans le même tour : seuls les usages par tour et les PT la limitent. Null si aucun plafond
  * n'est connu, ou si l'objet coûte plus que les PT. Même calcul dans l'app (`maxParTour`, `stats_questions.dart`).
@@ -45,7 +46,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 export function maxUsesPerTurn(item: any, tp: unknown): number | null {
   const bounds: number[] = [];
   const cd = num(item?.cooldown);
-  if (cd != null && cd > 0) bounds.push(1 / (cd + 1));
+  if (cd != null && cd > 0) bounds.push(1 / cd);
   const maxUses = num(item?.maxUses);
   if (maxUses != null && maxUses > 0) bounds.push(maxUses);
   const cost = num(item?.cost);

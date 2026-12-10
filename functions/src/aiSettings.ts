@@ -63,11 +63,31 @@ export async function countIssue(uid: string) {
 }
 
 /**
+ * Document où ranger le ticket d'un conseil de profil : le fil `advice/{adviceId}` de l'appelant pour ce poireau, ou sa réponse
+ * `messageId`. Sans `adviceId` : null (ticket ouvert depuis l'écran « IA »). Fil ou réponse inconnus : refus avant le ticket.
+ */
+async function adviceRef(uid: string, leekId: number, adviceId: unknown, messageId: unknown) {
+  if (adviceId == null || adviceId === "") return null;
+  const ID = /^[A-Za-z0-9]{10,40}$/;
+  if (typeof adviceId !== "string" || !ID.test(adviceId)) throw new HttpsError("invalid-argument", "Fil de conseils inconnu.");
+  const thread = getFirestore().doc(`advice/${adviceId}`);
+  const th = (await thread.get()).data();
+  if (!th || th.ownerUid !== uid || th.leekId !== leekId) throw new HttpsError("not-found", "Fil de conseils inconnu.");
+  if (messageId == null || messageId === "") return thread;
+  if (typeof messageId !== "string" || !ID.test(messageId)) throw new HttpsError("invalid-argument", "Réponse du fil inconnue.");
+  const msg = thread.collection("messages").doc(messageId);
+  if (!(await msg.get()).exists) throw new HttpsError("not-found", "Réponse du fil inconnue.");
+  return msg;
+}
+
+/**
  * Demande de changement du profil ou des répliques d'un poireau (J11), ouverte en issue dans le dépôt d'IA de l'appelant. Les
  * changements sont revérifiés contre le dépôt relu : niveau nommé existant pour un poids, tableau de répliques existant, lignes
  * courtes. Le ticket donne l'avant, l'après et, pour les répliques, le tableau final ; son bloc ```kassleek est appliqué, testé et
  * déployé par le workflow « Ticket automatique » du dépôt d'IA (suivi : `syncTickets`).
- * Entrée : `{leekId, kind: "profil", weights: {clé: niveau}, note?}` ou `{leekId, kind: "speech", array, lines: [], note?}`.
+ * Entrée : `{leekId, kind: "profil", weights: {clé: niveau}, note?, adviceId?, messageId?}` ou `{leekId, kind: "speech", array,
+ * lines: [], note?}`. Profil conseillé dans un fil de recommandations (`adviceId`, et `messageId` pour une réponse du fil) : le
+ * ticket est rangé dans `profilTicket` du fil ou de la réponse, que l'app lit pour ne plus proposer de l'ouvrir.
  */
 export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
@@ -76,6 +96,8 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
   // « ``` » neutralisé : la note ne doit jamais ouvrir un bloc ```kassleek appliqué sans relecture.
   const note = String(req.data?.note ?? "").trim().slice(0, 1000).replace(/`{3,}/g, "ʼʼʼ");
   if (!["profil", "speech"].includes(kind)) throw new HttpsError("invalid-argument", "Demande invalide.");
+  // Fil de recommandations d'où vient le conseil de profil : vérifié avant d'ouvrir le ticket.
+  const followed = kind === "profil" ? await adviceRef(uid, leekId, req.data?.adviceId, req.data?.messageId) : null;
   const s = await readSettings(uid, req.auth?.token.admin === true, leekId);
   let title: string;
   let body: string;
@@ -143,6 +165,11 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
     issueUrl: issue.html_url, issueNumber: issue.number, createdAt: FieldValue.serverTimestamp(),
     status: block ? "en-cours" : "attente", auto: !!block,
   });
+  // Le ticket est ouvert : un échec ici ne doit pas le faire passer pour non ouvert (journalisé, l'app le montre ouvert).
+  if (followed) {
+    await followed.update({ profilTicket: { number: issue.number, url: issue.html_url, at: FieldValue.serverTimestamp() } })
+      .catch((e: any) => console.error(`Ticket ${issue.number} non rangé dans ${followed.path}`, e?.message ?? e));
+  }
   return { url: issue.html_url, number: issue.number, auto: !!block };
 });
 

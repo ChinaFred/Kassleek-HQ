@@ -26,8 +26,10 @@ const errors = (v) => v.map((x) => (x && "error" in x ? x.error : x && x.chiffre
 test("option du dossier : chiffres repris tels quels ; option absente ou incohérente retirée", () => {
   const v = checkSet([chip("c1-1", 8), chip("zz", 8), chip("c2-2", 15, 19)], dossier, 15, noCapital);
   assert.deepStrictEqual(v[0], { chiffres: { source: "dossier", option: "c1-1", gains: g(38), prix: 3520, obtention: "a-acheter", perteNonChiffree: [], effetsNonChiffres: [] } });
-  assert.match(v[1].error, /absente du dossier/);
-  assert.match(v[2].error, /incohérente avec l'option c2-2/);
+  // Raisons lisibles par l'éleveur : aucun identifiant interne d'option (« c2-2 »).
+  assert.strictEqual(v[1].error, "objet absent des candidats chiffrés par HQ pour ce poireau");
+  assert.strictEqual(v[2].error, "la cible ne correspond pas au changement chiffré par HQ (motivation à la place de spark)");
+  for (const x of v.slice(1)) assert.doesNotMatch(x.error, /\bc\d+-\d+\b|zz/);
   assert.strictEqual(findOption(dossier, "c3-1").c.nom, "flame_thrower");
 });
 
@@ -50,8 +52,19 @@ test("capital : une caractéristique par conseil, coût cumulé dans le capital 
   const gains = (s) => ({ degats: { avant: 50, apres: 50 + s.strength, delta: s.strength, pct: null } });
   const v = checkSet([capital({ strength: 20 }, 15), capital({ strength: 2 }, 1), capital({ wisdom: 2 }, 1)], dossier, 15, gains);
   assert.deepStrictEqual(v[0].chiffres, { source: "calcul", option: null, gains: gains({ strength: 20 }), prix: null, obtention: null, perteNonChiffree: [], effetsNonChiffres: [] });
-  assert.match(v[1].error, /strength déjà visée/);
+  assert.strictEqual(v[1].error, "force : déjà visée par un autre conseil de capital");
   assert.match(v[2].error, /coût 16 pour 15 capital libre/);
+});
+
+test("question dans un fil : les conseils déjà donnés gardent leurs emplacements, habs et capital", () => {
+  const prior = [chip("c1-1", 8), capital({ strength: 20 }, 15)];
+  // L'emplacement libre et 3 520 habs sont pris par la protéine conseillée plus tôt ; le capital aussi.
+  assert.match(errors(checkSet([chip("c2-1", 15)], dossier, 15, noCapital, prior))[0], /plus d'emplacement libre/);
+  assert.match(errors(checkSet([chip("c2-2", 15, 18)], dossier, 15, noCapital, prior))[0], /7080 habs pour 5000/);
+  assert.match(errors(checkSet([chip("c1-2", 8, 18)], dossier, 15, noCapital, prior))[0], /protein est déjà conseillé/);
+  assert.match(errors(checkSet([capital({ wisdom: 2 }, 1)], dossier, 15, noCapital, prior))[0], /coût 16 pour 15/);
+  // Sans conseil antérieur : accepté.
+  assert.deepStrictEqual(errors(checkSet([chip("c2-1", 15)], dossier, 15, noCapital)), ["c2-1"]);
 });
 
 test("profil : poids du livre, niveau nommé de son groupe, différent de l'actuel, ticket prêt pour requestAiChange", () => {

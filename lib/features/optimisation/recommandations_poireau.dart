@@ -63,7 +63,8 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
       final r = await callServer('adviseLeek', {
         'leekId': _leekId,
         'skipSync': true,
-      }, const Duration(minutes: 5));
+        // Délai du serveur (`adviseLeek`, 540 s) : l'app attend la réponse payée jusqu'au bout.
+      }, const Duration(minutes: 9));
       final rejected = (r['rejected'] as List?)?.length ?? 0;
       if (rejected > 0) {
         messenger.showSnackBar(

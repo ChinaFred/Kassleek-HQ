@@ -101,3 +101,40 @@ test("capital : coûts croissants (2 force par point sous 200, 1 au-delà), effe
   // Le chiffrage d'un conseil de capital vérifié suit le même modèle que le dossier.
   assert.deepStrictEqual(capitalGains(input(), { strength: 20 }).degats, { avant: 49.9, apres: 62.8, delta: 12.9, pct: 26 });
 });
+
+test("note d'un changement : un premier bouclier ne rachète pas 40 % de dégâts perdus ; chiffres bruts inchangés", () => {
+  const { scoreOf, familyOf, FIRST_EFFECT } = require("../lib/dossier.js");
+  const swap = { degats: { avant: 100, apres: 60, delta: -40, pct: -40 }, bouclierAbsolu: { avant: 0, apres: 50, delta: 50, pct: null } };
+  assert.ok(scoreOf(swap) < 0, String(scoreOf(swap)));
+  assert.strictEqual(scoreOf({ bouclierAbsolu: swap.bouclierAbsolu }), FIRST_EFFECT);
+  assert.strictEqual(familyOf({ bouclierAbsolu: swap.bouclierAbsolu }), "bouclierAbsolu");
+  // +30 % de dégâts et un premier soin : famille des dégâts (gain relatif mesurable).
+  assert.strictEqual(familyOf({ degats: { avant: 100, apres: 130, delta: 30, pct: 30 }, soin: { avant: 0, apres: 9, delta: 9, pct: null } }), "degats");
+});
+
+test("échéance : objets restants « non évalués (délai) », comptés et dits dans les limites", () => {
+  let now = 0;
+  const d = buildDossier(input({ leek: leek(120, 2, 6), habs: 300000, budgetMs: 3000, clock: () => (now += 1000) }));
+  assert.ok(d.ecartes.nonEvalues > 0);
+  assert.match(d.ecartes.texte, /non évalués \(délai\)/);
+  assert.ok(d.limites.some((l) => l.startsWith("Temps de calcul dépassé (3 s)")));
+  assert.strictEqual(buildDossier(input({ leek: leek(120, 2, 6), habs: 300000 })).ecartes.nonEvalues, 0);
+});
+
+test("plus de 5 boosts portés : apports jamais négatifs et identiques quel que soit l'ordre de port", () => {
+  // Puces synthétiques : 7 boosts de force (+10 à +70, 1 PT, 2 tours, recharge 3) et une puce de dégâts (60, 2 PT).
+  const cat = { chip_900: { kind: "chip", name: "frappe", level: 1, cost: 2, cooldown: 1, maxUses: 1, effects: [{ id: 1, value1: 60, value2: 0, turns: 0, targets: 1 }] } };
+  for (let n = 1; n <= 7; n++) cat[`chip_9${n}`] = { kind: "chip", name: `force${n}`, level: 1, cost: 1, cooldown: 3, maxUses: 1, effects: [{ id: 38, value1: 10 * n, value2: 0, turns: 2, targets: 4 }] };
+  const chips = [900, 91, 92, 93, 94, 95, 96, 97];
+  const run = (order) => buildDossier({
+    leek: { level: 10, capital: 0, maxWeapons: 0, maxChips: 8, stats: { life: 100, strength: 0, tp: 20 }, weapons: [], chips: order.map((t) => ({ template: t })) },
+    catalog: cat, inventory: null, habs: 0, compat: null, shields: null, usage: null,
+  });
+  const a = run(chips);
+  const b = run([...chips].reverse());
+  const apports = (d) => Object.fromEntries(d.equipement.map((e) => [e.nom, e.apport]));
+  assert.deepStrictEqual(apports(a), apports(b));
+  assert.strictEqual(a.tourActuel.degats, b.tourActuel.degats);
+  for (const e of a.equipement) for (const g of Object.values(e.apport)) assert.ok(g.delta > 0, `${e.nom} : ${g.delta}`);
+  assert.ok(a.limites.some((l) => l.includes("force1, force2 hors du calcul")));
+});

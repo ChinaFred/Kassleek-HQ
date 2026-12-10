@@ -20,13 +20,13 @@ const maxPoireauxFil = 8;
 num? _num(Object? v) => v is num && v.isFinite ? v : null;
 double _r1(double v) => (v * 10).round() / 10;
 
-/// Usages maximum d'un objet par tour : le plus petit des plafonds connus (recharge r > 0 : 1 / (r + 1) ; usages par
+/// Usages maximum d'un objet par tour : le plus petit des plafonds connus (recharge r > 0 : 1 / r, un usage tous les r tours ; usages par
 /// tour du catalogue ; PT / coût, arrondi en dessous). Une puce sans recharge se relance dans le même tour. Null si
 /// aucun plafond n'est connu ou si l'objet coûte plus que les PT.
 double? maxParTour(Map? item, Object? tp) {
   final bornes = <double>[];
   final cd = _num(item?['cooldown']);
-  if (cd != null && cd > 0) bornes.add(1 / (cd + 1));
+  if (cd != null && cd > 0) bornes.add(1 / cd);
   final maxUses = _num(item?['maxUses']);
   if (maxUses != null && maxUses > 0) bornes.add(maxUses.toDouble());
   final cost = _num(item?['cost']);

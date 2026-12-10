@@ -96,6 +96,8 @@ class _FilConseilsState extends State<FilConseils> {
               profil: d['profil'],
               erreur: null,
               actif: !widget.readOnly,
+              adviceId: widget.id,
+              ticket: d['profilTicket'],
             ),
           );
     return Padding(
@@ -134,13 +136,16 @@ class _FilConseilsState extends State<FilConseils> {
                 );
               }
               if (!snap.hasData) return const EtatChargement();
-              final msgs = snap.data!.docs.map((m) => m.data()).toList();
+              final docs = snap.data!.docs;
+              final msgs = docs.map((m) => m.data()).toList();
               // Le conseil de profil suit les conseils du premier appel, avant les questions.
               final apres = msgs.lastIndexWhere(
                 (m) => m['kind'] == 'recommandation',
               );
-              Widget message(Map<String, dynamic> m) => _Message(
-                m,
+              Widget message(int i) => _Message(
+                msgs[i],
+                adviceId: widget.id,
+                messageId: docs[i].id,
                 leekId: (d['leekId'] as num?)?.toInt(),
                 farmerId: widget.readOnly ? null : widget.farmerId,
               );
@@ -153,8 +158,8 @@ class _FilConseilsState extends State<FilConseils> {
                       child: Text('Claude n\'a proposé aucun conseil.'),
                     ),
                   if (apres < 0) ?profil,
-                  for (final (i, m) in msgs.indexed) ...[
-                    message(m),
+                  for (var i = 0; i < msgs.length; i++) ...[
+                    message(i),
                     if (i == apres) ?profil,
                   ],
                 ],
@@ -206,8 +211,16 @@ class _FilConseilsState extends State<FilConseils> {
 
 /// Bulle d'un message du fil, selon son rôle et son genre.
 class _Message extends StatelessWidget {
-  const _Message(this.m, {this.leekId, this.farmerId});
+  const _Message(
+    this.m, {
+    required this.adviceId,
+    required this.messageId,
+    this.leekId,
+    this.farmerId,
+  });
   final Map<String, dynamic> m;
+  final String adviceId;
+  final String messageId;
   final int? leekId;
   final int? farmerId;
 
@@ -239,7 +252,8 @@ class _Message extends StatelessWidget {
             ),
           ] else
             SelectableText(m['text'] as String? ?? ''),
-          if (!ecarte) ChiffresConseil(m['chiffres']),
+          if (!ecarte)
+            ChiffresConseil(m['chiffres'], raison: m['chiffresRaison']),
           if (m['target'] is Map && !ecarte)
             CibleConseil(
               Map<String, dynamic>.from(m['target']),
@@ -252,6 +266,9 @@ class _Message extends StatelessWidget {
               profil: m['profil'],
               erreur: m['profilErreur'],
               actif: farmerId != null,
+              adviceId: adviceId,
+              messageId: messageId,
+              ticket: m['profilTicket'],
             ),
           if (m['truncated'] == true)
             Text(

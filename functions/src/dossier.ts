@@ -1,4 +1,7 @@
-import { EnemyShields, modelItem, ModelItem, Objective, OBJECTIVES, RawEffect, turnType, TurnType, unmodeled } from "./turnModel";
+import {
+  EnemyShields, MAX_POLICY_ITEMS, MAX_TURNS, modelItem, ModelItem, Objective, OBJECTIVES, RawEffect, RegimeMemo, turnType, TurnType,
+  unmodeled,
+} from "./turnModel";
 import { classify, Classified, CompatTable } from "./compat";
 import { obtainable, capitalProblem } from "./targets";
 import { replacementProblem, usageByItem } from "./gameRules";
@@ -17,6 +20,12 @@ const MAX_UNPRICED = 2;
 /** Objets équipés dont le retrait coûte le moins, essayés comme remplacement quand tous les emplacements sont pris. */
 const REPLACE_TRIES = 3;
 const MAX_OPTIONS = 3;
+/** Candidats chiffrés (meilleurs par famille) pour qui les autres remplacements sont essayés après le moins utile. */
+const FULL_TRIES = 2 * MAX_CANDIDATES;
+/** Temps de calcul accordé au chiffrage des candidats (ms) : au-delà, les objets restants sont « non évalués (délai) ». */
+export const BUDGET_MS = 45_000;
+/** Part dans la note d'un premier effet d'un objectif (avant nul) : sans base de comparaison, pas le plafond de +100 %. */
+export const FIRST_EFFECT = 0.25;
 const CAPITAL_STATS = ["strength", "wisdom", "agility", "resistance", "science", "magic", "tp", "life"];
 
 export const LIMITS = [
@@ -32,6 +41,10 @@ export const LIMITS = [
   "Effets non chiffrés (entraves, déplacements, invocations, vol de vie, boosts de PM, effets passifs d'arme…) : listés, " +
     "jamais comptés pour zéro en silence.",
   "Caractéristiques actuelles du poireau (équipement compris) ; dégâts de vie calculés sur ses PV max.",
+  "Note d'un changement : somme des écarts relatifs par objectif, bornés à ±100 % ; un premier effet d'un objectif (rien " +
+    `avant) compte pour +${Math.round(FIRST_EFFECT * 100)} %, une perte pour sa part réelle.`,
+  "Remplacement : chaque objet est d'abord chiffré à la place de l'objet porté le moins utile ; les autres remplacements ne " +
+    `sont essayés que pour les ${FULL_TRIES} meilleurs candidats.`,
 ];
 
 type Leek = {
@@ -50,6 +63,9 @@ export type DossierInput = {
   usage: ReturnType<typeof usageByItem> | null;
   /** Libellé d'un effet (« Dégâts de 15 à 20 »). */
   describe?: (e: RawEffect) => string;
+  /** Temps accordé au chiffrage des candidats (ms, `BUDGET_MS` par défaut) et horloge (tests). */
+  budgetMs?: number;
+  clock?: () => number;
 };
 
 export type Gain = { avant: number; apres: number; delta: number; pct: number | null };
@@ -68,12 +84,18 @@ export type Candidate = {
   options: Option[];
 };
 
-/** Objectif du plus fort gain relatif (avant nul : gain compté comme +100 %). */
+/** Part d'un écart dans la note : relative à l'avant, bornée à ±1 ; rien avant (moins de 1) : `FIRST_EFFECT`. */
+export function relativeGain(x: Gain): number {
+  if (x.avant < 1) return x.delta > 0 ? FIRST_EFFECT : 0;
+  return Math.max(-1, Math.min(1, x.delta / x.avant));
+}
+
+/** Objectif du plus fort gain relatif (`relativeGain`). */
 export function familyOf(g: Gains): Objective | null {
   let best: Objective | null = null;
   let top = 0;
   for (const [o, x] of Object.entries(g)) {
-    const r = x!.delta / Math.max(1, x!.avant);
+    const r = relativeGain(x!);
     if (r > top) [best, top] = [o as Objective, r];
   }
   return best;
@@ -95,6 +117,10 @@ export function gainsOf(before: TurnType, after: TurnType): Gains {
   return out;
 }
 
+/** Écarts d'un seul signe (pertes ou gains) : sert à l'apport, jamais négatif du fait du modèle. */
+const signed = (g: Gains, sign: 1 | -1): Gains =>
+  Object.fromEntries(Object.entries(g).filter(([, x]) => x!.delta * sign > 0)) as Gains;
+
 /**
  * Sélection des candidats chiffrés : groupés par famille (objectif du plus fort gain relatif), chaque groupe trié par gain
  * absolu dans sa famille (meilleure option), puis pris tour à tour dans l'ordre dégâts, soin, bouclier absolu, bouclier
@@ -111,9 +137,9 @@ export function selectByFamily(cands: Candidate[], max: number): Candidate[] {
   return [...out, ...rest.slice(0, max - out.length)];
 }
 
-/** Note d'un changement : somme des écarts relatifs bornés à ±1 par objectif (sans unité commune entre objectifs). */
+/** Note d'un changement : somme des parts de chaque écart (`relativeGain`), sans unité commune entre objectifs. */
 export function scoreOf(g: Gains): number {
-  return Object.values(g).reduce((s, x) => s + Math.max(-1, Math.min(1, x!.delta / Math.max(1, x!.avant))), 0);
+  return Object.values(g).reduce((s, x) => s + relativeGain(x!), 0);
 }
 
 /** Effets d'un objet en clair, avec les effets que l'IA n'exploite pas retirés du modèle. */
@@ -135,12 +161,19 @@ function prepared(key: string, info: any, compat: CompatTable | null, describe: 
   return { kind, id, model, compat: c, nonChiffres, chiffre };
 }
 
+const OBJECTIVE_NAMES: Record<Objective, string> = {
+  degats: "dégâts", soin: "soin", bouclierAbsolu: "bouclier absolu", bouclierRelatif: "bouclier relatif",
+};
+
 /**
  * Dossier de décision. `tourActuel` : tour type de l'équipement porté ; `candidats` : 10 au plus, triés par note du meilleur
  * changement (candidats sans effet chiffré à la fin) ; `ecartes` : objets non retenus par raison ; `capital` : effet des paliers.
+ * Coût borné : régimes mis en commun (`RegimeMemo`), un seul remplacement essayé d'abord, échéance `budgetMs`.
  */
 export function buildDossier(input: DossierInput) {
   const { leek, catalog, compat } = input;
+  const clock = input.clock ?? Date.now;
+  const deadline = clock() + (input.budgetMs ?? BUDGET_MS);
   const describe = input.describe ?? ((e: RawEffect) => `effet n°${num(e.id)}`);
   const stats = leek.stats ?? {};
   const shields = input.shields ?? { absolu: 0, relatif: 0 };
@@ -155,17 +188,26 @@ export function buildDossier(input: DossierInput) {
     return p;
   };
   const allWorn = [...worn.weapon, ...worn.chip];
-  const tt = (keys: string[], s = stats) => turnType(keys.map((k) => get(k).model), s, shields);
+  const memo: RegimeMemo = new Map();
+  const tt = (keys: string[], s = stats) => turnType(keys.map((k) => get(k).model), s, shields, memo);
   const base = tt(allWorn);
+  const limites = [...LIMITS];
 
-  // Retrait de chaque objet porté : ce qu'il rapporte au tour type (les moins utiles sont les remplacements essayés).
-  const removal = new Map<string, number>(allWorn.map((k) => [k, scoreOf(gainsOf(base, tt(allWorn.filter((x) => x !== k))))]));
+  // Retrait de chaque objet porté : pertes au tour type (les moins utiles sont les remplacements essayés) et apport. Un retrait
+  // qui « augmente » un objectif est une limite du modèle (usages choisis tour par tour, 5 objets de boost) : compté nul.
+  const without = new Map(allWorn.map((k) => [k, tt(allWorn.filter((x) => x !== k))]));
+  const removal = new Map(allWorn.map((k) => [k, scoreOf(signed(gainsOf(base, without.get(k)!), -1))]));
+  const notMonotone = allWorn.filter((k) => Object.keys(signed(gainsOf(without.get(k)!, base), -1)).length);
+  if (notMonotone.length) {
+    limites.push(`Retirer ${notMonotone.map((k) => nameOf(catalog[k], k)).join(", ")} ne baisse pas tous les objectifs du ` +
+      "tour type modélisé : l'apport de cet objet y est compté nul (usages choisis tour par tour, 5 objets de boost au plus).");
+  }
   const slots = { weapon: leek.maxWeapons, chip: leek.maxChips };
   const free = (kind: "weapon" | "chip") => (typeof slots[kind] === "number" ? Math.max(0, slots[kind]! - worn[kind].length) : null);
 
-  const ecartes = { niveau: 0, nonObtenable: 0, tropCher: 0, nonJoue: 0, sansGain: 0, garde: 0, horsSelection: 0 };
-  const priced: Candidate[] = [];
-  const unpriced: Candidate[] = [];
+  const ecartes = { niveau: 0, nonObtenable: 0, tropCher: 0, nonJoue: 0, sansGain: 0, garde: 0, horsSelection: 0, nonEvalues: 0 };
+  type Pending = { cand: Candidate; key: string; chiffre: boolean; targets: (string | null)[] };
+  const pending: Pending[] = [];
   for (const [key, info] of Object.entries(catalog)) {
     if (info?.kind !== "weapon" && info?.kind !== "chip") continue;
     const kind: "weapon" | "chip" = info.kind;
@@ -181,33 +223,62 @@ export function buildDossier(input: DossierInput) {
     if (p.compat.etat === "non-joue") { ecartes.nonJoue++; continue; }
     // Emplacement libre : ajout ; sinon remplacement des objets portés les moins utiles, garde du remplacement respectée.
     const targets = free(kind) !== 0 ? [null]
-      : [...worn[kind]].sort((a, b) => removal.get(b)! - removal.get(a)!).filter((r) => !replacementProblem(
+      : [...worn[kind]].sort((a, b) => removal.get(b)! - removal.get(a)! || (a < b ? -1 : 1)).filter((r) => !replacementProblem(
         { key: r, name: nameOf(catalog[r], r), info: catalog[r] }, { name: nameOf(info, key), info }, input.usage, stats,
       )).slice(0, REPLACE_TRIES);
     if (!targets.length) { ecartes.garde++; continue; }
-    const cand: Candidate = {
-      id: "", type: kind === "weapon" ? "arme" : "puce", kind, item: id, nom: nameOf(info, key), niveau: info.level,
-      obtention: how, prix, compatibilite: p.compat.etat,
-      effetsNonExploites: p.compat.nonExploites.map((e) => `${e.nom} : ${e.raison}`),
-      effetsNonChiffres: p.nonChiffres, chiffre: p.chiffre, famille: null, options: [],
-    };
-    const opts = targets.map((r) => {
-      const g = p.chiffre ? gainsOf(base, tt([...allWorn.filter((x) => x !== r), key])) : {};
-      const lost = r ? get(r).nonChiffres : [];
-      return { o: { id: "", item: id, replaces: r ? Number(r.split("_")[1]) : 0, remplaceNom: r ? nameOf(catalog[r], r) : null, gains: g, perteNonChiffree: lost }, s: scoreOf(g) };
-    }).sort((a, b) => b.s - a.s).slice(0, MAX_OPTIONS);
-    cand.options = opts.map((x) => x.o);
-    cand.famille = familyOf(opts[0].o.gains);
-    if (p.chiffre) {
-      if (!(opts[0].s > 1e-9) && !p.nonChiffres.length) { ecartes.sansGain++; continue; }
-      priced.push(cand);
-    } else if (p.nonChiffres.length) unpriced.push(cand);
-    else ecartes.sansGain++;
+    pending.push({
+      key, chiffre: p.chiffre, targets,
+      cand: {
+        id: "", type: kind === "weapon" ? "arme" : "puce", kind, item: id, nom: nameOf(info, key), niveau: info.level,
+        obtention: how, prix, compatibilite: p.compat.etat,
+        effetsNonExploites: p.compat.nonExploites.map((e) => `${e.nom} : ${e.raison}`),
+        effetsNonChiffres: p.nonChiffres, chiffre: p.chiffre, famille: null, options: [],
+      },
+    });
   }
+  const optionOf = (x: Pending, r: string | null): Option => ({
+    id: "", item: x.cand.item, replaces: r ? Number(r.split("_")[1]) : 0, remplaceNom: r ? nameOf(catalog[r], r) : null,
+    gains: x.chiffre ? gainsOf(base, tt([...allWorn.filter((k) => k !== r), x.key])) : {}, perteNonChiffree: r ? get(r).nonChiffres : [],
+  });
+  const setOptions = (x: Pending, opts: Option[]) => {
+    x.cand.options = opts.map((o) => ({ o, s: scoreOf(o.gains) })).sort((a, b) => b.s - a.s).slice(0, MAX_OPTIONS).map((y) => y.o);
+    x.cand.famille = familyOf(x.cand.options[0].gains);
+  };
+  // Chiffrage, objets de plus haut niveau d'abord : un seul remplacement (le moins utile), dans le temps accordé.
+  pending.sort((a, b) => b.cand.niveau - a.cand.niveau || (a.key < b.key ? -1 : 1));
+  const priced: Pending[] = [];
+  const unpriced: Candidate[] = [];
+  for (const x of pending) {
+    if (!x.chiffre) {
+      if (!x.cand.effetsNonChiffres.length) { ecartes.sansGain++; continue; }
+      setOptions(x, x.targets.map((r) => optionOf(x, r)));
+      unpriced.push(x.cand);
+      continue;
+    }
+    if (clock() > deadline) { ecartes.nonEvalues++; continue; }
+    setOptions(x, [optionOf(x, x.targets[0])]);
+    if (!(scoreOf(x.cand.options[0].gains) > 1e-9) && !x.cand.effetsNonChiffres.length) { ecartes.sansGain++; continue; }
+    priced.push(x);
+  }
+  // Autres remplacements pour les meilleurs candidats seulement.
+  const byCand = new Map(priced.map((x) => [x.cand, x]));
+  let lateOptions = 0;
+  for (const c of selectByFamily(priced.map((x) => x.cand), FULL_TRIES)) {
+    const x = byCand.get(c)!;
+    if (x.targets.length < 2) continue;
+    if (clock() > deadline) { lateOptions++; continue; }
+    setOptions(x, [...x.cand.options, ...x.targets.slice(1).map((r) => optionOf(x, r))]);
+  }
+  if (ecartes.nonEvalues) {
+    limites.push(`Temps de calcul dépassé (${Math.round((input.budgetMs ?? BUDGET_MS) / 1000)} s) : ${ecartes.nonEvalues} ` +
+      "objet(s) accessible(s), des plus bas niveaux, non évalué(s) ; ils peuvent valoir mieux que les candidats proposés.");
+  }
+  if (lateOptions) limites.push(`Temps de calcul dépassé : pour ${lateOptions} candidat(s), seul le remplacement de l'objet le moins utile est chiffré.`);
   // Faute de chiffre, les candidats non chiffrés passent après, du plus haut niveau au plus bas.
   unpriced.sort((a, b) => b.niveau - a.niveau);
   const keepUnpriced = Math.min(MAX_UNPRICED, unpriced.length);
-  const kept = [...selectByFamily(priced, MAX_CANDIDATES - keepUnpriced), ...unpriced.slice(0, keepUnpriced)];
+  const kept = [...selectByFamily(priced.map((x) => x.cand), MAX_CANDIDATES - keepUnpriced), ...unpriced.slice(0, keepUnpriced)];
   ecartes.horsSelection = priced.length + unpriced.length - kept.length;
   kept.forEach((c, i) => {
     c.id = `c${i + 1}`;
@@ -217,7 +288,7 @@ export function buildDossier(input: DossierInput) {
   const LABEL: Record<keyof typeof ecartes, string> = {
     niveau: "niveau trop haut", nonObtenable: "ni dans l'inventaire ni au marché", tropCher: "trop chers pour les habs du compte",
     nonJoue: "jamais lancés par l'IA", sansGain: "sans gain au tour type", garde: "remplacement refusé par la garde",
-    horsSelection: `hors des ${MAX_CANDIDATES} meilleurs`,
+    horsSelection: `hors des ${MAX_CANDIDATES} meilleurs`, nonEvalues: "non évalués (délai)",
   };
   const texte = `${total} objets écartés : ` + (Object.entries(ecartes).filter(([, n]) => n)
     .map(([k, n]) => `${n} ${LABEL[k as keyof typeof ecartes]}`).join(", ") || "aucun");
@@ -229,11 +300,27 @@ export function buildDossier(input: DossierInput) {
       ...(p.compat.etat === "non-joue" ? { jamaisLance: p.compat.raison } : {}),
       ...(p.compat.nonExploites.length ? { effetsNonExploites: p.compat.nonExploites.map((e) => e.nom) } : {}),
       ...(p.nonChiffres.length ? { effetsNonChiffres: p.nonChiffres } : {}),
-      // Ce que l'objet apporte au tour type : écart entre l'équipement sans lui et avec lui.
-      apport: gainsOf(tt(allWorn.filter((x) => x !== k)), base),
+      // Ce que l'objet apporte au tour type : écart entre l'équipement sans lui et avec lui, jamais négatif.
+      apport: signed(gainsOf(without.get(k)!, base), 1),
     };
   });
+  for (const o of OBJECTIVES) {
+    const r = base[o];
+    if (r.boostsIgnores) {
+      limites.push(`Plus de ${MAX_POLICY_ITEMS} objets de boost utiles aux ${OBJECTIVE_NAMES[o]} : ` +
+        `${r.boostsIgnores.map((k) => nameOf(catalog[k], k)).join(", ")} hors du calcul (les ${MAX_POLICY_ITEMS} dont le boost seul ` +
+        "rapporte le plus sont gardés) ; leur apport est sous-estimé.");
+    }
+    if (r.sansCycle) {
+      limites.push(`${OBJECTIVE_NAMES[o][0].toUpperCase()}${OBJECTIVE_NAMES[o].slice(1)} : aucun cycle de tours trouvé en ` +
+        `${MAX_TURNS} tours ; moyenne des tours simulés, hors mise en route.`);
+    }
+  }
   const plan = (o: Objective) => Object.entries(base[o].uses).map(([k, u]) => ({ objet: nameOf(catalog[k], k), parTour: u }));
+  const capital = capitalEffects(leek, (s) => tt(allWorn, s), base);
+  if ([...memo.values()].some((r) => r.sansCycle) && !OBJECTIVES.some((o) => base[o].sansCycle)) {
+    limites.push(`Pour certains équipements comparés, aucun cycle de tours trouvé en ${MAX_TURNS} tours : moyenne des tours simulés.`);
+  }
   return {
     schema: 1,
     tourActuel: {
@@ -248,8 +335,8 @@ export function buildDossier(input: DossierInput) {
     habs: input.habs,
     candidats: kept,
     ecartes: { ...ecartes, total, texte },
-    capital: capitalEffects(leek, (s) => tt(allWorn, s), base),
-    limites: LIMITS,
+    capital,
+    limites,
   };
 }
 

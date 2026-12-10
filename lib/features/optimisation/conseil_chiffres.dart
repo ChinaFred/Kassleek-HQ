@@ -5,19 +5,29 @@ import '../../core/theme.dart';
 import '../equipe/reglages_ia.dart';
 import 'chiffres.dart';
 
-/// Chiffres du serveur sous le texte d'un conseil : un objectif par ligne, prix, effets non chiffrés. Absents : rien.
+/// Chiffres du serveur sous le texte d'un conseil : un objectif par ligne, prix, effets non chiffrés. Absents : la
+/// raison du serveur (`chiffresRaison`, ex. « équipement changé depuis ce conseil ») s'il en donne une, sinon rien.
 class ChiffresConseil extends StatelessWidget {
-  const ChiffresConseil(this.raw, {super.key});
+  const ChiffresConseil(this.raw, {super.key, this.raison});
   final Object? raw;
+  final Object? raison;
 
   @override
   Widget build(BuildContext context) {
     final c = lireChiffres(raw);
-    if (c == null) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final small = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
+    if (c == null) {
+      final r = raison;
+      return r is String && r.isNotEmpty
+          ? Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text('Pas de chiffres de HQ : $r.', style: small),
+            )
+          : const SizedBox.shrink();
+    }
     return Padding(
       padding: const EdgeInsets.only(top: 6),
       child: Column(
@@ -94,16 +104,27 @@ class SurQuoiRepose extends StatelessWidget {
 
 /// Conseil de profil de Claude : poids proposés et raison ; fil actif : bouton qui ouvre le ticket par le même
 /// chemin que l'écran « IA » (`demanderTickets`). Conseil retiré par le serveur : sa raison, discrète.
+/// Ticket déjà ouvert (`profilTicket`, rangé par `requestAiChange` dans le fil ou la réponse) : plus de bouton.
 class ProfilConseilVue extends StatefulWidget {
   const ProfilConseilVue({
     super.key,
     required this.profil,
     required this.erreur,
     required this.actif,
+    required this.adviceId,
+    this.messageId,
+    this.ticket,
   });
   final Object? profil;
   final Object? erreur;
   final bool actif;
+
+  /// Fil du conseil, et réponse du fil qui le porte (null : conseil du premier appel).
+  final String adviceId;
+  final String? messageId;
+
+  /// `profilTicket` rangé par le serveur : `{number, url}`.
+  final Object? ticket;
 
   @override
   State<ProfilConseilVue> createState() => _ProfilConseilVueState();
@@ -121,7 +142,13 @@ class _ProfilConseilVueState extends State<ProfilConseilVue> {
     setState(() => _busy = true);
     final ouverts = await demanderTickets(context, [
       (
-        {'leekId': p.leekId, 'kind': 'profil', 'weights': p.poids},
+        {
+          'leekId': p.leekId,
+          'kind': 'profil',
+          'weights': p.poids,
+          'adviceId': widget.adviceId,
+          'messageId': ?widget.messageId,
+        },
         'Profil : ${_poids(p)}',
       ),
     ], note: p.note);
@@ -140,6 +167,9 @@ class _ProfilConseilVueState extends State<ProfilConseilVue> {
       color: theme.colorScheme.onSurfaceVariant,
     );
     final erreur = widget.erreur is String ? widget.erreur as String : null;
+    final ticket = widget.ticket is Map ? widget.ticket as Map : null;
+    final ouvert = _ouvert || ticket != null;
+    final numero = ticket?['number'];
     if (p == null) {
       return erreur == null
           ? const SizedBox.shrink()
@@ -173,11 +203,11 @@ class _ProfilConseilVueState extends State<ProfilConseilVue> {
                       )
                     : const Icon(HqIcons.ticket),
                 label: Text(
-                  _ouvert
-                      ? 'Ticket de profil ouvert'
+                  ouvert
+                      ? 'Ticket de profil ouvert${numero is num ? ' (n° $numero)' : ''}'
                       : 'Ouvrir un ticket de profil',
                 ),
-                onPressed: _busy || _ouvert ? null : () => _ouvrir(p),
+                onPressed: _busy || ouvert ? null : () => _ouvrir(p),
               ),
             ),
         ],

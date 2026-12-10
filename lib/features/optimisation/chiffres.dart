@@ -247,7 +247,8 @@ ProfilConseil? lireProfil(Object? raw) {
   );
 }
 
-/// Raison du retrait d'un conseil sans les identifiants internes d'option (« c2-1 ») que le serveur y écrit.
+/// Raison du retrait d'un conseil sans les identifiants internes d'option (« c2-1 ») que le serveur écrivait avant
+/// décembre 2026 : il rend désormais des phrases lisibles ; gardé pour les fils déjà rangés.
 String raisonLisible(String r) => r
     .replaceFirst(RegExp(r'^option « .*? » absente du dossier : '), '')
     .replaceAll(RegExp(r"l'option \S+ du dossier"), 'l\'objet chiffré par HQ');

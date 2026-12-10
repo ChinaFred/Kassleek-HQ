@@ -5,7 +5,7 @@ import { requireMember } from "./access";
 
 initializeApp();
 
-export { addAccount, syncAccounts, equip, spendCapital, syncIfStale, syncAllAccounts } from "./sync";
+export { addAccount, syncAccounts, equip, equipTarget, spendCapital, syncIfStale, syncAllAccounts } from "./sync";
 export { deployStatus, deployAIs, setGithubRepo, testAis } from "./github";
 export { previewDeploy } from "./hqDeploy";
 export { setDeployMode, startDeploy, deployAccount } from "./hqDeployRun";

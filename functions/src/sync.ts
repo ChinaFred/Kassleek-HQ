@@ -7,6 +7,7 @@ import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY, encrypt } from "./crypto";
 import { syncMarket } from "./market";
 import { refreshPending } from "./fights";
+import { planEquip, EquipLeek, Kind } from "./equipPlan";
 
 
 const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science", "magic", "frequency", "tp", "mp", "cores", "ram"];
@@ -182,6 +183,22 @@ const LW_ERRORS: Record<string, string> = {
   chip_already_equipped: "Cette puce est déjà équipée.",
 };
 
+/** Erreur rendue à l'app pour un échec d'appel à Leek Wars. */
+function lwHttpsError(e: any): HttpsError {
+  if (e instanceof LwError) {
+    return new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`, { reason: "leekwars", code: e.code });
+  }
+  if (e instanceof NoCredentials) return new HttpsError("failed-precondition", e.message);
+  if (e instanceof HttpsError) return e;
+  return new HttpsError("unavailable", String(e?.message ?? e));
+}
+
+/** Ajoute (`itemId` : pile d'inventaire) ou retire (`itemId` : objet porté) une arme ou une puce ; lève l'erreur brute. */
+async function lwEquip(farmerId: number, kind: Kind, op: "add" | "remove", leekId: number, itemId: number) {
+  const body = op === "add" ? { leek_id: leekId, [`${kind}_id`]: itemId } : { [`${kind}_id`]: itemId };
+  await lwAuth(farmerId, op === "add" ? "POST" : "DELETE", `leek/${op}-${kind}`, body);
+}
+
 /**
  * Équipe ou retire une arme ou une puce. `itemId` : id de la pile d'inventaire (ajout) ou de l'objet porté (retrait).
  * Vérifie ce qui peut l'être avant l'appel (propriété, niveau, emplacements), laisse Leek Wars trancher le reste,
@@ -218,17 +235,97 @@ export const equip = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
     throw new HttpsError("failed-precondition", "Cet objet n'est plus équipé : lance une synchro.");
   }
 
-  const path = `leek/${op === "add" ? "add" : "remove"}-${kind}`;
-  const body = op === "add" ? { leek_id: leekId, [`${kind}_id`]: itemId } : { [`${kind}_id`]: itemId };
   try {
-    await lwAuth(farmerId, op === "add" ? "POST" : "DELETE", path, body);
+    await lwEquip(farmerId, kind, op, leekId, itemId);
   } catch (e: any) {
-    if (e instanceof LwError) throw new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
-    if (e instanceof NoCredentials) throw new HttpsError("failed-precondition", e.message);
-    throw new HttpsError("unavailable", String(e?.message ?? e));
+    throw lwHttpsError(e);
   }
   await syncOne(farmerId);
   return { ok: true };
+});
+
+const ENTRY_KEYS = ["leekId", "kind", "item", "replaces"];
+const positiveInt = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
+
+/** Ré-équipe un objet retiré : il est revenu dans l'inventaire, relu sur Leek Wars pour connaître sa pile. */
+async function reequip(farmerId: number, kind: Kind, leekId: number, template: number) {
+  const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
+  const pile = stock(self.farmer?.[kind === "weapon" ? "weapons" : "chips"]).find((x) => x.template === template && x.quantity > 0);
+  if (!pile) throw new Error("objet retiré introuvable dans l'inventaire");
+  await lwEquip(farmerId, kind, "add", leekId, pile.id);
+}
+
+/**
+ * Équipe l'objet d'une cible de recommandation, désigné par son id de modèle (`item`), en retirant au besoin l'objet
+ * porté de modèle `replaces`. Synchro préalable seulement si l'objet manque à l'inventaire rangé (vient d'être acheté).
+ * Retire puis ajoute ; si l'ajout échoue, ré-équipe l'objet retiré. Une synchro à la fin.
+ * Entrée : `{leekId, kind: "weapon"|"chip", item, replaces?}`. Réponse : `{ok, equipped, removed, alreadyEquipped?}`.
+ * Refus prévus : `failed-precondition` avec `details.reason` (`EquipReason`, `add-failed`, `leekwars`).
+ */
+export const equipTarget = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
+  const uid = await requireMember(req);
+  const d = req.data;
+  const replaces = d?.replaces ?? null;
+  if (
+    !d || typeof d !== "object" || Array.isArray(d) || Object.keys(d).some((k) => !ENTRY_KEYS.includes(k)) ||
+    !positiveInt(d.leekId) || (d.kind !== "weapon" && d.kind !== "chip") || !positiveInt(d.item) ||
+    (replaces !== null && (!positiveInt(replaces) || replaces === d.item))
+  ) {
+    throw new HttpsError("invalid-argument", "Requête d'équipement invalide.");
+  }
+  const leekId: number = d.leekId;
+  const kind: Kind = d.kind;
+  const item: number = d.item;
+  const db = getFirestore();
+  const catalog = (await db.doc("meta/catalog").get()).get("items") ?? {};
+  const resolve = async () => {
+    const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
+    const account = (await db.doc(`accounts/${leek.farmerId}`).get()).data();
+    return { farmerId: leek.farmerId as number, plan: planEquip(kind, item, replaces, leek as EquipLeek, account?.inventory, catalog) };
+  };
+
+  let { farmerId, plan } = await resolve();
+  if (plan.status === "error" && plan.reason === "not-in-inventory") {
+    try {
+      await syncOne(farmerId);
+    } catch (e: any) {
+      throw lwHttpsError(e);
+    }
+    ({ farmerId, plan } = await resolve());
+  }
+  if (plan.status === "already") return { ok: true, equipped: plan.name, removed: null, alreadyEquipped: true };
+  if (plan.status === "error") throw new HttpsError("failed-precondition", plan.message, { reason: plan.reason });
+
+  const { add, remove } = plan;
+  if (remove) {
+    try {
+      await lwEquip(farmerId, kind, "remove", leekId, remove.id);
+    } catch (e: any) {
+      throw lwHttpsError(e);
+    }
+  }
+  try {
+    await lwEquip(farmerId, kind, "add", leekId, add.pileId);
+  } catch (e: any) {
+    const cause = lwHttpsError(e).message;
+    let restored: boolean | null = null;
+    let after = "";
+    if (remove) {
+      try {
+        await reequip(farmerId, kind, leekId, remove.template);
+        restored = true;
+        after = ` ${remove.name} a été ré-équipé.`;
+      } catch (r: any) {
+        console.error(`Ré-équipement de ${remove.name} (poireau ${leekId}) échoué`, r?.message ?? r);
+        restored = false;
+        after = ` ${remove.name} a été retiré et n'a pas pu être ré-équipé (${lwHttpsError(r).message}) : équipe-le à la main.`;
+      }
+      await syncOne(farmerId).catch((s: any) => console.error(`Synchro du fermier ${farmerId} échouée`, s?.message ?? s));
+    }
+    throw new HttpsError("failed-precondition", `${add.name} n'a pas pu être équipé : ${cause}${after}`, { reason: "add-failed", restored });
+  }
+  await syncOne(farmerId);
+  return { ok: true, equipped: add.name, removed: remove?.name ?? null };
 });
 
 /**
@@ -256,9 +353,7 @@ export const spendCapital = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   try {
     await lwAuth(farmerId, "POST", "leek/spend-capital", { leek_id: leekId, characteristics: JSON.stringify(bonuses) });
   } catch (e: any) {
-    if (e instanceof LwError) throw new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
-    if (e instanceof NoCredentials) throw new HttpsError("failed-precondition", e.message);
-    throw new HttpsError("unavailable", String(e?.message ?? e));
+    throw lwHttpsError(e);
   }
   await syncOne(farmerId);
   return { ok: true };

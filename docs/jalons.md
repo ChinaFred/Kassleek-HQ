@@ -473,3 +473,28 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
     `refus`, `nonConfirmees`) ; publication du compte avec `deleted_files` et `deleted_folders`. Cas dans
     `functions/test/fixtures/deploy-trash.json`.
 - 2026-12-06 : un commit sans checks qui ne change que `data/`, `docs/` ou des `.md` (ex. `publications.json` poussé par un workflow, que GitHub ne fait pas tester) reprend les checks de son plus proche ancêtre testé (10 commits au plus, `dataOnly` dans `hqDeploy.ts`).
+
+## Totaux des statistiques par jour (2026-12-10, étapes 1 et 2 : serveur)
+
+- Décidé : l'écran Statistiques lira des totaux calculés par le serveur, sans plus lire `fights` ni de plafond. Un
+  document par éleveur et par jour civil de Paris, `statsJours/{uid}_{jour}`, recalculé en entier à partir des combats du
+  jour (idempotent : combat réécrit, déclencheur rejoué, rapport ajouté après coup se règlent seuls). L'app ne change pas
+  encore (étape 3).
+- Calcul pur (`functions/src/statsDays.ts`, `SCHEMA` = 1) : combats comptés comme l'écran (terminés, hors test et défi,
+  solo, fermier ou équipe) ; un groupe par sorte × version × composition (noms triés de `us`), pour ne jamais compter
+  deux fois un combat fermier ou équipe. Groupe : premier combat (date, id, version), `agg` (V/N/D, inconnus, écart au
+  talent et variance), tranches de talent, causes des défaites, gaspillage, liste des combats (id, date, écart, version du
+  rapport ou -1 si le journal est indisponible) et, par poireau, dernier talent et niveau, gaspillage, usage de
+  l'équipement (items par clé, dernier équipement), PT relevés par les rapports (pour `statsQuestions`, étape 4).
+  Fixtures `functions/test/fixtures/stats-fights.json` (317 combats pseudonymes, 5 jours) et `stats-days.json`
+  (`MAJ_FIXTURES=1 npm test`) ; `test/statsDays.test.js` recalcule les cartes sur la liste des combats et les compare aux
+  sommes des groupes pour 4 sortes × 4 versions × 7 périmètres × 2 périodes.
+- Stockage (`functions/src/statsDaysStore.ts`) : déclencheur `markStatsDays` sur `fights/{id}` (marqueur
+  `statsDirty/{uid}_{jour}` créé si la vue utile du combat change, sans lecture) ; appelable `refreshStats({forcer})` :
+  jours marqués (marqueur supprimé avant la lecture, écriture en transaction sans écraser une lecture plus récente,
+  `luA`), jours forcés (40 au plus), puis reprise de tous les combats par pages de 500, reprenable (`statsMeta/{uid}`),
+  90 s de travail par appel. Règles : `statsJours` lu par son propriétaire, `statsMeta` par son chemin ; `statsDirty`
+  fermé. Index `statsJours (ownerUid, jour DESC)` ; `groupes` exclu de l'indexation.
+- Mesures : 21 à 30 Ko par jour sur la fixture, 62 Ko pour 500 combats sur un jour ; jour réel du 9 décembre
+  (228 combats comptés, 7 groupes) : 24 Ko, totaux égaux à ceux de la liste. Garde-fou : un jour au-delà de 900 Ko n'est
+  pas écrit, l'erreur est rendue et journalisée.

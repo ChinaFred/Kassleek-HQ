@@ -29,6 +29,7 @@ export { reviewFights, reviewIssue } from "./review";
 export { analyzeFights, analyzeFight, analyzeReports } from "./analysis";
 export { adviseLeek, askAdvice } from "./advice";
 export { askStatsQuestion } from "./statsQuestions";
+export { markStatsDays, refreshStats } from "./statsDaysStore";
 export { versionHistory } from "./versions";
 export { exportFights } from "./exportFights";
 export { archiveFights, syncFights } from "./archive";

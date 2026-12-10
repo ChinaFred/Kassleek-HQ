@@ -40,6 +40,10 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/advice/$(id)).data.ownerUid == request.auth.uid;
       }
     }
+    // Totaux de l'écran Statistiques par jour (functions/src/statsDaysStore.ts), écrits par les Functions seules. Reprise :
+    // document à l'uid du propriétaire, lisible par son chemin même absent. Marqueurs statsDirty : sans règle, fermés.
+    match /statsJours/{id} { allow read: if mine(); }
+    match /statsMeta/{uid} { allow read: if isMember() && request.auth.uid == uid; }
     // Questions stratégiques de l'écran Statistiques : même règle que les fils de recommandations.
     match /statsThreads/{id} {
       allow read: if mine();

@@ -187,7 +187,27 @@
           "order": "DESCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "statsJours",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "ownerUid",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "jour",
+          "order": "DESCENDING"
+        }
+      ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "statsJours",
+      "fieldPath": "groupes",
+      "indexes": []
+    }
+  ]
 }

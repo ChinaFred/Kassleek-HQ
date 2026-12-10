@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert");
 const {
   originOf, importKey, importId, legacyId, fileEntries, importPlan, latestByAccount, accountsOnline, resolveVersion, rollbackPlan,
-  checksRefusal, parseAccounts, parseVersion, versionsList,
+  checksRefusal, parseAccounts, parseVersion, versionsList, cleanEntry, MAX_ENTRIES,
 } = require("../lib/deployVersions.js");
 
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
@@ -32,8 +32,7 @@ test("import de publications.json : un commit republié sur le même compte n'é
   assert.strictEqual(fileEntries(raw, null).entries.length, 4);
   // Avant : deux documents `Kassbi-aaaaaaa` (le second écrasait le premier) ; maintenant un id par publication.
   assert.strictEqual(legacyId(entries[0]), legacyId(entries[2]));
-  assert.notStrictEqual(importId(entries[0]), importId(entries[2]));
-  assert.strictEqual(importId(entries[2]), "Kassbi-aaaaaaa-300");
+  assert.notStrictEqual(importId("u1", entries[0]), importId("u1", entries[2]));
   // Déjà rangée sous l'ancien id (clé compte|version|date) : pas réimportée.
   const todo = importPlan(entries, [importKey({ account: "Kassbi", id: "bbbbbbb", published_at: 200 })]);
   assert.deepStrictEqual(todo.map((p) => p.published_at), [100, 300]);
@@ -133,4 +132,55 @@ test("liste des versions : de la plus récente à la plus ancienne, origines, co
   });
   assert.deepStrictEqual(list[0].comptesEnLigne, []);
   assert.strictEqual(versionsList([pubs[0]], accounts)[0].strategie, "plus vite");
+});
+
+test("publications.json non fiable : seuls les champs connus, typés et bornés sont gardés (correctif)", () => {
+  const forged = {
+    account: "Kassbi", id: "aaaaaaa", commit: A, published_at: 100, number: 40, published_at_iso: "2026-12-08T21:28:18Z",
+    subject: "s".repeat(600), message: "m".repeat(20_000), committed_at: 90, has_strategy_section: true,
+    changes: { created: 1, updated: 2, deleted_files: 0, deleted_folders: 0, extra: 9 },
+    origin: "workflow", actor: "a".repeat(150), run_id: 12, tag: "leek-20261208-2127", head_commit: B, tickets: [3, 4],
+    // Champs que seul le serveur écrit : écartés.
+    source: "hq", deploymentId: "d1", farmerId: 2, ownerUid: "autre", rollback_of: 39, dirty: true, __proto__x: 1,
+  };
+  const clean = cleanEntry(forged);
+  assert.deepStrictEqual(Object.keys(clean).sort(), [
+    "account", "actor", "changes", "commit", "committed_at", "has_strategy_section", "head_commit", "id", "message", "number", "origin",
+    "published_at", "published_at_iso", "run_id", "subject", "tag", "tickets",
+  ]);
+  assert.strictEqual(clean.subject.length, 500);
+  assert.strictEqual(clean.message.length, 10_000);
+  assert.strictEqual(clean.actor.length, 100);
+  assert.deepStrictEqual(clean.changes, { created: 1, updated: 2, deleted_files: 0, deleted_folders: 0 });
+  // Sans source ni deploymentId, l'entrée reste une publication du workflow.
+  assert.strictEqual(originOf(clean), "workflow");
+  // Champs facultatifs mal formés : écartés, l'entrée reste.
+  const odd = cleanEntry({
+    account: "Kassbi", id: "aaaaaaa", commit: A, published_at: 100, origin: "hq", number: -3, run_id: "12", tag: "v1",
+    head_commit: "abc", tickets: [1, "2"], changes: { created: 1 },
+  });
+  assert.deepStrictEqual(Object.keys(odd).sort(), ["account", "commit", "id", "published_at"]);
+  assert.strictEqual(originOf(odd), "workflow");
+  // Champs obligatoires : compte sans « / », id, commit, date.
+  for (const bad of [{ ...forged, account: "a/b" }, { ...forged, id: "x/y" }, { ...forged, commit: "zz" }, { ...forged, published_at: -1 }]) {
+    assert.strictEqual(cleanEntry(bad), null);
+  }
+});
+
+test("import : id du document propre à l'éleveur, sans préfixe forgeable ni collision (correctif)", () => {
+  const p = pub({ account: "Kassbi", commit: A, published_at: 100 });
+  assert.match(importId("u1", p), /^imp-u1-[0-9a-f]{64}$/);
+  // Avant : `Kassbi-aaaaaaa-100` pour tous les éleveurs ; un autre éleveur écrasait le document du premier.
+  assert.notStrictEqual(importId("u1", p), importId("u2", p));
+  // Un compte nommé comme un préfixe de HQ ne produit pas un id `hq-…`.
+  assert.match(importId("u1", { ...p, account: "hq" }), /^imp-/);
+});
+
+test("publications.json trop long : les plus récentes gardées, le reste compté (correctif)", () => {
+  const raw = [5, 1, 4, 2, 3].map((t) => pub({ account: "Kassbi", commit: A, published_at: t }));
+  const { entries, dropped } = fileEntries(raw, null, 3);
+  assert.deepStrictEqual(entries.map((e) => e.published_at), [3, 4, 5]);
+  assert.strictEqual(dropped, 2);
+  assert.strictEqual(fileEntries(raw, null).dropped, 0);
+  assert.ok(MAX_ENTRIES >= 1000);
 });

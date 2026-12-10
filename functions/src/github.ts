@@ -58,7 +58,31 @@ export { enc, encPath };
 /** Délai de chaque appel à l'API GitHub. */
 const GH_TIMEOUT_MS = 20_000;
 
-export async function gh<T = any>(r: Repo, sub: string, init: RequestInit = {}): Promise<T> {
+/** Corps d'une réponse lu jusqu'à `maxBytes` octets ; null au-delà (lecture arrêtée, rien de plus n'est gardé en mémoire). */
+async function readCapped(res: Response, maxBytes: number): Promise<string | null> {
+  if (Number(res.headers.get("content-length") ?? "") > maxBytes) {
+    await res.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Appel à l'API GitHub ; `maxBytes` : réponse JSON refusée au-delà de cette taille (`failed-precondition`). */
+export async function gh<T = any>(r: Repo, sub: string, init: RequestInit = {}, maxBytes?: number): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`https://api.github.com/repos/${r.name}${sub}`, {
@@ -72,6 +96,18 @@ export async function gh<T = any>(r: Repo, sub: string, init: RequestInit = {}):
     throw new HttpsError("unavailable", e?.name === "TimeoutError" ? "GitHub ne répond pas : réessaie plus tard." : "GitHub injoignable : réessaie plus tard.");
   }
   if (res.status === 204) return undefined as T;
+  if (maxBytes !== undefined && res.ok) {
+    const text = await readCapped(res, maxBytes);
+    if (text === null) {
+      console.error(`GitHub ${sub} : réponse de plus de ${maxBytes} octets refusée`);
+      throw new HttpsError("failed-precondition", `Fichier trop gros sur GitHub (${maxBytes / 1_000_000} Mo au plus).`);
+    }
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new HttpsError("failed-precondition", "Réponse GitHub illisible (JSON attendu).");
+    }
+  }
   const body: any = await res.json().catch(() => null);
   if (!res.ok) {
     console.error(`GitHub ${sub} : ${res.status}`);
@@ -130,16 +166,23 @@ export const strategy = (msg: string) => msg.split("\n").find((l) => l.startsWit
 /** Historique des publications du dépôt d'IA : `data/` depuis le retrait de Garden, `LWGarden/Data/` avant. */
 const PUBLICATIONS = ["data/publications.json", "LWGarden/Data/publications.json"];
 
-/** Contenu brut de l'historique des publications (premier emplacement trouvé) ; lève une erreur si aucun n'est lisible. */
+/** Taille maximale lue de l'historique des publications (le fichier vient du dépôt d'IA : non fiable). */
+export const MAX_PUBLICATIONS_BYTES = 10_000_000;
+
+/**
+ * Contenu brut de l'historique des publications (premier emplacement trouvé). On ne passe à l'emplacement suivant que sur un
+ * 404 : un fichier trop gros ou un refus n'est pas pris pour « fichier absent ». Lève une erreur si aucun n'est lisible.
+ */
 export async function readPublications(r: Repo, ref?: string): Promise<unknown> {
   let last: unknown;
   for (const path of PUBLICATIONS) {
     try {
       return await gh<unknown>(r, `/contents/${encPath(path)}${ref ? `?ref=${enc(ref)}` : ""}`, {
         headers: { Accept: "application/vnd.github.raw+json" },
-      });
-    } catch (e) {
+      }, MAX_PUBLICATIONS_BYTES);
+    } catch (e: any) {
       last = e;
+      if (!/\(404\)/.test(String(e?.message ?? ""))) throw e;
     }
   }
   throw last;

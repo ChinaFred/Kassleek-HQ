@@ -8,7 +8,12 @@ import { ACCOUNTS_KEY, encrypt } from "./crypto";
 import { syncMarket } from "./market";
 import { refreshPending } from "./fights";
 import { planEquip, EquipLeek, Kind } from "./equipPlan";
+import { quota } from "./github";
 
+
+/** Équipements par jour et par utilisateur, `equip` et `equipTarget` confondus (chacun appelle Leek Wars puis resynchronise). */
+const DAILY_EQUIPS = 200;
+const equipQuota = (uid: string) => quota(uid, "equip", DAILY_EQUIPS, `Plafond de ${DAILY_EQUIPS} équipements par jour atteint.`);
 
 const STATS = ["life", "strength", "wisdom", "agility", "resistance", "science", "magic", "frequency", "tp", "mp", "cores", "ram"];
 
@@ -213,6 +218,7 @@ export const equip = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   if (!["weapon", "chip"].includes(kind) || !["add", "remove"].includes(op) || !Number.isInteger(leekId) || !Number.isInteger(itemId)) {
     throw new HttpsError("invalid-argument", "Requête d'équipement invalide.");
   }
+  await equipQuota(uid);
   const db = getFirestore();
   const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
   const farmerId = leek.farmerId as number;
@@ -273,6 +279,7 @@ export const equipTarget = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   ) {
     throw new HttpsError("invalid-argument", "Requête d'équipement invalide.");
   }
+  await equipQuota(uid);
   const leekId: number = d.leekId;
   const kind: Kind = d.kind;
   const item: number = d.item;

@@ -3,7 +3,8 @@
  * - `setDeployMode` : chemin de déploiement de l'appelant (`users/{uid}.deployMode`, `workflow` par défaut, ou `hq`).
  * - `startDeploy` : vérifie le commit (branche par défaut, checks au vert, ou pas rouges pour une version déjà publiée), numérote la
  *   version (`deployCounters/{uid}`, fusionné à chaque fois avec `publications.json`), crée `deployments/{id}` et met en file une
- *   tâche par compte visé. 10 déploiements par jour, un seul en cours par éleveur. Cœur commun avec `ticketDeploy` : `launchDeploy`.
+ *   tâche par compte visé. 10 déploiements par jour (20 lancés par ticket, compteur à part), un seul en cours par éleveur.
+ *   Cœur commun avec `ticketDeploy` : `prepareLaunch` (contrôles) et `launchDeploy` (lancement).
  * - `deployAccount` : file Cloud Tasks à une tâche à la fois ; chaque tâche relit le commit sur GitHub par son sha (le code
  *   des IA n'est jamais rangé dans Firestore), puis écrit le compte : dossiers absents, IA absentes, IA qui diffèrent, puis,
  *   si l'éleveur l'a confirmé (`supprimer: true` et la liste vue, `corbeille`), met à la corbeille les IA et dossiers absents
@@ -38,7 +39,11 @@ const USER_LOCK_MS = 20 * 60_000;
 /** Délai d'une tâche (un compte) ; le travail s'arrête 60 s avant, en le disant. */
 const TASK_TIMEOUT_S = 900;
 const TASK_BUDGET_MS = (TASK_TIMEOUT_S - 60) * 1000;
-const MAX_PER_DAY = 10;
+/** Plafond journalier des déploiements lancés, par origine : compteur `usage/{kind}-{uid}-{date}` à part pour les tickets. */
+export const DAILY_CAPS = { hq: { kind: "hqdeploy", max: 10 }, ticket: { kind: "ticketlaunch", max: 20 } } as const;
+export type Origin = keyof typeof DAILY_CAPS;
+/** Verrou posé par `ticketDeploy` en attendant que sa tâche lance le déploiement (`reserveTicket`). */
+const RESERVATION_MS = 10 * 60_000;
 export { MAX_ACCOUNTS };
 /** Essais d'une tâche (Cloud Tasks) et attente entre deux. */
 const MAX_ATTEMPTS = 2;
@@ -77,14 +82,14 @@ export const setDeployMode = onCall(async (req) => {
 /** Lectures faites avant toute requête GitHub ; remplacées par des doublures dans `test/hqDeployRun.test.js`. */
 export type Gate = {
   modeOf: (uid: string) => Promise<DeployMode>;
-  usedToday: (uid: string) => Promise<number>;
+  usedToday: (uid: string, kind: string) => Promise<number>;
   lockUntil: (uid: string) => Promise<number>;
   repo: (uid: string, admin: boolean) => Promise<Repo>;
 };
 
 const gate: Gate = {
   modeOf: deployModeOf,
-  usedToday: async (uid) => Number((await getFirestore().doc(`usage/hqdeploy-${uid}-${today()}`).get()).get("calls") ?? 0),
+  usedToday: async (uid, kind) => Number((await getFirestore().doc(`usage/${kind}-${uid}-${today()}`).get()).get("calls") ?? 0),
   lockUntil: async (uid) => Number((await getFirestore().doc(userLockPath(uid)).get()).get("until") ?? 0),
   repo: requireRepo,
 };
@@ -125,17 +130,37 @@ export function parseConfirmed(raw: unknown, maxAccounts = MAX_ACCOUNTS): Record
 export type Raison = "verrou" | "plafond" | "commit" | "controles" | "controles_en_cours";
 const refusal = (code: "failed-precondition" | "resource-exhausted", message: string, raison: Raison) => new HttpsError(code, message, { raison });
 const LOCKED = "Un déploiement par HQ est déjà en cours : attends sa fin.";
-const capMessage = () => `Plafond de ${MAX_PER_DAY} déploiements par jour atteint.`;
+const capMessage = (origin: Origin) => `Plafond de ${DAILY_CAPS[origin].max} déploiements${origin === "ticket" ? " par ticket" : ""} par jour atteint.`;
+
+/**
+ * Vrai si le verrou de l'éleveur bloque le déploiement `id` : il court encore et n'est pas la réservation de ce même
+ * déploiement (posée par `reserveTicket` avant la mise en file).
+ */
+export function lockBlocks(lock: { until?: unknown; deploymentId?: unknown }, id: string, now: number): boolean {
+  return Number(lock.until ?? 0) > now && lock.deploymentId !== id;
+}
+
+/**
+ * Refus propre à un ticket : il ne déploie que la tête actuelle de la branche par défaut, et jamais un retour arrière.
+ * Message sans « en cours » : le workflow du ticket ne réessaie pas.
+ */
+export function ticketRefusal(info: { tete: boolean; sha7: string; branche: string }, retour: boolean, versionRemplacee: number | null): string | null {
+  if (!info.tete) return `Le commit ${info.sha7} n'est plus la tête de la branche ${info.branche} : un ticket ne déploie que la tête actuelle.`;
+  if (retour) {
+    return `Retour arrière refusé pour un ticket : la version ${versionRemplacee ?? "?"}, plus récente, est en ligne sur au moins un compte.`;
+  }
+  return null;
+}
 
 /** Demande validée par `startGate` : commit (ou version), corbeille confirmée, dépôt. */
 export type Asked = { asked: string | null; version: number | null; supprimer: boolean; confirmes: Record<string, string[]> | null; r: Repo };
 
 /**
- * Contrôles de `startDeploy` avant GitHub : commit bien formé (ou numéro de version), mode `hq`, plafond du jour, aucun
- * déploiement en cours. Rend le dépôt seulement si tout passe ; la transaction de `launchDeploy` refait le contrôle du
- * plafond et du verrou.
+ * Contrôles de `startDeploy` avant GitHub : commit bien formé (ou numéro de version), mode `hq`, plafond du jour (celui de
+ * `origin`), aucun déploiement en cours. Rend le dépôt seulement si tout passe ; la transaction de `launchDeploy` refait le
+ * contrôle du plafond et du verrou.
  */
-export async function startGate(uid: string, admin: boolean, data: any, g: Gate = gate): Promise<Asked> {
+export async function startGate(uid: string, admin: boolean, data: any, g: Gate = gate, origin: Origin = "hq"): Promise<Asked> {
   const version = parseVersion(data?.version);
   const raw = data?.commit == null || data?.commit === "" ? null : String(data.commit).trim();
   if (version !== null && raw !== null) throw new HttpsError("invalid-argument", "Commit ou version, pas les deux.");
@@ -147,33 +172,33 @@ export async function startGate(uid: string, admin: boolean, data: any, g: Gate 
   if ((await g.modeOf(uid)) !== "hq") {
     throw new HttpsError("failed-precondition", "Ton mode de déploiement est « workflow » : choisis « HQ » dans l'écran Déploiement.");
   }
-  if ((await g.usedToday(uid)) >= MAX_PER_DAY) throw refusal("resource-exhausted", capMessage(), "plafond");
+  const cap = DAILY_CAPS[origin];
+  if ((await g.usedToday(uid, cap.kind)) >= cap.max) throw refusal("resource-exhausted", capMessage(origin), "plafond");
   if ((await g.lockUntil(uid)) > Date.now()) throw refusal("failed-precondition", LOCKED, "verrou");
   return { asked: raw, version, supprimer, confirmes, r: await g.repo(uid, admin) };
 }
 
 /** Qui lance : `origin` de la publication (`hq` depuis l'app, `ticket` pour un ticket automatique), auteur, tickets. */
-export type Launcher = { origin: "hq" | "ticket"; auteur: string; tickets: number[] | null; strict: boolean };
+export type Launcher = { origin: Origin; auteur: string; tickets: number[] | null; strict: boolean };
 
 /**
- * Lance un déploiement par HQ (cœur de `startDeploy` et `ticketDeploy`) : cible (`deployTarget`), refus lisibles
- * (`details.raison`), numéro (compteur fusionné avec `publications.json`), `deployments/{id}`, une tâche par compte visé.
- * Retour arrière : numéro de la version gardé, `retour: true`, version remplacée par compte, jamais de corbeille.
+ * Contrôles d'un lancement, sans écriture ni lecture du code des IA : cible (`deployTarget`), refus lisibles
+ * (`details.raison`) : commit hors branche, ticket qui n'est pas la tête ou qui ferait reculer un compte, contrôles GitHub,
+ * corbeille d'un retour arrière, comptes. Rend la cible et les comptes visés.
  */
-export async function launchDeploy(uid: string, admin: boolean, a: Asked, comptesDemandes: unknown, who: Launcher) {
-  const started = Date.now();
+export async function prepareLaunch(uid: string, admin: boolean, a: Asked, comptesDemandes: unknown, who: Launcher) {
   const { supprimer, confirmes, r } = a;
-  const db = getFirestore();
-  const lockRef = db.doc(userLockPath(uid));
-
   const target = await deployTarget(uid, admin, r, { commit: a.asked, version: a.version, comptes: comptesDemandes }, { strictFile: true, strict: who.strict });
   const { info } = target;
   if (info.refus) throw refusal("failed-precondition", info.refus, "commit");
+  if (who.origin === "ticket") {
+    const why = ticketRefusal(info, target.retour, target.versionRemplacee);
+    if (why) throw refusal("failed-precondition", why, "commit");
+  }
   if (target.refusControles) {
     throw refusal("failed-precondition", target.refusControles, info.checks.etat === "en_cours" ? "controles_en_cours" : "controles");
   }
   if (!info.src) throw refusal("failed-precondition", `Aucun commit ne touche src/ jusqu'à ${info.sha7}.`, "commit");
-  const src = info.src;
   if (target.retour && supprimer) {
     throw new HttpsError("invalid-argument", "Retour arrière : la corbeille n'est jamais proposée (les IA plus récentes restent sur le site).");
   }
@@ -185,6 +210,22 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
   for (const id of Object.keys(confirmes ?? {})) {
     if (!accounts.some((c) => String(c.farmerId) === id)) throw new HttpsError("invalid-argument", "Liste de la corbeille refusée : compte inconnu.");
   }
+  return { target, accounts, src: info.src };
+}
+
+/**
+ * Lance un déploiement par HQ (cœur de `startDeploy` et de la tâche `ticketLaunch`) : contrôles (`prepareLaunch`), numéro
+ * (compteur fusionné avec `publications.json`), `deployments/{id}`, une tâche par compte visé. `id` : identifiant réservé
+ * par `reserveTicket` (sinon un nouveau). Retour arrière : numéro de la version gardé, `retour: true`, version remplacée par
+ * compte, jamais de corbeille.
+ */
+export async function launchDeploy(uid: string, admin: boolean, a: Asked, comptesDemandes: unknown, who: Launcher, id?: string) {
+  const started = Date.now();
+  const { supprimer, confirmes, r } = a;
+  const db = getFirestore();
+  const lockRef = db.doc(userLockPath(uid));
+  const { target, accounts, src } = await prepareLaunch(uid, admin, a, comptesDemandes, who);
+  const { info } = target;
   const local = await readSources(r, info);
 
   // Empreinte des sources : le numéro ne monte que si le code des IA change.
@@ -197,8 +238,9 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
   }
 
   const counterRef = db.doc(`deployCounters/${uid}`);
-  const ref = db.collection("deployments").doc();
-  const quotaRef = db.doc(`usage/hqdeploy-${uid}-${today()}`);
+  const ref = id ? db.doc(`deployments/${id}`) : db.collection("deployments").doc();
+  const cap = DAILY_CAPS[who.origin];
+  const quotaRef = db.doc(`usage/${cap.kind}-${uid}-${today()}`);
   const comptes = Object.fromEntries(accounts.map((c) => {
     const online = target.enLigne.get(c.farmerId);
     return [String(c.farmerId), {
@@ -207,13 +249,16 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
     }];
   }));
   const numero = await db.runTransaction(async (t) => {
-    const [lock, quota, counterDoc] = await Promise.all([t.get(lockRef), t.get(quotaRef), t.get(counterRef)]);
-    if (Number(lock.get("until") ?? 0) > Date.now()) throw refusal("failed-precondition", LOCKED, "verrou");
+    const [lock, quota, counterDoc, self] = await Promise.all([t.get(lockRef), t.get(quotaRef), t.get(counterRef), t.get(ref)]);
+    if (self.exists) throw new HttpsError("already-exists", `Déploiement ${ref.id} déjà lancé.`);
+    if (lockBlocks({ until: lock.get("until"), deploymentId: lock.get("deploymentId") }, ref.id, Date.now())) {
+      throw refusal("failed-precondition", LOCKED, "verrou");
+    }
     const used = Number(quota.get("calls") ?? 0);
-    if (used >= MAX_PER_DAY) throw refusal("resource-exhausted", capMessage(), "plafond");
+    if (used >= cap.max) throw refusal("resource-exhausted", capMessage(who.origin), "plafond");
     // Verrou expiré d'un déploiement resté en cours (tâche arrêtée) : ses comptes non finis passent en échec.
     const previous = lock.get("deploymentId");
-    const stale = typeof previous === "string" ? await t.get(db.doc(`deployments/${previous}`)) : null;
+    const stale = typeof previous === "string" && previous !== ref.id ? await t.get(db.doc(`deployments/${previous}`)) : null;
     // Un seul numéroteur : les numéros du workflow (publications.json) rejoignent le compteur avant de numéroter.
     const counter = mergeCounter(counterDoc.exists ? (counterDoc.data() as Counter) : null, target.entries ?? []);
     const next = nextNumber(counter, src.sha, hash);
@@ -271,6 +316,38 @@ export const startDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   const auteur = typeof email === "string" && email ? email.slice(0, 200) : uid;
   return await launchDeploy(uid, admin, asked, req.data?.comptes, { origin: "hq", auteur, tickets: null, strict: false });
 });
+
+/**
+ * Réserve le verrou de l'éleveur pour le déploiement `id` d'un ticket, avant de mettre sa tâche en file : un autre lancement
+ * (ticket ou app) est refusé (409) jusqu'à ce que la tâche lance le déploiement ou rende la réservation. Refus si un
+ * déploiement est en cours ou si le plafond des tickets est atteint.
+ */
+export async function reserveTicket(uid: string, id: string) {
+  const db = getFirestore();
+  const lockRef = db.doc(userLockPath(uid));
+  const quotaRef = db.doc(`usage/${DAILY_CAPS.ticket.kind}-${uid}-${today()}`);
+  await db.runTransaction(async (t) => {
+    const [lock, quota] = await Promise.all([t.get(lockRef), t.get(quotaRef)]);
+    if (lockBlocks({ until: lock.get("until"), deploymentId: lock.get("deploymentId") }, id, Date.now())) {
+      throw refusal("failed-precondition", LOCKED, "verrou");
+    }
+    if (Number(quota.get("calls") ?? 0) >= DAILY_CAPS.ticket.max) throw refusal("resource-exhausted", capMessage("ticket"), "plafond");
+    t.set(lockRef, { deploymentId: id, until: Date.now() + RESERVATION_MS, uid, reservation: true });
+  });
+}
+
+/** Rend la réservation de `id` si son déploiement n'a pas été créé (tâche refusée, en échec, ou jamais mise en file). */
+export async function releaseReservation(uid: string, id: string) {
+  const db = getFirestore();
+  try {
+    await db.runTransaction(async (t) => {
+      const [lock, dep] = await Promise.all([t.get(db.doc(userLockPath(uid))), t.get(db.doc(`deployments/${id}`))]);
+      if (lock.get("deploymentId") === id && !dep.exists) t.update(lock.ref, { until: 0 });
+    });
+  } catch (e: any) {
+    console.error(`Déploiement ${id} : réservation du verrou non rendue (elle expire seule)`, e?.message ?? e);
+  }
+}
 
 /** Déploiement abandonné avant toute écriture : comptes en échec, verrou rendu. */
 async function abandon(id: string, uid: string, erreur: string) {

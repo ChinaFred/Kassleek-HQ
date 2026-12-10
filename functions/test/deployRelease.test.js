@@ -157,3 +157,23 @@ test("DEPLOYED.ts : version annoncée lue (HQ, workflow sans numéro, illisible)
   assert.strictEqual(conformity(own, null), "ecart");
   assert.strictEqual(conformity(null, { numero: 31, commit: "5b353d5" }), "illisible");
 });
+
+test("un seul numéroteur : numéro forgé dans publications.json ignoré au-delà du dernier connu + 1000 (correctif)", () => {
+  const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40);
+  const hq = { last: 43, lastHash: "h43", lastCommit: A, numbers: { [A]: 43 } };
+  const pubs = [
+    { commit: B, number: 44, published_at: 10 },
+    { commit: C, number: Number.MAX_SAFE_INTEGER, published_at: 20 },
+    { commit: "d".repeat(40), number: -5, published_at: 30 },
+    { commit: "e".repeat(40), number: 50.5, published_at: 40 },
+  ];
+  const merged = mergeCounter(hq, pubs);
+  assert.deepStrictEqual(merged.numbers, { [A]: 43, [B]: 44 });
+  assert.strictEqual(merged.last, 44);
+  assert.strictEqual(merged.lastCommit, B);
+  assert.strictEqual(nextNumber(merged, "f".repeat(40), "x").number, 45);
+  // À la limite : dernier connu + 1000 accepté, + 1001 ignoré ; nouvel éleveur : 1000 au plus.
+  assert.strictEqual(mergeCounter(hq, [{ commit: C, number: 1043, published_at: 1 }]).last, 1043);
+  assert.strictEqual(mergeCounter(hq, [{ commit: C, number: 1044, published_at: 1 }]).last, 43);
+  assert.strictEqual(mergeCounter(null, [{ commit: C, number: 1001, published_at: 1 }]).last, 0);
+});

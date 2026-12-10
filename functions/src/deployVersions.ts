@@ -4,6 +4,7 @@
  * dans `publications`, avec leur origine (`hq`, `workflow`, `ticket`). Fonctions pures testées par `test/deployVersions.test.js` ;
  * les lectures GitHub sont passées en paramètre (aucun import de `github.ts` : pas de dépendance circulaire).
  */
+import { createHash } from "node:crypto";
 import { HttpsError } from "firebase-functions/v2/https";
 import { getFirestore } from "firebase-admin/firestore";
 
@@ -23,7 +24,6 @@ export const MAX_ACCOUNTS = 10;
 
 const SHA40 = /^[0-9a-f]{40}$/;
 const SHORT_SHA = /^[0-9a-f]{7,40}$/;
-const DOC_ID = /^[\w-]{1,150}$/;
 
 /**
  * Identifiant Leek Wars d'un document `accounts/{id}`, pris dans l'id du document (celui des identifiants chiffrés), si le
@@ -51,28 +51,75 @@ export function originOf(p: any): Origin {
 
 /** Clé d'une publication : même compte, même version, même date = même publication, quel que soit l'id de son document. */
 export const importKey = (p: any) => `${p?.account}|${p?.id}|${p?.published_at}`;
-/** Id du document d'une publication importée : ne s'écrase plus quand un commit est republié sur le même compte. */
-export const importId = (p: any) => `${p.account}-${p.id}-${p.published_at}`;
+/**
+ * Id du document d'une publication importée par `uid` : `imp-{uid}-{SHA-256 de la clé}`. Le préfixe et l'uid viennent du
+ * serveur : le fichier ne peut ni viser le document d'un autre éleveur ni imiter un id de HQ (`hq-…`).
+ */
+export const importId = (uid: string, p: any) => `imp-${uid}-${createHash("sha256").update(importKey(p), "utf8").digest("hex")}`;
 /** Ancien id (`{compte}-{id}`), écrasé à chaque republication d'un même commit. */
 export const legacyId = (p: any) => `${p.account}-${p.id}`;
 
-/** Entrées valides de `publications.json` (compte, version, commit, date) ; `names` : comptes retenus (null : tous). */
-export function fileEntries(raw: unknown, names: Set<string> | null): { entries: any[]; invalid: number } {
+/** Entrées de `publications.json` lues au plus : au-delà, les plus récentes. */
+export const MAX_ENTRIES = 4000;
+const ACCOUNT_NAME = /^[\w-]{1,100}$/;
+const VERSION_ID = /^[\w-]{1,60}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
+const TAG = /^leek-[A-Za-z0-9._-]{1,95}$/;
+const FILE_ORIGINS = ["workflow", "ticket", "local"];
+const CHANGE_KEYS = ["created", "updated", "deleted_files", "deleted_folders"] as const;
+const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
+const positive = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) > 0;
+
+/**
+ * Entrée de `publications.json` (fichier non fiable : quiconque pousse sur le dépôt d'IA l'écrit) réduite à une liste fixe de
+ * champs typés et bornés. Obligatoires : `account`, `id`, `commit` (7 à 40 hexadécimaux), `published_at` ; sinon null. Un
+ * champ facultatif mal formé est écarté ; tout autre champ aussi, en particulier ceux que seul le serveur écrit (`source`,
+ * `deploymentId`, `farmerId`, `ownerUid`, `rollback_of`). Textes longs tronqués (`subject` 500, `message` 10 000).
+ */
+export function cleanEntry(p: any): Publication | null {
+  if (p === null || typeof p !== "object" || Array.isArray(p)) return null;
+  if (typeof p.account !== "string" || !ACCOUNT_NAME.test(p.account) || typeof p.id !== "string" || !VERSION_ID.test(p.id)) return null;
+  if (typeof p.commit !== "string" || !SHORT_SHA.test(p.commit) || !count(p.published_at)) return null;
+  const out: Record<string, unknown> = { account: p.account, id: p.id, commit: p.commit, published_at: p.published_at };
+  if (positive(p.number)) out.number = p.number;
+  if (typeof p.published_at_iso === "string" && ISO_DATE.test(p.published_at_iso)) out.published_at_iso = p.published_at_iso;
+  if (typeof p.subject === "string") out.subject = p.subject.slice(0, 500);
+  if (typeof p.message === "string") out.message = p.message.slice(0, 10_000);
+  if (count(p.committed_at)) out.committed_at = p.committed_at;
+  const ch = p.changes;
+  if (ch !== null && typeof ch === "object" && !Array.isArray(ch) && CHANGE_KEYS.every((k) => count(ch[k]))) {
+    out.changes = Object.fromEntries(CHANGE_KEYS.map((k) => [k, ch[k]]));
+  }
+  if (typeof p.has_strategy_section === "boolean") out.has_strategy_section = p.has_strategy_section;
+  if (FILE_ORIGINS.includes(p.origin)) out.origin = p.origin;
+  if (typeof p.actor === "string" && p.actor.trim()) out.actor = p.actor.slice(0, 100);
+  if (positive(p.run_id)) out.run_id = p.run_id;
+  if (typeof p.tag === "string" && TAG.test(p.tag)) out.tag = p.tag;
+  if (typeof p.head_commit === "string" && SHA40.test(p.head_commit)) out.head_commit = p.head_commit;
+  if (Array.isArray(p.tickets) && p.tickets.length <= 50 && p.tickets.every(positive)) out.tickets = [...p.tickets];
+  return out as Publication;
+}
+
+/**
+ * Entrées valides de `publications.json`, nettoyées (`cleanEntry`) ; `names` : comptes retenus (null : tous). Au-delà de
+ * `max` entrées, seules les plus récentes (`published_at`) sont gardées : `dropped` dit combien sont écartées.
+ */
+export function fileEntries(raw: unknown, names: Set<string> | null, max = MAX_ENTRIES): { entries: Publication[]; invalid: number; dropped: number } {
   if (!Array.isArray(raw)) throw new Error("publications.json n'est pas une liste");
   let invalid = 0;
-  const entries: any[] = [];
+  let entries: Publication[] = [];
   for (const p of raw) {
-    const ok = p && typeof p === "object" && typeof p.account === "string" && typeof p.id === "string"
-      && typeof p.commit === "string" && SHORT_SHA.test(p.commit) && Number.isSafeInteger(p.published_at) && p.published_at >= 0
-      && DOC_ID.test(importId(p));
-    if (!ok) {
+    const clean = cleanEntry(p);
+    if (!clean) {
       invalid++;
       continue;
     }
-    if (names && !names.has(p.account)) continue;
-    entries.push(p);
+    if (names && !names.has(clean.account)) continue;
+    entries.push(clean);
   }
-  return { entries, invalid };
+  const dropped = Math.max(0, entries.length - max);
+  if (dropped) entries = [...entries].sort((a, b) => a.published_at - b.published_at).slice(dropped);
+  return { entries, invalid, dropped };
 }
 
 /**
@@ -282,24 +329,28 @@ export async function publicationsOf(uid: string): Promise<Publication[]> {
 }
 
 /**
- * Copie dans `publications` les entrées de `publications.json` pas encore rangées pour `uid` (clé `importKey`), sous l'id
- * `importId`. Une entrée déjà rangée sous l'ancien id sans propriétaire reçoit `ownerUid` au lieu d'être doublée. Rend les
- * publications de `uid` à jour.
+ * Copie dans `publications` les entrées nettoyées (`fileEntries`) de `publications.json` pas encore rangées pour `uid` (clé
+ * `importKey`, quel que soit l'id du document existant : anciens `{compte}-{id}` et `{compte}-{id}-{date}` compris), sous
+ * l'id `importId(uid, …)`. Une entrée déjà rangée sous l'ancien id `{compte}-{id}` sans propriétaire est réécrite, nettoyée,
+ * avec `ownerUid` au lieu d'être doublée ; le document d'un autre propriétaire n'est jamais touché. Rend les publications de
+ * `uid` à jour.
  */
-export async function importPublications(uid: string, entries: any[]): Promise<Publication[]> {
+export async function importPublications(uid: string, entries: Publication[]): Promise<Publication[]> {
   const db = getFirestore();
   const existing = await publicationsOf(uid);
   const todo = importPlan(entries, existing.map(importKey));
   if (!todo.length) return existing;
   const olds = await db.getAll(...todo.map((p) => db.doc(`publications/${legacyId(p)}`)));
+  const news = await db.getAll(...todo.map((p) => db.doc(`publications/${importId(uid, p)}`)));
   const added: Publication[] = [];
   for (let i = 0; i < todo.length; i += 400) {
     const batch = db.batch();
     todo.slice(i, i + 400).forEach((p, j) => {
       const old = olds[i + j];
       const legacy = old.exists && old.get("published_at") === p.published_at && old.get("ownerUid") == null;
-      if (legacy) batch.set(old.ref, { ownerUid: uid, origin: p.origin }, { merge: true });
-      else batch.set(db.doc(`publications/${importId(p)}`), { ...p, ownerUid: uid });
+      if (legacy) batch.set(old.ref, { ...p, ownerUid: uid });
+      // Déjà rangée sous cet id (même éleveur, même clé) : rien à écrire.
+      else if (!news[i + j].exists) batch.set(news[i + j].ref, { ...p, ownerUid: uid });
       added.push(p);
     });
     await batch.commit();
@@ -310,32 +361,39 @@ export async function importPublications(uid: string, entries: any[]): Promise<P
 /** Vrai si l'erreur dit que le fichier n'existe pas (404 de GitHub aux deux emplacements). */
 const notFound = (e: any) => /\(404\)/.test(String(e?.message ?? ""));
 
+/** Avertissement quand `publications.json` dépasse `MAX_ENTRIES` entrées. */
+export const truncatedWarning = (dropped: number) =>
+  `Historique data/publications.json trop long : seules les ${MAX_ENTRIES} publications les plus récentes sont lues (${dropped} écartées).`;
+
 /**
- * Entrées de `publications.json` du dépôt d'IA (`read`), réduites aux comptes de l'appelant sauf pour l'administrateur (son
- * dépôt n'a que les siens ; un fork garde ceux de son modèle). Fichier absent : liste vide (éleveur sans workflow). Autre
- * échec : erreur.
+ * Entrées nettoyées de `publications.json` du dépôt d'IA (`read`), réduites aux comptes de l'appelant sauf pour
+ * l'administrateur (son dépôt n'a que les siens ; un fork garde ceux de son modèle). Fichier absent : liste vide (éleveur sans
+ * workflow). Autre échec : erreur. `avertissement` : fichier tronqué aux plus récentes.
  */
-export async function readFileEntries(read: () => Promise<unknown>, admin: boolean, accounts: Account[]): Promise<any[]> {
+export async function readFileEntries(
+  read: () => Promise<unknown>, admin: boolean, accounts: Account[],
+): Promise<{ entries: Publication[]; avertissement: string | null }> {
   let raw: unknown;
   try {
     raw = await read();
   } catch (e: any) {
-    if (notFound(e)) return [];
+    if (notFound(e)) return { entries: [], avertissement: null };
     throw e;
   }
-  const { entries, invalid } = fileEntries(raw, admin ? null : new Set(accounts.map((a) => a.name)));
+  const { entries, invalid, dropped } = fileEntries(raw, admin ? null : new Set(accounts.map((a) => a.name)));
   if (invalid) console.warn(`publications.json : ${invalid} entrée(s) illisible(s) ignorée(s)`);
-  return entries;
+  if (dropped) console.warn(`publications.json : ${dropped} entrée(s) les plus anciennes écartées (${MAX_ENTRIES} au plus)`);
+  return { entries, avertissement: dropped ? truncatedWarning(dropped) : null };
 }
 
 /**
  * Publications de `uid` à jour : relit `publications.json` (sans attendre l'archivage) et importe les nouvelles. Lecture
- * impossible : publications déjà rangées, et `erreur` dit pourquoi (journalisée).
+ * impossible : publications déjà rangées, et `erreur` dit pourquoi (journalisée) ; fichier tronqué : `erreur` le dit aussi.
  */
 export async function syncPublications(uid: string, admin: boolean, accounts: Account[], read: () => Promise<unknown>) {
   try {
-    const entries = await readFileEntries(read, admin, accounts);
-    return { pubs: await importPublications(uid, entries), entries, erreur: null as string | null };
+    const { entries, avertissement } = await readFileEntries(read, admin, accounts);
+    return { pubs: await importPublications(uid, entries), entries: entries as Publication[] | null, erreur: avertissement };
   } catch (e: any) {
     console.error("Publications : publications.json non relu", e?.message ?? e);
     return {

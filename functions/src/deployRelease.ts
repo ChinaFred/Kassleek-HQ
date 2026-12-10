@@ -110,6 +110,8 @@ export function hashSources(code: Record<string, string>): string {
 export type Counter = { last: number; lastHash: string | null; lastCommit: string | null; numbers: Record<string, number> };
 
 const SHA40 = /^[0-9a-f]{40}$/;
+/** Saut de numéro accepté au plus depuis `publications.json`, au-delà du dernier numéro connu de HQ. */
+export const MAX_JUMP = 1000;
 
 /**
  * Numéro de la version `srcCommit` (dernier commit de `src/`) d'empreinte `hash`. Un commit déjà numéroté garde son numéro
@@ -141,10 +143,17 @@ export function nextNumber(counter: Counter | null, srcCommit: string, hash: str
  * avant chaque déploiement. Un commit numéroté par le workflow garde son numéro ; un commit numéroté des deux côtés garde
  * celui de HQ (déjà écrit dans `DEPLOYED.ts` et le journal) ; le plus grand numéro est celui des deux. Si le workflow a
  * publié plus loin que HQ, l'empreinte de la dernière version de HQ n'est plus celle de la dernière version : oubliée.
+ * Le fichier n'est pas fiable : un numéro au-delà du dernier numéro connu + `MAX_JUMP` est ignoré (il serait gardé pour
+ * toujours), comme un numéro non entier ou négatif (`counterFromPublications`).
  */
 export function mergeCounter(counter: Counter | null, publications: unknown): Counter {
-  const imported = counterFromPublications(publications);
   const c: Counter = counter ?? { last: 0, lastHash: null, lastCommit: null, numbers: {} };
+  const read = counterFromPublications(publications);
+  const ceiling = (Number.isSafeInteger(c.last) ? c.last : 0) + MAX_JUMP;
+  const kept = Object.fromEntries(Object.entries(read.numbers).filter(([, n]) => n <= ceiling));
+  const imported: Counter = {
+    last: Math.max(0, ...Object.values(kept)), lastHash: null, lastCommit: read.lastCommit && read.lastCommit in kept ? read.lastCommit : null, numbers: kept,
+  };
   const numbers = { ...imported.numbers, ...c.numbers };
   const last = Math.max(c.last, 0, ...Object.values(numbers));
   if (imported.last <= c.last) return { last, lastHash: c.lastHash, lastCommit: c.lastCommit, numbers };

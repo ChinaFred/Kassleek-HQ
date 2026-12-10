@@ -31,5 +31,7 @@ test("ticketDeploy : code HTTP d'après la raison du refus", () => {
   assert.strictEqual(statusOf(err("plafond")), 429);
   for (const r of ["commit", "controles", "controles_en_cours"]) assert.strictEqual(statusOf(err(r)), 422);
   assert.strictEqual(statusOf(new HttpsError("unavailable", "GitHub")), null);
+  // Plafond des tentatives (`quota`, sans raison) : 429.
+  assert.strictEqual(statusOf(new HttpsError("resource-exhausted", "Plafond")), 429);
   assert.strictEqual(statusOf(new Error("x")), null);
 });

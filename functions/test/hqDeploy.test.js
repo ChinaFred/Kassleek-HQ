@@ -111,3 +111,12 @@ test("chemin d'IA : 500 caractères au plus", () => {
   assert.strictEqual(normalizeAiPath(ok), ok);
   assert.throws(() => normalizeAiPath(`${ok}/abcd`), /Chemin d'IA invalide/);
 });
+
+test("checks : un statut de commit seul (tickets/tests) compte comme un contrôle ; en attente ou rouge, il bloque", () => {
+  // Commit poussé par GITHUB_TOKEN : aucun check-run, seulement le statut posé par le workflow du ticket.
+  assert.strictEqual(checksState([], [{ context: "tickets/tests", state: "success" }]).etat, "vert");
+  assert.strictEqual(checksState([], [{ context: "tickets/tests", state: "pending" }]).etat, "en_cours");
+  assert.strictEqual(checksState([], [{ context: "tickets/tests", state: "error" }]).etat, "rouge");
+  const ok = { name: "test", status: "completed", conclusion: "success" };
+  assert.strictEqual(checksState([ok], [{ context: "tickets/tests", state: "failure" }]).etat, "rouge");
+});

@@ -18,7 +18,7 @@ import { accountTrash, leekAis, type Trash } from "./deployTrash";
 import { type Counter, mergeCounter } from "./deployRelease";
 import {
   type Account, type Publication, MAX_ACCOUNTS, accountsOf, checksRefusal, importPublications, latestByAccount, ownedFarmerId, parseAccounts,
-  parseVersion, readFileEntries, resolveVersion, rollbackPlan, syncPublications,
+  parseVersion, publicationsOf, readFileEntries, resolveVersion, rollbackPlan, syncPublications,
 } from "./deployVersions";
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -339,10 +339,13 @@ async function previewAccount(farmerId: number, local: Local, code: Record<strin
 /** Dernier commit touchant `src/` jusqu'à `sha` : celui que `DEPLOYED.ts` décrit (`readGitState` de publications.mjs). */
 export type SrcCommit = { sha: string; subject: string; message: string; committedAt: number | null };
 
-/** Commit lu sur GitHub : branche par défaut, tête ou commit demandé, dernier commit de `src/`, checks, refus éventuel. */
+/**
+ * Commit lu sur GitHub : branche par défaut, tête ou commit demandé, dernier commit de `src/`, checks, refus éventuel, et
+ * `tete` : le commit est la tête actuelle de la branche par défaut.
+ */
 export type CommitInfo = {
   branche: string; commit: string; sha7: string; titre: string | null; sujet: string; src: SrcCommit | null; checks: Checks;
-  refus: string | null; tree: string;
+  refus: string | null; tree: string; tete: boolean;
 };
 
 /**
@@ -366,12 +369,14 @@ export async function readCommit(r: Repo, asked: string | null): Promise<CommitI
   const sujet = String(commit.commit?.message ?? "").split("\n")[0];
   const checks = await checksOrTestedAncestor(r, sha);
   let refus: string | null = null;
+  let tete = true;
   // Le commit doit être la tête de la branche par défaut ou un de ses ancêtres.
   if (asked !== null) {
     const cmp = await gh(r, `/compare/${enc(branch)}...${sha}?per_page=1`);
     if (cmp.status !== "identical" && cmp.status !== "behind") refus = `Le commit ${sha7} n'est pas sur la branche ${branch} : HQ ne le déploierait pas.`;
+    tete = cmp.status === "identical";
   }
-  return { branche: branch, commit: sha, sha7, titre, sujet, src, checks, refus, tree: String(commit.commit?.tree?.sha) };
+  return { branche: branch, commit: sha, sha7, titre, sujet, src, checks, refus, tree: String(commit.commit?.tree?.sha), tete };
 }
 
 /** IA du commit (arbre Git), plafonds de taille vérifiés ; refus lisible (`failed-precondition`) sinon. */
@@ -392,7 +397,7 @@ export async function readSources(r: Repo, info: Pick<CommitInfo, "tree" | "sha7
 
 /** Cible d'un déploiement : commit lu, comptes visés, numéro connu, version déjà publiée, retour arrière, refus éventuel. */
 export type Target = {
-  info: CommitInfo; comptes: Account[]; tous: Account[]; pubs: Publication[]; entries: any[] | null; numero: number | null;
+  info: CommitInfo; comptes: Account[]; tous: Account[]; pubs: Publication[]; entries: Publication[] | null; numero: number | null;
   dejaPubliee: boolean; retour: boolean; versionRemplacee: number | null; parCompte: Record<string, number | null>;
   enLigne: Map<number, Publication>; refusControles: string | null; publicationsErreur: string | null;
 };
@@ -401,7 +406,8 @@ export type Target = {
  * Cible d'un aperçu ou d'un déploiement (`commit` ou `version`, `comptes`). Relit `publications.json` (un seul numéroteur :
  * ses numéros sont fusionnés au compteur de HQ), résout une version en commit, lit le commit, et dit si c'est un retour
  * arrière (un compte visé recule vers une version déjà numérotée). `strictFile` : un `publications.json` illisible bloque
- * (déploiement) au lieu d'être signalé (aperçu). `strict` : contrôles verts exigés même pour un retour arrière (ticket).
+ * (déploiement) au lieu d'être signalé (aperçu) ; son import dans Firestore, lui, ne bloque jamais (signalé dans
+ * `publicationsErreur`). `strict` : contrôles verts exigés même pour un retour arrière (ticket).
  */
 export async function deployTarget(
   uid: string, admin: boolean, r: Repo, data: { commit: string | null; version: number | null; comptes: unknown },
@@ -411,16 +417,23 @@ export async function deployTarget(
   const ids = parseAccounts(data.comptes, tous.map((a) => a.farmerId), MAX_ACCOUNTS);
   const comptes = tous.filter((a) => ids.includes(a.farmerId));
   let pubs: Publication[];
-  let entries: any[] | null;
+  let entries: Publication[] | null;
   let publicationsErreur: string | null = null;
   if (opts.strictFile) {
     try {
-      entries = await readFileEntries(() => readPublications(r), admin, tous);
+      ({ entries, avertissement: publicationsErreur } = await readFileEntries(() => readPublications(r), admin, tous));
     } catch (e: any) {
       console.error("Déploiement : historique des publications illisible", e?.message ?? e);
       throw new HttpsError("failed-precondition", "Historique data/publications.json illisible : HQ ne peut pas continuer la numérotation des versions.");
     }
-    pubs = await importPublications(uid, entries);
+    // Entrées déjà nettoyées ; un échec de l'import (Firestore) n'empêche pas de déployer : publications déjà rangées.
+    try {
+      pubs = await importPublications(uid, entries);
+    } catch (e: any) {
+      console.error("Déploiement : import de publications.json impossible", e?.message ?? e);
+      pubs = await publicationsOf(uid);
+      publicationsErreur = "Import de data/publications.json impossible : les publications du workflow peuvent manquer.";
+    }
   } else {
     ({ pubs, entries, erreur: publicationsErreur } = await syncPublications(uid, admin, tous, () => readPublications(r)));
   }

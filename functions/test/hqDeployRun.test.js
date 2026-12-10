@@ -1,17 +1,17 @@
 const { test } = require("node:test");
 const assert = require("node:assert");
-const { startGate, parseConfirmed, MAX_ACCOUNTS } = require("../lib/hqDeployRun.js");
+const { startGate, parseConfirmed, MAX_ACCOUNTS, lockBlocks, ticketRefusal, DAILY_CAPS } = require("../lib/hqDeployRun.js");
 const { pathHash } = require("../lib/deployTrash.js");
 
 const SHA = "0123456789abcdef0123456789abcdef01234567";
 /** Doublures des lectures de startGate ; `repo` (première requête GitHub) compte ses appels. */
-function gate({ mode = "hq", used = 0, until = 0 } = {}) {
+function gate({ mode = "hq", used = 0, until = 0, usedByKind = null } = {}) {
   const calls = { repo: 0 };
   return {
     calls,
     g: {
       modeOf: async () => mode,
-      usedToday: async () => used,
+      usedToday: async (uid, kind) => (usedByKind ? usedByKind[kind] ?? 0 : used),
       lockUntil: async () => until,
       repo: async () => {
         calls.repo++;
@@ -95,4 +95,34 @@ test("liste confirmée : forme, plafonds et chemins validés", () => {
     [Object.fromEntries(Array.from({ length: MAX_ACCOUNTS + 1 }, (_, i) => [i + 1, []])), /10 comptes au plus/],
   ]) assert.throws(() => parseConfirmed(raw), msg);
   assert.deepStrictEqual(parseConfirmed({ 7: ["a\\b.ts", "a/b.ts"] }), { 7: [pathHash("a/b.ts")] });
+});
+
+test("ticket : plafond à part (20 par jour), le plafond de l'administrateur n'est pas consommé (correctif)", async () => {
+  // L'administrateur a fait ses 10 déploiements : un ticket passe encore, et inversement.
+  const { g } = gate({ usedByKind: { hqdeploy: 10, ticketlaunch: 0 } });
+  assert.strictEqual((await startGate("u", true, { commit: SHA }, g, "ticket")).asked, SHA);
+  await assert.rejects(startGate("u", true, { commit: SHA }, g), (e) => e.details?.raison === "plafond");
+  const { g: g2 } = gate({ usedByKind: { hqdeploy: 0, ticketlaunch: 20 } });
+  await assert.rejects(startGate("u", true, { commit: SHA }, g2, "ticket"), /Plafond de 20 déploiements par ticket/);
+  assert.strictEqual((await startGate("u", true, { commit: SHA }, g2)).asked, SHA);
+  assert.deepStrictEqual(DAILY_CAPS, { hq: { kind: "hqdeploy", max: 10 }, ticket: { kind: "ticketlaunch", max: 20 } });
+});
+
+test("ticket : seulement la tête actuelle de la branche par défaut, jamais un retour arrière (correctif)", () => {
+  const info = { tete: true, sha7: "abcdef1", branche: "Master" };
+  assert.strictEqual(ticketRefusal(info, false, null), null);
+  const old = ticketRefusal({ ...info, tete: false }, false, null);
+  assert.match(old, /n'est plus la tête de la branche Master/);
+  const back = ticketRefusal(info, true, 43);
+  assert.match(back, /Retour arrière refusé pour un ticket : la version 43/);
+  // Le workflow du ticket ne réessaie que sur « en cours » : ces refus ne doivent pas le contenir.
+  for (const m of [old, back]) assert.doesNotMatch(m, /en cours/i);
+});
+
+test("verrou : la réservation d'un ticket ne bloque que les autres déploiements", () => {
+  const now = 1_000_000;
+  assert.strictEqual(lockBlocks({ until: now + 1, deploymentId: "t1" }, "t1", now), false);
+  assert.strictEqual(lockBlocks({ until: now + 1, deploymentId: "t1" }, "autre", now), true);
+  assert.strictEqual(lockBlocks({ until: now, deploymentId: "t1" }, "autre", now), false);
+  assert.strictEqual(lockBlocks({}, "autre", now), false);
 });

@@ -122,7 +122,7 @@ class _IaPoireauPageState extends State<IaPoireauPage> {
     ];
     if (demandes.isEmpty) return;
     setState(() => _busy = true);
-    final ouverts = await _demander(context, [
+    final ouverts = await demanderTickets(context, [
       for (final d in demandes) (d.$2, d.$3),
     ]);
     if (!mounted) return;
@@ -301,12 +301,14 @@ class _IaPoireauPageState extends State<IaPoireauPage> {
   }
 }
 
-/// Confirme puis ouvre un ticket par demande `(payload, résumé)` ; rend les indices des tickets ouverts.
-Future<List<int>> _demander(
+/// Confirme puis ouvre un ticket par demande `(payload, résumé)` ; rend les indices des tickets ouverts. `note` :
+/// texte proposé dans le champ « Note », modifiable avant l'envoi (conseil de profil de Claude).
+Future<List<int>> demanderTickets(
   BuildContext context,
-  List<(Map<String, dynamic>, String)> demandes,
-) async {
-  final note = TextEditingController();
+  List<(Map<String, dynamic>, String)> demandes, {
+  String note = '',
+}) async {
+  final noteCtrl = TextEditingController(text: note);
   final un = demandes.length == 1;
   final ok = await showDialog<bool>(
     context: context,
@@ -325,7 +327,7 @@ Future<List<int>> _demander(
           ),
           const SizedBox(height: 8),
           TextField(
-            controller: note,
+            controller: noteCtrl,
             maxLength: 1000,
             maxLines: 3,
             decoration: const InputDecoration(
@@ -355,7 +357,7 @@ Future<List<int>> _demander(
     try {
       final r = await callServer('requestAiChange', {
         ...d.$1,
-        'note': note.text,
+        'note': noteCtrl.text,
       });
       ouverts.add(i);
       numeros.add(r is Map ? r['number'] : '?');
@@ -384,7 +386,7 @@ Future<List<int>> _demander(
 }
 
 /// Noms lisibles des poids du livre (`PlanWeights` de `BookObjective.ts`, dépôt d'IA) ; un poids inconnu garde sa clé.
-const _poidsLabels = {
+const poidsLabels = {
   'attack': 'Attaque',
   'kill': 'Mise à mort',
   'defense': 'Défense',
@@ -441,7 +443,7 @@ class _Profil extends StatelessWidget {
               final isChanged =
                   wanted[key] != null && wanted[key] != w['level'];
               final levelText = _texte(level);
-              final label = _poidsLabels[key] ?? key;
+              final label = poidsLabels[key] ?? key;
               final choix = levels.isNotEmpty && current != null;
               void ouvrir() => _explication(
                 context,

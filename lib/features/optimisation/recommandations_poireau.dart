@@ -11,11 +11,9 @@ import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/releve.dart';
-import '../equipe/achat.dart';
-import '../equipe/equiper.dart';
-import '../equipe/poireau_page.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
+import 'fil_conseils.dart';
 
 /// Bouton « Recommandations » de la fiche du poireau et ses fils (J9). Chaque clic ouvre un fil `advice/{id}` :
 /// les conseils (capital, arme, puce, 3 au plus) sont les premières bulles du bot, puis l'éleveur pose ses questions.
@@ -71,7 +69,7 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              '$rejected cible(s) refusée(s) par le serveur : la raison est dans la bulle.',
+              '$rejected conseil(s) écarté(s) par HQ : la raison est sous chaque conseil.',
             ),
           ),
         );
@@ -136,7 +134,7 @@ class _RecommandationsPoireauState extends State<RecommandationsPoireau> {
             bouton,
             BandeauReleve(releve: _releve),
             if (fils.isNotEmpty)
-              _Fil(
+              FilConseils(
                 key: ValueKey(fils.first.id),
                 id: fils.first.id,
                 data: fils.first.data(),
@@ -193,18 +191,29 @@ class RecommandationsPage extends StatelessWidget {
 }
 
 /// Équipement actuel du poireau, en lecture : vignettes des armes et des puces, capital libre.
-class _EquipementActuel extends StatelessWidget {
+class _EquipementActuel extends StatefulWidget {
   const _EquipementActuel({required this.leekId});
   final int leekId;
 
   @override
+  State<_EquipementActuel> createState() => _EquipementActuelState();
+}
+
+class _EquipementActuelState extends State<_EquipementActuel> {
+  int _essai = 0;
+
+  @override
   Widget build(BuildContext context) => StreamBuilder(
-    stream: FirebaseFirestore.instance.doc('leeks/$leekId').snapshots(),
+    key: ValueKey(_essai),
+    stream: FirebaseFirestore.instance
+        .doc('leeks/${widget.leekId}')
+        .snapshots(),
     builder: (context, snap) {
       if (snap.hasError) {
         return EtatErreur(
           'Lecture de l\'équipement impossible.',
           detail: snap.error,
+          onRetry: () => setState(() => _essai++),
         );
       }
       final l = snap.data?.data();
@@ -261,9 +270,7 @@ class ResumeRecommandations extends StatelessWidget {
       final fils = [...?snap.data?.docs]
         ..sort((a, b) => _millis(b.data()).compareTo(_millis(a.data())));
       if (fils.isEmpty) return const Text(_fixe);
-      final d = (fils.first.data()['createdAt'] as Timestamp?)
-          ?.toDate()
-          .toLocal();
+      final d = fils.first.data()['createdAt'];
       return StreamBuilder(
         stream: FirebaseFirestore.instance
             .collection('advice/${fils.first.id}/messages')
@@ -279,7 +286,7 @@ class ResumeRecommandations extends StatelessWidget {
           ];
           if (titres.isEmpty) return const Text(_fixe);
           return Text(
-            '${d == null ? 'Dernier fil' : 'Fil du ${d.day}/${d.month}'} · ${titres.join(' · ')}',
+            '${d is Timestamp ? 'Fil du ${dateDe(d)}' : 'Dernier fil'} · ${titres.join(' · ')}',
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           );
@@ -300,15 +307,18 @@ class ResumeRecommandations extends StatelessWidget {
 int _millis(Map<String, dynamic> d) =>
     (d['createdAt'] as Timestamp?)?.millisecondsSinceEpoch ?? 8640000000000000;
 
-String _date(Object? t) {
-  final d = (t as Timestamp?)?.toDate().toLocal();
-  if (d == null) return '…';
-  return '${d.day}/${d.month}/${d.year} ${d.hour}h${d.minute.toString().padLeft(2, '0')}';
+/// Fils précédents (lecture seule) et recommandations d'avant J9, par date, la plus récente d'abord.
+class _Historique extends StatefulWidget {
+  const _Historique({required this.leekId, required this.fils});
+  final int leekId;
+  final List<QueryDocumentSnapshot<Map<String, dynamic>>> fils;
+
+  @override
+  State<_Historique> createState() => _HistoriqueState();
 }
 
-/// Fils précédents (lecture seule) et recommandations d'avant J9, par date, la plus récente d'abord.
-class _Historique extends StatelessWidget {
-  const _Historique({required this.leekId, required this.fils});
+class _HistoriqueState extends State<_Historique> {
+  int _essai = 0;
 
   static const _kinds = {
     'equipement': 'équipement',
@@ -323,14 +333,14 @@ class _Historique extends StatelessWidget {
     'appliquee': 'appliquée',
     'rejetee': 'rejetée',
   };
-  final int leekId;
-  final List<QueryDocumentSnapshot<Map<String, dynamic>>> fils;
 
   @override
   Widget build(BuildContext context) {
+    final fils = widget.fils;
     return StreamBuilder(
+      key: ValueKey(_essai),
       stream: mine('recommendations')
-          .where('leekId', isEqualTo: leekId)
+          .where('leekId', isEqualTo: widget.leekId)
           .snapshots(),
       builder: (context, snap) {
         final anciennes = [...?snap.data?.docs.map((d) => d.data())]
@@ -350,27 +360,30 @@ class _Historique extends StatelessWidget {
               EtatErreur(
                 'Lecture des anciennes recommandations impossible.',
                 detail: snap.error,
+                onRetry: () => setState(() => _essai++),
               ),
             for (final f in fils)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
-                title: Text('Fil du ${_date(f.data()['createdAt'])}'),
+                title: Text('Fil du ${dateDe(f.data()['createdAt'])}'),
                 subtitle: Text('${f.data()['questions'] ?? 0} question(s)'),
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [_Fil(id: f.id, data: f.data(), readOnly: true)],
+                children: [
+                  FilConseils(id: f.id, data: f.data(), readOnly: true),
+                ],
               ),
             for (final r in anciennes)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
                 title: Text(r['title'] as String? ?? ''),
                 subtitle: Text(
-                  'Ancienne recommandation du ${_date(r['createdAt'])} · ${_kinds[r['kind']] ?? r['kind']} · ${_status[r['status']] ?? r['status']}',
+                  'Ancienne recommandation du ${dateDe(r['createdAt'])} · ${_kinds[r['kind']] ?? r['kind']} · ${_status[r['status']] ?? r['status']}',
                 ),
                 expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Bulle(
                     bot: true,
-                    child: _Conseil(
+                    child: ConseilTexte(
                       facts: r['facts'],
                       hypothesis: r['hypothesis'],
                       action: r['action'],
@@ -381,477 +394,6 @@ class _Historique extends StatelessWidget {
           ],
         );
       },
-    );
-  }
-}
-
-/// Un fil : bulles du bot à gauche, questions de l'éleveur à droite ; champ de question si le fil est ouvert.
-class _Fil extends StatefulWidget {
-  const _Fil({
-    super.key,
-    required this.id,
-    required this.data,
-    required this.readOnly,
-    this.farmerId,
-  });
-  final String id;
-  final Map<String, dynamic> data;
-  final bool readOnly;
-
-  /// Compte du poireau : bouton « Acheter » sur une arme ou une puce à acheter (fil actif seulement).
-  final int? farmerId;
-
-  @override
-  State<_Fil> createState() => _FilState();
-}
-
-class _FilState extends State<_Fil> {
-  static const _maxQuestion = 1000;
-  final _question = TextEditingController();
-  final _busy = ValueNotifier(false);
-  int _essai = 0;
-
-  @override
-  void dispose() {
-    _question.dispose();
-    super.dispose();
-  }
-
-  Future<void> _send() async {
-    final q = _question.text.trim();
-    if (q.isEmpty) return;
-    final ok = await confirmerAppelClaude(
-      context,
-      title: 'Envoyer la question ?',
-      body: 'La question part à Claude avec les données du fil et tout le fil.',
-      ok: 'Envoyer',
-    );
-    if (!ok || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    _busy.value = true;
-    try {
-      final r = await callServer('askAdvice', {
-        'adviceId': widget.id,
-        'question': q,
-      }, const Duration(minutes: 5));
-      _question.clear();
-      if (r['targetError'] != null) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              'Cible de la réponse refusée par le serveur : ${r['targetError']}',
-            ),
-          ),
-        );
-      }
-    } on ServerException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
-    } finally {
-      _busy.value = false;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final d = widget.data;
-    final asked = (d['questions'] as num?)?.toInt() ?? 0;
-    final max = (d['maxQuestions'] as num?)?.toInt() ?? 15;
-    final notes = ((d['notes'] as List?) ?? const []).cast<String>();
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            'Fil du ${_date(d['createdAt'])} · $asked / $max questions',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          for (final n in notes)
-            Text(
-              n,
-              style: Theme.of(context).textTheme.bodySmall
-                  ?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          if (d['truncated'] == true)
-            Text(
-              'Réponse de Claude tronquée.',
-              style: TextStyle(color: scheme.error),
-            ),
-          StreamBuilder(
-            key: ValueKey(_essai),
-            stream: FirebaseFirestore.instance
-                .collection('advice/${widget.id}/messages')
-                .orderBy('seq')
-                .snapshots(),
-            builder: (context, snap) {
-              if (snap.hasError) {
-                return EtatErreur(
-                  'Lecture du fil impossible.',
-                  detail: snap.error,
-                  onRetry: () => setState(() => _essai++),
-                );
-              }
-              if (!snap.hasData) return const EtatChargement();
-              final msgs = snap.data!.docs.map((m) => m.data()).toList();
-              if (msgs.isEmpty) {
-                return const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text('Claude n\'a proposé aucun conseil.'),
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final m in msgs)
-                    _Message(
-                      m,
-                      leekId: (d['leekId'] as num?)?.toInt(),
-                      farmerId: widget.readOnly ? null : widget.farmerId,
-                    ),
-                ],
-              );
-            },
-          ),
-          if (!widget.readOnly)
-            asked >= max
-                ? Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(
-                      '$max questions posées : relance « Recommandations » pour ouvrir un autre fil.',
-                      style: TextStyle(color: scheme.onSurfaceVariant),
-                    ),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: ValueListenableBuilder(
-                      valueListenable: _busy,
-                      builder: (_, busy, _) => Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _question,
-                              enabled: !busy,
-                              minLines: 1,
-                              maxLines: 5,
-                              maxLength: _maxQuestion,
-                              decoration: const InputDecoration(
-                                labelText: 'Ta question',
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          FilledButton(
-                            onPressed: busy ? null : _send,
-                            child: Text(busy ? 'Envoi…' : 'Envoyer'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Bulle d'un message du fil, selon son rôle et son genre.
-class _Message extends StatelessWidget {
-  const _Message(this.m, {this.leekId, this.farmerId});
-  final Map<String, dynamic> m;
-  final int? leekId;
-  final int? farmerId;
-
-  static const _types = {'capital': 'Capital', 'arme': 'Arme', 'puce': 'Puce'};
-
-  @override
-  Widget build(BuildContext context) {
-    final bot = m['role'] == 'bot';
-    final kind = m['kind'];
-    final type = _types[m['type']];
-    return Bulle(
-      bot: bot,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Conseil dont la cible est refusée par le serveur : réduit à une ligne grise, le texte de Claude derrière
-          // « Voir », pour ne pas lire « fais ceci » suivi d'un démenti.
-          if (kind == 'recommandation' && m['targetError'] != null)
-            _Ecarte(m)
-          else if (kind == 'recommandation') ...[
-            Text(
-              '${type == null ? '' : '$type · '}${m['title'] ?? ''}',
-              style: const TextStyle(fontWeight: FontWeight.bold),
-            ),
-            const SizedBox(height: 4),
-            _Conseil(
-              facts: m['facts'],
-              hypothesis: m['hypothesis'],
-              action: m['action'],
-            ),
-          ] else
-            SelectableText(m['text'] as String? ?? ''),
-          if (m['target'] is Map && m['targetError'] == null)
-            _Cible(
-              Map<String, dynamic>.from(m['target']),
-              leekId: leekId,
-              farmerId: farmerId,
-            ),
-          if (m['targetError'] != null && kind != 'recommandation')
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'Cible refusée par le serveur : ${m['targetError']}. Ne l\'applique pas telle quelle.',
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ),
-          if (m['truncated'] == true)
-            Text(
-              'Réponse tronquée.',
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-/// Faits, hypothèse et action d'un conseil.
-class _Conseil extends StatelessWidget {
-  const _Conseil({this.facts, this.hypothesis, this.action});
-  final Object? facts;
-  final Object? hypothesis;
-  final Object? action;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      for (final (label, value) in [
-        ('Faits', facts),
-        ('Hypothèse', hypothesis),
-        ('Action', action),
-      ])
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: SelectableText.rich(
-            TextSpan(
-              children: [
-                TextSpan(
-                  text: '$label. ',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                TextSpan(text: '${value ?? ''}'),
-              ],
-            ),
-          ),
-        ),
-    ],
-  );
-}
-
-/// Cible vérifiée par le serveur : gains de capital et coût, ou objet avec son état en direct (porté, dans
-/// l'inventaire, à acheter) et l'objet remplacé. Fil actif (`farmerId` connu) : actions « Préparer cette
-/// répartition », « Acheter », « Équiper ».
-class _Cible extends StatelessWidget {
-  const _Cible(this.t, {this.leekId, this.farmerId});
-  final Map<String, dynamic> t;
-  final int? leekId;
-  final int? farmerId;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final lw = LwColors.of(context);
-    final actif = farmerId != null && leekId != null;
-    final Widget body;
-    if (t['type'] == 'capital') {
-      final gains = Map<String, dynamic>.from(t['gains'] as Map);
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Wrap(
-            spacing: 10,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              for (final e in gains.entries)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    StatIcon(e.key, size: 18),
-                    const SizedBox(width: 4),
-                    Text(
-                      '+${e.value} ${statLabels[e.key] ?? e.key}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        color: lw.stat(e.key, scheme),
-                      ),
-                    ),
-                  ],
-                ),
-              Text(
-                'coût ${t['cost']} / ${t['capital']} capital',
-                style: TextStyle(color: lw.gold, fontWeight: FontWeight.bold),
-              ),
-            ],
-          ),
-          if (actif)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: OutlinedButton.icon(
-                icon: const Icon(HqIcons.preparerCapital),
-                label: const Text('Préparer cette répartition'),
-                // Rien n'est dépensé ici : la fiche s'ouvre avec les points en attente, à valider là-bas.
-                onPressed: () => Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => PoireauPage(
-                      leekId: leekId!,
-                      capitalPrepare: {
-                        for (final e in gains.entries)
-                          if (e.value is num) e.key: (e.value as num).toInt(),
-                      },
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
-      );
-    } else {
-      final kind = t['kind'] as String;
-      final item = t['item'] as int;
-      body = ValueListenableBuilder(
-        valueListenable: catalog,
-        builder: (context, cat, _) {
-          final info = cat['${kind}_$item'] as Map?;
-          Widget ligne(String? etat) => Row(
-            children: [
-              ItemImage(
-                kind: kind,
-                name: info?['name'] as String? ?? '${t['name']}',
-                size: 32,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  '${t['name']} (niv. ${t['level']})'
-                  '${etat == null ? '' : ' · $etat'}'
-                  '${t['replacesName'] == null || etat == 'équipé' ? '' : ' · remplace ${t['replacesName']}'}',
-                ),
-              ),
-            ],
-          );
-          if (leekId == null) return ligne(null);
-          // État lu en direct (et non le statut figé à la vérification) ; actions sous la ligne : dans une Row,
-          // le message de résultat (pleine largeur) écrasait le texte.
-          return PoireauEtCompte(
-            leekId: leekId!,
-            builder: (context, leek, account) {
-              final etat = leek == null || account == null
-                  ? null
-                  : etatObjet(
-                      kind: kind,
-                      item: item,
-                      leek: leek,
-                      account: account,
-                    );
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ligne(switch (etat) {
-                    EtatObjet.porte => 'équipé',
-                    EtatObjet.inventaire => 'dans l\'inventaire',
-                    EtatObjet.absent => 'à acheter',
-                    null => null,
-                  }),
-                  if (actif && etat != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4, left: 40),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          EquiperBouton(
-                            leekId: leekId!,
-                            kind: kind,
-                            itemId: item,
-                            replaces: (t['replaces'] as num?)?.toInt(),
-                          ),
-                          if (etat != EtatObjet.porte)
-                            AcheterBouton(
-                              farmerId: farmerId!,
-                              kind: kind,
-                              itemId: item,
-                            ),
-                        ],
-                      ),
-                    ),
-                ],
-              );
-            },
-          );
-        },
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.only(top: 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Cible vérifiée par le serveur',
-            style: TextStyle(color: lw.greenText, fontSize: 12),
-          ),
-          const SizedBox(height: 2),
-          body,
-        ],
-      ),
-    );
-  }
-}
-
-/// Conseil écarté : sa cible a été refusée par le serveur (règle du jeu ou garde du remplacement).
-class _Ecarte extends StatelessWidget {
-  const _Ecarte(this.m);
-  final Map<String, dynamic> m;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final small = Theme.of(context).textTheme.bodySmall;
-    return Theme(
-      data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-      child: ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: EdgeInsets.zero,
-        expandedCrossAxisAlignment: CrossAxisAlignment.start,
-        leading: Icon(Icons.block, color: scheme.onSurfaceVariant),
-        title: Text(
-          'Conseil écarté : ${m['title'] ?? ''}',
-          style: TextStyle(
-            color: scheme.onSurfaceVariant,
-            decoration: TextDecoration.lineThrough,
-          ),
-        ),
-        subtitle: Text(
-          'Le serveur l\'a refusé : ${m['targetError']}.',
-          style: small?.copyWith(color: scheme.onSurfaceVariant),
-        ),
-        children: [
-          Text(
-            'Ce que Claude proposait (à ne pas appliquer) :',
-            style: small?.copyWith(fontStyle: FontStyle.italic),
-          ),
-          const SizedBox(height: 4),
-          _Conseil(
-            facts: m['facts'],
-            hypothesis: m['hypothesis'],
-            action: m['action'],
-          ),
-        ],
-      ),
     );
   }
 }

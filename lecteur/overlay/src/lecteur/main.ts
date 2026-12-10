@@ -1,8 +1,8 @@
 // Point d'entrée autonome du lecteur de combat (prototype Kass'leek HQ).
 // Monte uniquement <player> avec les plugins dont il a besoin, sans routeur du site,
 // sans socket, sans appel à l'API leekwars.com : le catalogue du jeu (data/get-all)
-// est servi à côté du build (gamedata.json) et le rapport arrive par ?report=<url>
-// ou par postMessage depuis la page parente.
+// est servi à côté du build (gamedata.json) et le rapport arrive par postMessage, depuis
+// l'origine ?origin= (liste fermée, lecteur.vue).
 import '../polyfills'
 import '../global.scss'
 import { createApp, defineComponent, getCurrentInstance, h } from 'vue'

@@ -1,3 +1,7 @@
+// Dérivé de `vite.config.ts` du client officiel leek-wars/leek-wars (https://github.com/leek-wars/leek-wars), au commit
+// 1364cd25c7ea4f913601b4c78dd64cb4003b2ff4 épinglé par lecteur/build.sh. Copyright (c) 2016-2026, Pilow.
+// Modifié le 10 décembre 2026 par Kass'leek HQ : réduit à la seule entrée lecteur.html (lecteur de combat autonome).
+// Distribué sous licence GNU GPL v3 (fichier LICENSE de ce dossier), comme l'original.
 import { defineConfig, Plugin, Rollup } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import vuetify from 'vite-plugin-vuetify'

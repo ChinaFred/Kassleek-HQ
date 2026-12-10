@@ -43,6 +43,9 @@ test("relais du lecteur : traversée, hôte, extension et dossier hors liste ref
     "/lwimg/weapon/x.png",
     "image/x.png",
     "/image/x.png?v=1",
+    "/image/x.png?", // chaîne de requête vide
+    "/sound/move.mp3?redirect=https://evil.com",
+    "/image/leek/svg/leek_1_front_green.svg?x#y",
     "/image/https://evil.com/x.png",
     "/image/x y.png",
     "/image/-x.png",
@@ -71,4 +74,36 @@ test("relais du lecteur : type et contenu vérifiés contre l'extension, taille 
   assert.strictEqual(assetRefusal("mp3", "audio/mpeg", Buffer.alloc(5_000_000, 0xff)), null);
   assert.match(assetRefusal("png", "image/png", Buffer.alloc(0)), /vide/);
   assert.match(assetRefusal("exe", "image/png", png), /extension refusée/);
+});
+
+test("relais du lecteur : une chaîne de requête donne 404 no-store, sans appel à Leek Wars", async () => {
+  const { lwAsset } = require("../lib/images.js");
+  const realFetch = global.fetch;
+  let fetched = 0;
+  global.fetch = async () => {
+    fetched++;
+    throw new Error("réseau interdit en test");
+  };
+  try {
+    for (const url of ["/image/weapon/b_laser.png?v=1", "/sound/move.mp3?", "/image/x.png?redirect=https://evil.com"]) {
+      const headers = {};
+      let status = 200;
+      const res = {
+        set(k, v) { headers[k.toLowerCase()] = v; return this; },
+        setHeader(k, v) { headers[k.toLowerCase()] = v; return this; },
+        getHeader(k) { return headers[k.toLowerCase()]; },
+        status(s) { status = s; return this; },
+        send() { return this; },
+        end() { return this; },
+      };
+      // Comme Express : `path` sans la chaîne de requête, `originalUrl` avec.
+      const req = { method: "GET", path: url.split("?")[0], originalUrl: url, url, headers: {} };
+      await lwAsset(req, res);
+      assert.strictEqual(status, 404, url);
+      assert.strictEqual(headers["cache-control"], "no-store", url);
+    }
+    assert.strictEqual(fetched, 0);
+  } finally {
+    global.fetch = realFetch;
+  }
 });

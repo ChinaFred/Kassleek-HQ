@@ -130,12 +130,35 @@
           "source": "**",
           "headers": [
             {
-              "key": "Content-Security-Policy",
-              "value": "frame-ancestors https://leekwars-ais-prod.web.app https://leekwars-ais-prod.firebaseapp.com"
-            },
-            {
               "key": "X-Content-Type-Options",
               "value": "nosniff"
+            }
+          ]
+        },
+        {
+          "source": "**/*.html",
+          "headers": [
+            {
+              "key": "Content-Security-Policy",
+              "value": "frame-ancestors https://leekwars-ais-prod.web.app https://leekwars-ais-prod.firebaseapp.com; connect-src 'self'"
+            }
+          ]
+        },
+        {
+          "source": "/image/**",
+          "headers": [
+            {
+              "key": "Content-Security-Policy",
+              "value": "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            }
+          ]
+        },
+        {
+          "source": "/sound/**",
+          "headers": [
+            {
+              "key": "Content-Security-Policy",
+              "value": "default-src 'none'; style-src 'unsafe-inline'; sandbox"
             }
           ]
         },

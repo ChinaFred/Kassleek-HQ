@@ -3,6 +3,8 @@
 ///
 /// Protocole : le lecteur annonce `kassleek:ready` (à la page parente sur le web, au canal [canalLecteur] sur
 /// Android), puis reçoit `{type: 'kassleek:fight', fight}` par `postMessage`, venant de l'origine passée en `?origin=`.
+/// Le lecteur n'accepte comme `?origin=` qu'une liste fermée (`lecteur/overlay/src/lecteur/lecteur.vue`) : les deux
+/// origines Hosting de l'app et la sienne. Servir l'app sur une autre origine oblige à l'y ajouter et à reconstruire.
 library;
 
 export 'lecteur_vue_io.dart'

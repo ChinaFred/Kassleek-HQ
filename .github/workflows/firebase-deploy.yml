@@ -15,6 +15,10 @@ concurrency:
   group: firebase-deploy
   cancel-in-progress: false
 
+# Jeton GitHub en lecture seule pour tous les jobs : aucun n'écrit dans le dépôt (Firebase passe par le compte de service).
+permissions:
+  contents: read
+
 jobs:
   lecteur:
     # Lecteur de combat officiel de Leek Wars (dossier lecteur/, programme séparé sous GPL v3, ADR-004), construit en
@@ -71,22 +75,37 @@ jobs:
           if-no-files-found: error
 
   deploy-lecteur:
-    # Après l'app (le relais lwAsset doit être en ligne) : crée le site du lecteur s'il manque, puis le déploie.
-    # Un échec ici laisse l'app telle que le job `deploy` l'a mise en ligne.
+    # Après l'app : le relais lwAsset doit être en ligne, et le job `deploy` a vérifié que le site du lecteur appartient
+    # au projet. Un échec ici (contrôle de l'artefact, déploiement) laisse l'app telle que `deploy` l'a mise en ligne.
     needs: [deploy, lecteur]
     if: ${{ !cancelled() && needs.deploy.result == 'success' && needs.lecteur.outputs.built == 'true' }}
     runs-on: ubuntu-latest
-    continue-on-error: true
     env:
       PROJECT_ID: leekwars-ais-prod
-      SITE_ID: leekwars-ais-prod-lecteur
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v4
         with:
           name: lecteur
           path: lecteur/dist-lecteur
+
+      - name: Revérifier l'artefact du lecteur
+        # Le job `lecteur` exécute du code tiers : ses contrôles ne valent rien ici, ils sont refaits dans ce job fiable.
+        run: |
+          set -euo pipefail
+          out=lecteur/dist-lecteur
+          fail() { echo "::error::Artefact du lecteur refusé : $1. Lecteur non déployé."; exit 1; }
+          links=$(find "$out" -type l | head -5)
+          [ -z "$links" ] || fail "liens symboliques ($(tr '\n' ' ' <<<"$links"))"
+          # /image et /sound sont relayés par lwAsset : un fichier statique au même chemin passerait devant le relais.
+          [ ! -e "$out/image" ] && [ ! -e "$out/sound" ] || fail "dossier image/ ou sound/ présent"
+          [ -f "$out/lecteur.html" ] || fail "lecteur.html absent"
+          size=$(du -sb "$out" | cut -f1)
+          [ "$size" -le 80000000 ] || fail "taille $size octets (plafond 80 Mo)"
+          echo "Artefact du lecteur conforme : $((size / 1000000)) Mo."
 
       - uses: actions/setup-node@v4
         with:
@@ -96,25 +115,7 @@ jobs:
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
-      - name: Site Hosting du lecteur (créé si absent)
-        # Création refusée (droits, identifiant pris par un autre projet) : avertissement, le lecteur est sauté.
-        id: site
-        run: |
-          set -uo pipefail
-          FB="npx --yes firebase-tools@14"; P="--project $PROJECT_ID --non-interactive"
-          if $FB hosting:sites:get "$SITE_ID" $P >/dev/null 2>&1; then
-            echo "Site $SITE_ID présent."
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          elif out=$($FB hosting:sites:create "$SITE_ID" $P 2>&1); then
-            echo "Site $SITE_ID créé."
-            echo "ok=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::warning::Création du site $SITE_ID refusée : lecteur non déployé. $(tail -3 <<<"$out" | tr '\n' ' ')"
-            echo "ok=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Déployer le lecteur (Hosting, cible lecteur)
-        if: steps.site.outputs.ok == 'true'
         run: npx --yes firebase-tools@14 deploy --only hosting:lecteur --project "$PROJECT_ID" --non-interactive --force
 
   deploy:
@@ -132,6 +133,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          # L'historique ne sert qu'en local (numéro de build, notes, diff) : aucune étape n'a besoin du jeton git.
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -155,6 +158,24 @@ jobs:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
 
       - uses: google-github-actions/setup-gcloud@v2
+
+      - name: Site Hosting du lecteur (vérifié, créé si absent)
+        # L'app code en dur l'origine du lecteur (lib/features/combats/lecteur_vue.dart) et les identifiants de site sont
+        # globaux à Firebase : si ce site n'appartient pas au projet et ne peut pas y être créé (identifiant pris ailleurs,
+        # droits), l'app pointerait sur un site étranger. Le déploiement s'arrête donc ici, avant toute mise en ligne.
+        env:
+          SITE_ID: leekwars-ais-prod-lecteur
+        run: |
+          set -uo pipefail
+          FB="npx --yes firebase-tools@14"; P="--project $PROJECT_ID --non-interactive"
+          if $FB hosting:sites:get "$SITE_ID" $P >/dev/null 2>&1; then
+            echo "Site $SITE_ID présent dans $PROJECT_ID."
+          elif out=$($FB hosting:sites:create "$SITE_ID" $P 2>&1); then
+            echo "Site $SITE_ID créé dans $PROJECT_ID."
+          else
+            echo "::error::Site Hosting $SITE_ID absent de $PROJECT_ID et impossible à créer (identifiant pris par un autre projet ou droits insuffisants) : l'app n'est pas déployée, car elle pointerait sur un site étranger. $(tail -3 <<<"$out" | tr '\n' ' ')"
+            exit 1
+          fi
 
       - name: Activer Secret Manager
         # Cloud Scheduler : archivage planifié des combats (archiveFights). Cloud Tasks : déploiement des IA par HQ (deployAccount).

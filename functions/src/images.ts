@@ -53,7 +53,7 @@ const ASSETS: Record<string, { type: string; accept: string[]; magic: (b: Buffer
  * Chemin accepté par le relais du lecteur : `/image/…` ou `/sound/…`, au plus quatre dossiers, segments faits de lettres,
  * chiffres, `_` et `-` (ni point, ni `..`, ni `/` en tête de segment, ni hôte), une extension de la liste fermée.
  * Les corps de poireaux (`/image/leek/svg/leek_11_front_green_angry.svg`) sont générés par Leek Wars : même forme.
- * Pas de paramètre de requête : le lecteur n'en envoie pas, et ils ne sont pas relayés.
+ * Pas de chaîne de requête (même vide, `?` seul) : le lecteur n'en envoie pas ; le relais reçoit l'URL complète et la refuse.
  */
 const ASSET_PATH = /^\/(image|sound)\/((?:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/){0,4}[A-Za-z0-9_][A-Za-z0-9_-]{0,127})\.([a-z0-9]{2,4})$/;
 
@@ -97,13 +97,15 @@ export const lwAsset = onRequest(
   { invoker: "public", maxInstances: 4, concurrency: 40, cpu: 1, memory: "512MiB", timeoutSeconds: 30 },
   async (req, res) => {
     res.set("X-Content-Type-Options", "nosniff");
-    const a = req.method === "GET" ? assetPath(req.path) : null;
+    // URL complète (`originalUrl`, chaîne de requête comprise) : `?…` y est refusé, `req.path` l'aurait ôté.
+    const a = req.method === "GET" ? assetPath(req.originalUrl) : null;
     if (!a) {
       res.set("Cache-Control", "no-store").status(404).send("Not found");
       return;
     }
     try {
-      const r = await fetch(a.upstream, { signal: AbortSignal.timeout(15_000) });
+      // Pas de redirection suivie : seul le chemin vérifié de leekwars.com est relayé.
+      const r = await fetch(a.upstream, { redirect: "error", signal: AbortSignal.timeout(15_000) });
       const declared = Number(r.headers.get("content-length") ?? 0);
       if (!r.ok || declared > assetMax(a.ext)) {
         // Pas de cache sur un échec : un refus passager de Leek Wars ne doit pas masquer le fichier pendant des jours.

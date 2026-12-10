@@ -26,24 +26,21 @@ function accept(report: unknown) {
 	fight.value = f
 }
 
-const params = new URLSearchParams(location.search)
-// Origine autorisée à envoyer un rapport par postMessage (l'app HQ).
-const parentOrigin = params.get('origin')
-const reportUrl = params.get('report')
-if (reportUrl) {
-	fetch(reportUrl, { credentials: 'omit' })
-		.then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json() })
-		.then(accept)
-		.catch(e => { error.value = 'Chargement du rapport impossible : ' + e.message })
+// Seules origines dont le lecteur accepte un rapport : l'app HQ (iframe, web) et sa propre origine (WebView Android, où
+// l'app remet le rapport par window.postMessage dans la page). `?origin=` est obligatoire et doit en faire partie.
+const ORIGINES = ['https://leekwars-ais-prod.web.app', 'https://leekwars-ais-prod.firebaseapp.com', location.origin]
+const parentOrigin = new URLSearchParams(location.search).get('origin')
+if (!parentOrigin || !ORIGINES.includes(parentOrigin)) {
+	error.value = 'Lecteur ouvert hors de Kass\'leek HQ : aucun rapport attendu.'
 } else {
 	window.addEventListener('message', (event: MessageEvent) => {
-		if (parentOrigin && event.origin !== parentOrigin) return
+		if (event.origin !== parentOrigin) return
 		const msg = event.data as { type?: string, fight?: unknown }
 		if (msg && msg.type === 'kassleek:fight') accept(msg.fight)
 	})
 	// Signale que le lecteur attend son rapport : à la page parente (iframe de l'app web), sinon au canal
 	// `KassleekHQ` de la WebView Android, qui remet alors le rapport par window.postMessage sur cette origine.
-	if (window.parent !== window) window.parent.postMessage({ type: 'kassleek:ready' }, parentOrigin || '*')
+	if (window.parent !== window) window.parent.postMessage({ type: 'kassleek:ready' }, parentOrigin)
 	else (window as unknown as { KassleekHQ?: { postMessage(m: string): void } }).KassleekHQ?.postMessage('kassleek:ready')
 }
 </script>

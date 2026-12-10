@@ -15,10 +15,11 @@ Uniquement ce qui est ajouté au client officiel (dossier `overlay/`, ajouts du 
 
 - `lecteur.html` : page d'entrée.
 - `src/lecteur/main.ts` : monte le composant lecteur du client officiel.
-- `src/lecteur/lecteur.vue` : reçoit le rapport du combat par `?report=<url>` ou par `postMessage`.
-- `vite.lecteur.config.ts` : configuration de build du client officiel, réduite à cette seule entrée.
+- `src/lecteur/lecteur.vue` : reçoit le rapport du combat par `postMessage`.
+- `vite.lecteur.config.ts` : copie réduite à cette seule entrée de `vite.config.ts` du client officiel (en-tête GPL §5a).
 
-Aucun fichier du client officiel n'est modifié. `build.sh` le clone au commit épinglé, y pose ces fichiers et construit.
+Les autres fichiers du client officiel ne sont ni copiés ni modifiés. `build.sh` le clone au commit épinglé, y pose ces
+fichiers et construit.
 
 ## Construire
 
@@ -33,9 +34,12 @@ Le workflow « Déploiement Firebase » le construit dans un job sans secret ; u
 
 ## Protocole
 
-La page annonce `{type: 'kassleek:ready'}` à la page parente, dont l'origine est donnée par `?origin=` ; sans page parente
-(WebView Android), elle appelle le canal `KassleekHQ.postMessage('kassleek:ready')`. Elle attend ensuite
-`{type: 'kassleek:fight', fight}` venant de l'origine `?origin=`, où `fight` est la réponse de l'API `fight/get` de Leek Wars.
+`?origin=` est obligatoire et doit être dans une liste fermée : `https://leekwars-ais-prod.web.app`,
+`https://leekwars-ais-prod.firebaseapp.com` (app web) ou l'origine propre du lecteur (WebView Android). Sinon la page
+n'écoute rien et affiche un message. La page annonce `{type: 'kassleek:ready'}` à la page parente, à cette seule origine
+(jamais `*`) ; sans page parente (WebView Android), elle appelle le canal `KassleekHQ.postMessage('kassleek:ready')`.
+Elle attend ensuite `{type: 'kassleek:fight', fight}` venant de l'origine `?origin=`, où `fight` est la réponse de l'API
+`fight/get` de Leek Wars.
 
 ## Licence et crédits
 

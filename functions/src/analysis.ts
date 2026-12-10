@@ -1,4 +1,6 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { credentialsMarked } from "./fights";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { lwGet } from "./leekwars";
 import { requireMember, ownedDoc } from "./access";
@@ -9,7 +11,7 @@ import { fightReport, isReportSummary, RawFightLogs, REPORT_VERSION, reportSumma
 import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { catchUpAccount } from "./archive";
 import { FIGHT_KINDS, FightKind, selectFights, versionKey } from "./fightSet";
-import { BatchStop, BUDGET_MS, DAILY_FIGHTS, LeekWarsGate, logsGoneFor, parseFightIds, reportState, reservation } from "./reportBatch";
+import { BatchStop, BUDGET_MS, DAILY_FIGHTS, LeekWarsGate, LOGS_NOT_READY_S, logsGoneFor, parseFightIds, reportState, reservation } from "./reportBatch";
 import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
 
 /** Plafond de combats analysés par appel (et donc de `fight/get` de rattrapage). */
@@ -254,9 +256,12 @@ export async function storedFullReport(id: number, uid: string): Promise<any | n
  */
 export const analyzeReports = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
-  const ids = parseFightIds(req.data?.fightIds);
+  return runReportBatch(uid, parseFightIds(req.data?.fightIds), Date.now() + BUDGET_MS);
+});
+
+/** Corps de `analyzeReports`, partagé avec l'analyse planifiée (`autoAnalyzeReports`) : ids déjà validés. */
+export async function runReportBatch(uid: string, ids: number[], deadline: number) {
   const db = getFirestore();
-  const deadline = Date.now() + BUDGET_MS;
   const usageRef = db.doc(`usage/reports-${uid}-${new Date().toISOString().slice(0, 10)}`);
   const reserved = await db.runTransaction(async (t) => {
     const used = Number((await t.get(usageRef)).get("fights") ?? 0);
@@ -313,7 +318,48 @@ export const analyzeReports = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 
     }
   }
   return { ...out, restants: ids.length - out.traites, plafond, plafondJour: DAILY_FIGHTS };
-});
+}
+
+/** Combats terminés les plus récents d'un éleveur examinés à chaque passage planifié. */
+const AUTO_SCAN = 40;
+
+/**
+ * Analyse planifiée des journaux (toutes les 10 min) : pour chaque éleveur, ses `AUTO_SCAN` derniers combats terminés dont le
+ * journal reste à analyser passent par `runReportBatch` (même plafond du jour, mêmes règles). Gratuit (Leek Wars seulement,
+ * pas de Claude) : « Décrypter avec Claude » n'a plus qu'à appeler Claude. 4 min au plus pour tous les éleveurs.
+ */
+export const autoAnalyzeReports = onSchedule(
+  { schedule: "every 10 minutes", secrets: [ACCOUNTS_KEY], timeoutSeconds: 300, retryCount: 0 },
+  async () => {
+    const db = getFirestore();
+    const until = Date.now() + 240_000;
+    // Comptes dont Leek Wars accepte le mot de passe, par éleveur : un compte refusé n'est jamais reconnecté ici.
+    const accounts = await db.collection("accounts").select("ownerUid", "farmerId", "credentialsRefused", "credentialsRefusedAt").get();
+    const healthy = new Map<string, Set<number>>();
+    for (const d of accounts.docs) {
+      const uid = d.get("ownerUid");
+      if (typeof uid !== "string" || !uid || credentialsMarked(d.data())) continue;
+      if (!healthy.has(uid)) healthy.set(uid, new Set());
+      healthy.get(uid)!.add(Number(d.get("farmerId") ?? d.id));
+    }
+    for (const [uid, farmers] of healthy) {
+      if (Date.now() > until) break;
+      try {
+        const snap = await db.collection("fights").where("ownerUid", "==", uid).where("status", "==", "done")
+          .orderBy("date", "desc").limit(AUTO_SCAN).get();
+        const now = Date.now();
+        // Combat fini depuis moins de 10 min : journal peut-être pas encore prêt, il attend le passage suivant.
+        const ids = snap.docs.filter((d) => farmers.has(Number(d.get("farmerId"))) && Number(d.get("date") ?? 0) <= now / 1000 - LOGS_NOT_READY_S &&
+          reportState(d.data(), uid, now, LOGS_RETRY_MS) === "a-faire").map((d) => Number(d.id));
+        if (!ids.length) continue;
+        const r = await runReportBatch(uid, ids, until);
+        console.log(`Analyse planifiée de ${uid} : ${r.faits} analysés, ${r.erreurs} en erreur, ${r.restants} restants`);
+      } catch (e: any) {
+        console.error(`Analyse planifiée de ${uid} impossible`, e?.message ?? e);
+      }
+    }
+  },
+);
 
 export type AnalyzeOptions = {
   /** Combat de test (`testFights`) : rien n'est rangé dans `fightRaw`. */

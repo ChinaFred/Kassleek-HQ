@@ -301,6 +301,30 @@ const plain = <T>(x: T): T => JSON.parse(JSON.stringify(x ?? null));
 export const wornKeys = (leek: { weapons?: { template: number }[] | null; chips?: { template: number }[] | null }) =>
   [...(leek.weapons ?? []).map((w) => `weapon_${w.template}`), ...(leek.chips ?? []).map((c) => `chip_${c.template}`)].sort();
 
+/**
+ * État courant du poireau, ajouté à chaque question d'un fil : les données du fil sont figées à son ouverture, et l'éleveur
+ * a pu équiper, acheter ou dépenser son capital depuis. Sans lui, Claude reconseille un objet déjà porté.
+ */
+export function currentStateNote(leek: any, account: any, catalog: Record<string, any>): string {
+  const name = (kind: string, t: number) => String(catalog[`${kind}_${t}`]?.name ?? `#${t}`);
+  const list = (xs: string[]) => (xs.length ? xs.join(", ") : "aucune");
+  const worn = (kind: "weapon" | "chip", xs: any[] | null | undefined) => (xs ?? []).map((x) => name(kind, x.template));
+  const free = (kind: "weapon" | "chip", key: "weapons" | "chips", wornXs: any[] | null | undefined) => {
+    const used = new Set((wornXs ?? []).map((x) => x.template));
+    return [...new Set(((account?.inventory?.[key] ?? []) as any[]).map((x) => x.template).filter((t) => !used.has(t)))]
+      .map((t) => name(kind, t));
+  };
+  return [
+    "[État actuel relevé par le serveur à cette question ; il prime sur les données figées du fil. Ne conseille pas",
+    "d'équiper un objet déjà porté.]",
+    `Armes portées : ${list(worn("weapon", leek?.weapons))}.`,
+    `Puces portées : ${list(worn("chip", leek?.chips))}.`,
+    `Armes en inventaire non portées : ${list(free("weapon", "weapons", leek?.weapons))}.`,
+    `Puces en inventaire non portées : ${list(free("chip", "chips", leek?.chips))}.`,
+    `Habs : ${typeof account?.habs === "number" ? account.habs : "inconnus"}. Capital libre : ${typeof leek?.capital === "number" ? leek.capital : "inconnu"}.`,
+  ].join("\n");
+}
+
 /** Résumé du dossier rangé dans le fil, pour l'app (le dossier complet est dans `context`). */
 const dossierSummary = (d: Dossier, ctx: { sample: any; compat: CompatState }) => ({
   tourActuel: d.tourActuel, boucliersAdverses: d.boucliersAdverses, emplacementsLibres: d.emplacementsLibres,
@@ -439,7 +463,9 @@ export const askAdvice = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
         if (m.kind === "question") messages.push({ role: "user", content: m.text });
         if (m.kind === "reponse") messages.push({ role: "assistant", content: m.text + targetNote(m) });
       }
-      messages.push({ role: "user", content: question });
+      // État courant lu avant l'appel : envoyé avec la question (le fil, lui, reste figé), puis relu pour vérifier la cible.
+      const current = await currentState(uid, thread.leekId);
+      messages.push({ role: "user", content: `${question}\n\n${currentStateNote(current.leek, current.account, current.catalog)}` });
       // Fil trop long : refusé avant l'appel facturé (borne le contexte renvoyé à chaque question).
       const size = messages.reduce((n, m) => n + String(m.content).length, 0);
       if (size > MAX_THREAD_CHARS) throw new HttpsError("invalid-argument", "Fil trop long : ouvre de nouvelles recommandations.");
@@ -462,7 +488,6 @@ export const askAdvice = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN]
       let v: { target: Target | null; targetError: string | null; chiffres: any; chiffresRaison: string | null } =
         { target: null, targetError: null, chiffres: null, chiffresRaison: null };
       if (type) {
-        const current = await currentState(uid, thread.leekId);
         const checked = verify(type, a.target, current, frozen?.combats?.usages ?? null);
         const dossier: Dossier | null = frozen?.dossier ?? null;
         // Équipement porté différent de celui du dossier figé : ses options ne valent plus, pas de chiffres d'objet.

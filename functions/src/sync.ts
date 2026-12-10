@@ -9,6 +9,7 @@ import { syncMarket } from "./market";
 import { refreshPending } from "./fights";
 import { planEquip, EquipLeek, Kind } from "./equipPlan";
 import { quota } from "./github";
+import { cached } from "./firestoreCache";
 
 
 /** Équipements par jour et par utilisateur, `equip` et `equipTarget` confondus (chacun appelle Leek Wars puis resynchronise). */
@@ -58,6 +59,17 @@ export async function frenchTexts(file: "weapon" | "chip" | "effect" | "leekscri
     console.error(`Traductions françaises (${file}) illisibles`, e);
     return {};
   }
+}
+
+/**
+ * Libellés français des effets (`effect.json`), gardés 24 h dans `meta/effectLabels` au lieu d'être relus sur GitHub à chaque
+ * recommandation ou question. Relecture en échec : derniers libellés rangés, sinon objet vide (effets affichés par numéro).
+ */
+export function effectLabels(): Promise<Record<string, string>> {
+  return cached("meta/effectLabels", 24 * 3600 * 1000, async () => {
+    const t = await frenchTexts("effect");
+    return { value: t, keep: Object.keys(t).length > 0 };
+  });
 }
 
 /** Catalogue indexé par id d'objet (« item ») : c'est ce que renvoient leek/get (champ `template`), l'inventaire et les

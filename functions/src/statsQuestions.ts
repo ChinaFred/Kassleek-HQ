@@ -7,7 +7,7 @@ import { callClaude, usageOf } from "./claude";
 import { effectValue, itemValues, RULES } from "./gameRules";
 import { checkStatsInput } from "./statsInsights";
 import { effectText, MAX_THREAD_CHARS, parse } from "./advice";
-import { frenchTexts } from "./sync";
+import { effectLabels } from "./sync";
 import { cutCounts } from "./cuts";
 import { reportSummary } from "./fightReport";
 import { FIGHT_KINDS, FightKind, selectFights, tally, withFarmerTalents } from "./fightSet";
@@ -322,7 +322,7 @@ async function buildContext(
   const unknown = names.filter((n) => !leeks.some((l) => l.name === n));
   if (unknown.length) throw new HttpsError("invalid-argument", `Poireau inconnu : ${unknown.join(", ")}.`);
   const catalog: Record<string, any> = (await db.doc("meta/catalog").get()).get("items") ?? {};
-  const labels = await frenchTexts("effect");
+  const labels = await effectLabels();
   const days = filters.periode === "tout" ? null : Number(filters.periode.split(" ")[0]);
   const since = days == null ? null : Date.now() / 1000 - days * 86400;
   const poireaux = [];

@@ -1,0 +1,735 @@
+{
+	"schema": 1,
+	"effets": [
+		{
+			"id": 1,
+			"nom": "EFFECT_DAMAGE",
+			"niveau": "joue",
+			"detail": "Dégâts sur l'ennemi comptés par le livre ; Rempotage n'atteint que les alliés et les invocations : jamais lancé.",
+			"voies": [
+				"attaque"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 157,
+					"nom": "repotting"
+				}
+			]
+		},
+		{
+			"id": 2,
+			"nom": "EFFECT_HEAL",
+			"niveau": "partiel",
+			"detail": "Compté sur une puce de soin pur (soins, boucliers, vie max seulement) lancée sur moi ou un allié, et comme soin rendu à la cible d'une arme de dégâts ; mêlé à un autre effet (Inversion, Antidote) ou sur une arme sans dégâts : jamais lancé pour soigner.",
+			"voies": [
+				"attaque",
+				"soutien",
+				"aide"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 110,
+					"nom": "antidote"
+				},
+				{
+					"type": "weapon",
+					"id": 175,
+					"nom": "explorer_rifle"
+				},
+				{
+					"type": "chip",
+					"id": 68,
+					"nom": "inversion"
+				}
+			]
+		},
+		{
+			"id": 3,
+			"nom": "EFFECT_BUFF_STRENGTH",
+			"niveau": "joue",
+			"voies": [
+				"aide"
+			]
+		},
+		{
+			"id": 4,
+			"nom": "EFFECT_BUFF_AGILITY",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 5,
+			"nom": "EFFECT_RELATIVE_SHIELD",
+			"niveau": "joue",
+			"voies": [
+				"soutien",
+				"aide"
+			]
+		},
+		{
+			"id": 6,
+			"nom": "EFFECT_ABSOLUTE_SHIELD",
+			"niveau": "joue",
+			"voies": [
+				"soutien",
+				"aide"
+			]
+		},
+		{
+			"id": 7,
+			"nom": "EFFECT_BUFF_MP",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 8,
+			"nom": "EFFECT_BUFF_TP",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 9,
+			"nom": "EFFECT_DEBUFF",
+			"niveau": "joue",
+			"voies": [
+				"liberation"
+			]
+		},
+		{
+			"id": 10,
+			"nom": "EFFECT_TELEPORT",
+			"niveau": "joue",
+			"voies": [
+				"saut"
+			]
+		},
+		{
+			"id": 11,
+			"nom": "EFFECT_INVERT",
+			"niveau": "ignore"
+		},
+		{
+			"id": 12,
+			"nom": "EFFECT_BOOST_MAX_LIFE",
+			"niveau": "partiel",
+			"detail": "Compté sur une puce de soutien (soins, boucliers, vie max seulement) ; ignoré sur le lanceur d'un saut (Téléportation) et à côté d'un boost de puissance (Maturation).",
+			"voies": [
+				"soutien",
+				"aide"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 442,
+					"nom": "maturation"
+				},
+				{
+					"type": "chip",
+					"id": 59,
+					"nom": "teleportation"
+				}
+			]
+		},
+		{
+			"id": 13,
+			"nom": "EFFECT_POISON",
+			"niveau": "joue",
+			"voies": [
+				"attaque"
+			]
+		},
+		{
+			"id": 14,
+			"nom": "EFFECT_SUMMON",
+			"niveau": "joue",
+			"voies": [
+				"invocation"
+			]
+		},
+		{
+			"id": 15,
+			"nom": "EFFECT_RESURRECT",
+			"niveau": "ignore"
+		},
+		{
+			"id": 16,
+			"nom": "EFFECT_KILL",
+			"niveau": "joue",
+			"voies": [
+				"attaque"
+			]
+		},
+		{
+			"id": 17,
+			"nom": "EFFECT_SHACKLE_MP",
+			"niveau": "partiel",
+			"detail": "Entrave comptée seulement sur un objet qui fait aussi des dégâts (hache) ; une puce d'entrave seule n'est jamais lancée.",
+			"voies": [
+				"attaque"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 93,
+					"nom": "ball_and_chain"
+				},
+				{
+					"type": "chip",
+					"id": 92,
+					"nom": "slow_down"
+				}
+			]
+		},
+		{
+			"id": 18,
+			"nom": "EFFECT_SHACKLE_TP",
+			"niveau": "partiel",
+			"detail": "Entrave comptée seulement sur un objet qui fait aussi des dégâts (katana) ; une puce ou une arme d'entrave seule n'est jamais lancée.",
+			"voies": [
+				"attaque"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "weapon",
+					"id": 506,
+					"nom": "plutonium_bazooka"
+				},
+				{
+					"type": "chip",
+					"id": 95,
+					"nom": "soporific"
+				},
+				{
+					"type": "chip",
+					"id": 94,
+					"nom": "tranquilizer"
+				}
+			]
+		},
+		{
+			"id": 19,
+			"nom": "EFFECT_SHACKLE_STRENGTH",
+			"niveau": "partiel",
+			"detail": "Entrave comptée seulement sur un objet qui fait aussi des dégâts (destructeur) ; sur une puce sans dégâts (Fracture, Gant de boxe), non comptée.",
+			"voies": [
+				"attaque"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 163,
+					"nom": "boxing_glove"
+				},
+				{
+					"type": "chip",
+					"id": 106,
+					"nom": "fracture"
+				}
+			]
+		},
+		{
+			"id": 20,
+			"nom": "EFFECT_DAMAGE_RETURN",
+			"niveau": "ignore"
+		},
+		{
+			"id": 21,
+			"nom": "EFFECT_BUFF_RESISTANCE",
+			"niveau": "ignore",
+			"detail": "Seule la résistance brute est lancée comme boost ; Écorce (non brute) jamais. Lue sur mes effets actifs et chez l'ennemi."
+		},
+		{
+			"id": 22,
+			"nom": "EFFECT_BUFF_WISDOM",
+			"niveau": "ignore",
+			"detail": "Seule la sagesse brute est lancée comme boost ; Collier (non brut) jamais. Lue sur mes effets actifs et chez l'ennemi."
+		},
+		{
+			"id": 23,
+			"nom": "EFFECT_ANTIDOTE",
+			"niveau": "ignore",
+			"detail": "Lu seulement chez l'ennemi (chance qu'il retire mes poisons) ; je ne lance jamais d'antidote."
+		},
+		{
+			"id": 25,
+			"nom": "EFFECT_AFTEREFFECT",
+			"niveau": "ignore"
+		},
+		{
+			"id": 26,
+			"nom": "EFFECT_VULNERABILITY",
+			"niveau": "joue",
+			"detail": "Vulnérabilité posée comptée pour les coups suivants ; Exaspération a un coût nul (objet spécial) : jamais lancée.",
+			"voies": [
+				"attaque"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 425,
+					"nom": "exasperation"
+				}
+			]
+		},
+		{
+			"id": 27,
+			"nom": "EFFECT_ABSOLUTE_VULNERABILITY",
+			"niveau": "joue",
+			"voies": [
+				"attaque"
+			]
+		},
+		{
+			"id": 28,
+			"nom": "EFFECT_LIFE_DAMAGE",
+			"niveau": "joue",
+			"voies": [
+				"attaque"
+			]
+		},
+		{
+			"id": 29,
+			"nom": "EFFECT_STEAL_ABSOLUTE_SHIELD",
+			"niveau": "ignore",
+			"detail": "Lu seulement pour les boucliers d'un ennemi ; sur mon J-Laser, le bouclier volé n'est pas compté (sa vulnérabilité l'est)."
+		},
+		{
+			"id": 30,
+			"nom": "EFFECT_NOVA_DAMAGE",
+			"niveau": "partiel",
+			"detail": "Vie max ôtée comptée seulement sur un objet qui fait aussi des dégâts ; une puce qui n'ôte que de la vie max n'est jamais lancée.",
+			"voies": [
+				"attaque"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 141,
+					"nom": "alteration"
+				},
+				{
+					"type": "chip",
+					"id": 160,
+					"nom": "desintegration"
+				}
+			]
+		},
+		{
+			"id": 31,
+			"nom": "EFFECT_RAW_BUFF_MP",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 32,
+			"nom": "EFFECT_RAW_BUFF_TP",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 33,
+			"nom": "EFFECT_POISON_TO_SCIENCE",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 34,
+			"nom": "EFFECT_DAMAGE_TO_ABSOLUTE_SHIELD",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 35,
+			"nom": "EFFECT_DAMAGE_TO_STRENGTH",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 36,
+			"nom": "EFFECT_NOVA_DAMAGE_TO_MAGIC",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 38,
+			"nom": "EFFECT_RAW_BUFF_STRENGTH",
+			"niveau": "joue",
+			"voies": [
+				"attaque",
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 39,
+			"nom": "EFFECT_RAW_BUFF_MAGIC",
+			"niveau": "ignore",
+			"detail": "Aucun boost de magie n'est lancé ; ma magie est lue au tour réel seulement."
+		},
+		{
+			"id": 40,
+			"nom": "EFFECT_RAW_BUFF_SCIENCE",
+			"niveau": "ignore",
+			"detail": "Aucun boost de science n'est lancé ; ma science est lue au tour réel seulement."
+		},
+		{
+			"id": 41,
+			"nom": "EFFECT_RAW_BUFF_AGILITY",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide",
+				"saut"
+			]
+		},
+		{
+			"id": 42,
+			"nom": "EFFECT_RAW_BUFF_RESISTANCE",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 43,
+			"nom": "EFFECT_PROPAGATION",
+			"niveau": "ignore"
+		},
+		{
+			"id": 44,
+			"nom": "EFFECT_RAW_BUFF_WISDOM",
+			"niveau": "joue",
+			"voies": [
+				"boost",
+				"aide"
+			]
+		},
+		{
+			"id": 45,
+			"nom": "EFFECT_NOVA_VITALITY",
+			"niveau": "partiel",
+			"detail": "Compté sur une puce de soutien lançable sur moi (portée minimale 0, Mutation) ; vie max seule sur un allié : jamais lancée.",
+			"voies": [
+				"soutien"
+			],
+			"nonExploiteSur": [
+				{
+					"type": "chip",
+					"id": 161,
+					"nom": "transmutation"
+				}
+			]
+		},
+		{
+			"id": 46,
+			"nom": "EFFECT_ATTRACT",
+			"niveau": "ignore",
+			"detail": "Attraction lue seulement chez l'ennemi (Grappin adverse) ; la mienne n'est pas jouée."
+		},
+		{
+			"id": 47,
+			"nom": "EFFECT_SHACKLE_AGILITY",
+			"niveau": "ignore",
+			"detail": "Entrave d'agilité : rien n'est relu au score, et aucun objet de dégâts ne la porte."
+		},
+		{
+			"id": 48,
+			"nom": "EFFECT_SHACKLE_WISDOM",
+			"niveau": "ignore",
+			"detail": "Entrave de sagesse : rien n'est relu au score, et aucun objet de dégâts ne la porte."
+		},
+		{
+			"id": 49,
+			"nom": "EFFECT_REMOVE_SHACKLES",
+			"niveau": "ignore"
+		},
+		{
+			"id": 50,
+			"nom": "EFFECT_MOVED_TO_MP",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 51,
+			"nom": "EFFECT_PUSH",
+			"niveau": "ignore"
+		},
+		{
+			"id": 52,
+			"nom": "EFFECT_RAW_BUFF_POWER",
+			"niveau": "ignore",
+			"detail": "Puissance lue au tour réel, jamais lancée comme boost."
+		},
+		{
+			"id": 53,
+			"nom": "EFFECT_REPEL",
+			"niveau": "ignore"
+		},
+		{
+			"id": 54,
+			"nom": "EFFECT_RAW_RELATIVE_SHIELD",
+			"niveau": "joue",
+			"voies": [
+				"attaque"
+			]
+		},
+		{
+			"id": 55,
+			"nom": "EFFECT_ALLY_KILLED_TO_AGILITY",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 56,
+			"nom": "EFFECT_KILL_TO_TP",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 57,
+			"nom": "EFFECT_RAW_HEAL",
+			"niveau": "ignore",
+			"detail": "Soin brut compté sur une puce de soin ; le seul objet qui le porte (Foudroyeur amélioré) soigne son lanceur : non compté."
+		},
+		{
+			"id": 58,
+			"nom": "EFFECT_CRITICAL_TO_HEAL",
+			"niveau": "ignore",
+			"detail": "Passif lu seulement chez l'ennemi (soin sur critique) ; sur mon arme, non compté.",
+			"passif": true
+		},
+		{
+			"id": 59,
+			"nom": "EFFECT_ADD_STATE",
+			"niveau": "ignore",
+			"detail": "État lu seulement chez l'ennemi (fin d'invincibilité) ; je ne pose jamais d'état."
+		},
+		{
+			"id": 60,
+			"nom": "EFFECT_TOTAL_DEBUFF",
+			"niveau": "ignore",
+			"detail": "Géré par la libération, mais le seul objet qui le porte (Exaspération) a un coût nul : jamais lancé."
+		},
+		{
+			"id": 61,
+			"nom": "EFFECT_STEAL_LIFE",
+			"niveau": "ignore"
+		},
+		{
+			"id": 63,
+			"nom": "EFFECT_DAMAGE_TO_RESISTANCE",
+			"niveau": "ignore",
+			"passif": true
+		},
+		{
+			"id": 64,
+			"nom": "EFFECT_SUPERINFECTION",
+			"niveau": "ignore"
+		}
+	],
+	"objetsExclus": [
+		{
+			"type": "chip",
+			"id": 84,
+			"nom": "resurrection",
+			"raison": "Aucune voie de lancer : EFFECT_RESURRECT (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 92,
+			"nom": "slow_down",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_MP (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 93,
+			"nom": "ball_and_chain",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_MP (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 94,
+			"nom": "tranquilizer",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_TP (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 95,
+			"nom": "soporific",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_TP (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 100,
+			"nom": "thorn",
+			"raison": "Aucune voie de lancer : EFFECT_DAMAGE_RETURN (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 101,
+			"nom": "mirror",
+			"raison": "Aucune voie de lancer : EFFECT_DAMAGE_RETURN (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 103,
+			"nom": "collar",
+			"raison": "Aucune voie de lancer : EFFECT_BUFF_WISDOM (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 104,
+			"nom": "bark",
+			"raison": "Aucune voie de lancer : EFFECT_BUFF_RESISTANCE (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 106,
+			"nom": "fracture",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_STRENGTH (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 110,
+			"nom": "antidote",
+			"raison": "Aucune voie de lancer : EFFECT_ANTIDOTE (ignoré), EFFECT_HEAL (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 141,
+			"nom": "alteration",
+			"raison": "Aucune voie de lancer : EFFECT_NOVA_DAMAGE (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 156,
+			"nom": "wizardry",
+			"raison": "Aucune voie de lancer : EFFECT_RAW_BUFF_MAGIC (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 157,
+			"nom": "repotting",
+			"raison": "Aucune voie de lancer : EFFECT_INVERT (ignoré), EFFECT_DAMAGE (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 160,
+			"nom": "desintegration",
+			"raison": "Aucune voie de lancer : EFFECT_NOVA_DAMAGE (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 161,
+			"nom": "transmutation",
+			"raison": "Aucune voie de lancer : EFFECT_NOVA_VITALITY (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 169,
+			"nom": "crushing",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_AGILITY (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 170,
+			"nom": "brainwashing",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_WISDOM (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 172,
+			"nom": "bramble",
+			"raison": "Aucune voie de lancer : EFFECT_DAMAGE_RETURN (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 273,
+			"nom": "hemorrhage",
+			"raison": "Aucune voie de lancer : EFFECT_ADD_STATE (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 415,
+			"nom": "awakening",
+			"raison": "Aucune voie de lancer : EFFECT_RESURRECT (ignoré), EFFECT_ADD_STATE (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 419,
+			"nom": "divine_protection",
+			"raison": "Aucune voie de lancer : EFFECT_ADD_STATE (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 425,
+			"nom": "exasperation",
+			"raison": "Aucune voie de lancer : EFFECT_TOTAL_DEBUFF (ignoré), EFFECT_VULNERABILITY (non exploité sur cet objet)."
+		},
+		{
+			"type": "chip",
+			"id": 442,
+			"nom": "maturation",
+			"raison": "Aucune voie de lancer : EFFECT_BOOST_MAX_LIFE (non exploité sur cet objet), EFFECT_RAW_BUFF_POWER (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 443,
+			"nom": "superinfection",
+			"raison": "Aucune voie de lancer : EFFECT_SUPERINFECTION (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 448,
+			"nom": "grail_protection",
+			"raison": "Aucune voie de lancer : EFFECT_ADD_STATE (ignoré)."
+		},
+		{
+			"type": "chip",
+			"id": 625,
+			"nom": "neutronium",
+			"raison": "Aucune voie de lancer : EFFECT_ADD_STATE (ignoré)."
+		},
+		{
+			"type": "weapon",
+			"id": 175,
+			"nom": "explorer_rifle",
+			"raison": "Aucune voie de lancer : EFFECT_HEAL (non exploité sur cet objet), EFFECT_MOVED_TO_MP (ignoré)."
+		},
+		{
+			"type": "weapon",
+			"id": 506,
+			"nom": "plutonium_bazooka",
+			"raison": "Aucune voie de lancer : EFFECT_SHACKLE_TP (non exploité sur cet objet), EFFECT_DAMAGE_TO_RESISTANCE (ignoré)."
+		}
+	],
+	"notes": [
+		"Table lue en appelant le code de l'IA sur chaque arme et puce du jeu, présentée seule à un poireau fictif (niveau 301, science 300).",
+		"effets[].id est le champ id d'un effet dans chip/get-all et weapon/get-all (constante EFFECT_*), pas son champ type.",
+		"objetsExclus[].id : identifiant que le jeu donne à l'IA, id d'une puce ou item d'une arme (WEAPON_*).",
+		"joue : exploité par le choix et le score sur tous les objets qui le portent, sauf ceux de nonExploiteSur.",
+		"partiel : exploité seulement sous une condition (detail) ; les objets qui ne la remplissent pas sont dans nonExploiteSur.",
+		"ignore : jamais exploité ; un objet qui le porte reste lancé pour ses autres effets, et l'effet s'applique quand même en combat.",
+		"passif : effet d'arme appliqué par le moteur tant qu'elle est portée, jamais compté par l'IA.",
+		"Un objet exploité n'est lancé que si la situation le permet : PT, portée, ligne de vue, zone, recharge, cibles.",
+		"Invocation : le bulbe n'est candidat que si le jeu fournit son modèle (bulbStats, bulbChips), non vérifié en combat."
+	]
+}

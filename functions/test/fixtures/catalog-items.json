@@ -1,0 +1,542 @@
+{
+ "weapon_37": {
+  "kind": "weapon",
+  "name": "pistol",
+  "level": 1,
+  "cost": 3,
+  "minRange": 1,
+  "maxRange": 7,
+  "los": true,
+  "maxUses": 4,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 15,
+    "value2": 5,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 900
+ },
+ "weapon_38": {
+  "kind": "weapon",
+  "name": "machine_gun",
+  "level": 8,
+  "cost": 4,
+  "minRange": 1,
+  "maxRange": 6,
+  "los": true,
+  "maxUses": 3,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 10,
+    "value2": 5,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 1,
+    "value1": 10,
+    "value2": 5,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 1,
+    "value1": 10,
+    "value2": 5,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 3080
+ },
+ "weapon_175": {
+  "kind": "weapon",
+  "name": "explorer_rifle",
+  "level": 272,
+  "cost": 7,
+  "minRange": 7,
+  "maxRange": 9,
+  "los": true,
+  "maxUses": 2,
+  "effects": [
+   {
+    "id": 2,
+    "value1": 78,
+    "value2": 8,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [
+   {
+    "id": 50,
+    "value1": 1,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 1
+   }
+  ],
+  "buyable": false,
+  "price": null
+ },
+ "weapon_46": {
+  "kind": "weapon",
+  "name": "flame_thrower",
+  "level": 90,
+  "cost": 6,
+  "minRange": 2,
+  "maxRange": 8,
+  "los": true,
+  "maxUses": 2,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 35,
+    "value2": 5,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 13,
+    "value1": 24,
+    "value2": 6,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 1
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 52620
+ },
+ "weapon_60": {
+  "kind": "weapon",
+  "name": "b_laser",
+  "level": 95,
+  "cost": 5,
+  "minRange": 2,
+  "maxRange": 8,
+  "los": true,
+  "maxUses": 3,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 50,
+    "value2": 10,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 2,
+    "value1": 50,
+    "value2": 10,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 77490
+ },
+ "chip_1": {
+  "kind": "chip",
+  "name": "shock",
+  "level": 2,
+  "cooldown": 0,
+  "cost": 2,
+  "minRange": 0,
+  "maxRange": 6,
+  "los": true,
+  "maxUses": 5,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 7,
+    "value2": 2,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 1780
+ },
+ "chip_3": {
+  "kind": "chip",
+  "name": "bandage",
+  "level": 3,
+  "cooldown": 1,
+  "cost": 2,
+  "minRange": 0,
+  "maxRange": 6,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 2,
+    "value1": 23,
+    "value2": 5,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 2000
+ },
+ "chip_4": {
+  "kind": "chip",
+  "name": "cure",
+  "level": 20,
+  "cooldown": 2,
+  "cost": 4,
+  "minRange": 0,
+  "maxRange": 5,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 2,
+    "value1": 38,
+    "value2": 8,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 3710
+ },
+ "chip_7": {
+  "kind": "chip",
+  "name": "rock",
+  "level": 13,
+  "cooldown": 1,
+  "cost": 5,
+  "minRange": 2,
+  "maxRange": 6,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 38,
+    "value2": 1,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 7400
+ },
+ "chip_8": {
+  "kind": "chip",
+  "name": "protein",
+  "level": 6,
+  "cooldown": 3,
+  "cost": 3,
+  "minRange": 0,
+  "maxRange": 4,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 38,
+    "value1": 80,
+    "value2": 20,
+    "turns": 2,
+    "targets": 30,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 3520
+ },
+ "chip_14": {
+  "kind": "chip",
+  "name": "leather_boots",
+  "level": 22,
+  "cooldown": 5,
+  "cost": 3,
+  "minRange": 0,
+  "maxRange": 5,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 31,
+    "value1": 2,
+    "value2": 0,
+    "turns": 2,
+    "targets": 30,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 3800
+ },
+ "chip_15": {
+  "kind": "chip",
+  "name": "motivation",
+  "level": 14,
+  "cooldown": 6,
+  "cost": 4,
+  "minRange": 0,
+  "maxRange": 5,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 32,
+    "value1": 2,
+    "value2": 0,
+    "turns": 3,
+    "targets": 30,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 3560
+ },
+ "chip_18": {
+  "kind": "chip",
+  "name": "spark",
+  "level": 19,
+  "cooldown": 0,
+  "cost": 3,
+  "minRange": 0,
+  "maxRange": 10,
+  "los": false,
+  "maxUses": 5,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 8,
+    "value2": 8,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 2910
+ },
+ "chip_19": {
+  "kind": "chip",
+  "name": "pebble",
+  "level": 4,
+  "cooldown": 1,
+  "cost": 2,
+  "minRange": 0,
+  "maxRange": 5,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 1,
+    "value1": 2,
+    "value2": 32,
+    "turns": 0,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 3290
+ },
+ "chip_21": {
+  "kind": "chip",
+  "name": "helmet",
+  "level": 10,
+  "cooldown": 3,
+  "cost": 3,
+  "minRange": 0,
+  "maxRange": 4,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 6,
+    "value1": 15,
+    "value2": 0,
+    "turns": 2,
+    "targets": 30,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 2200
+ },
+ "chip_23": {
+  "kind": "chip",
+  "name": "wall",
+  "level": 18,
+  "cooldown": 3,
+  "cost": 3,
+  "minRange": 0,
+  "maxRange": 3,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 5,
+    "value1": 4,
+    "value2": 1,
+    "turns": 2,
+    "targets": 30,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 8700
+ },
+ "chip_97": {
+  "kind": "chip",
+  "name": "venom",
+  "level": 42,
+  "cooldown": 1,
+  "cost": 4,
+  "minRange": 1,
+  "maxRange": 10,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 13,
+    "value1": 15,
+    "value2": 5,
+    "turns": 3,
+    "targets": 31,
+    "modifiers": 1
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 66600
+ },
+ "chip_110": {
+  "kind": "chip",
+  "name": "antidote",
+  "level": 114,
+  "cooldown": 4,
+  "cost": 3,
+  "minRange": 0,
+  "maxRange": 4,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 23,
+    "value1": 100,
+    "value2": 0,
+    "turns": 0,
+    "targets": 30,
+    "modifiers": 0
+   },
+   {
+    "id": 2,
+    "value1": 25,
+    "value2": 10,
+    "turns": 0,
+    "targets": 30,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 202750
+ },
+ "chip_276": {
+  "kind": "chip",
+  "name": "prism",
+  "level": 92,
+  "cooldown": 6,
+  "cost": 6,
+  "minRange": 0,
+  "maxRange": 6,
+  "los": true,
+  "maxUses": -1,
+  "effects": [
+   {
+    "id": 38,
+    "value1": 60,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 44,
+    "value1": 60,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 41,
+    "value1": 60,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 42,
+    "value1": 60,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 40,
+    "value1": 60,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 0
+   },
+   {
+    "id": 39,
+    "value1": 60,
+    "value2": 0,
+    "turns": 2,
+    "targets": 31,
+    "modifiers": 0
+   }
+  ],
+  "passiveEffects": [],
+  "buyable": true,
+  "price": 166660
+ }
+}

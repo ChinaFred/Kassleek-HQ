@@ -93,6 +93,8 @@ export async function callClaude(
   p: {
     costItem: CostItem; system: string; context?: string; content?: string; messages?: Anthropic.Beta.BetaMessageParam[];
     format?: Record<string, unknown>; effort?: "low" | "medium" | "high"; maxTokens?: number;
+    /** Durée du cache du bloc `context` : 5 min par défaut, 1 h pour un fil où les questions s'espacent (écriture plus chère). */
+    cacheTtl?: "5m" | "1h";
   },
 ): Promise<Anthropic.Beta.BetaMessage> {
   if (!COST_ITEMS.includes(p.costItem)) throw new HttpsError("internal", `Poste de coût inconnu : ${p.costItem}`);
@@ -121,7 +123,9 @@ export async function callClaude(
       betas: ["server-side-fallback-2026-07-01"],
       fallbacks: "default",
       system: p.context
-        ? [{ type: "text", text: p.system }, { type: "text", text: p.context, cache_control: { type: "ephemeral" } }]
+        ? [{ type: "text", text: p.system }, {
+          type: "text", text: p.context, cache_control: { type: "ephemeral", ...(p.cacheTtl ? { ttl: p.cacheTtl } : {}) },
+        }]
         : p.system,
       messages,
     });

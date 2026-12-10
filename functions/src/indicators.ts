@@ -52,7 +52,19 @@ export type LeekIndicators = {
   mpAvg: number;
   /** Usages par objet : clé du catalogue (`chip_<item>`, `weapon_<item>`), ou `chip_t<template>` si le catalogue l'ignore. */
   uses: Record<string, number>;
+  /**
+   * Coups directs (dégâts et dégâts de vie, soumis aux boucliers) donnés par le poireau lui-même à un ennemi, et reçus d'un
+   * ennemi ; boucliers absolu et relatif (%) moyens de la cible au moment de nos coups (null sans coup). Absents des combats
+   * analysés avant leur ajout : la version du calcul n'a pas changé, ils se remplissent au fil des nouveaux combats.
+   */
+  hitsOut?: number;
+  hitsIn?: number;
+  enemyAbsShield?: number | null;
+  enemyRelShield?: number | null;
 };
+
+const ABS_SHIELDS = new Set([6, 37]);
+const REL_SHIELDS = new Set([5, 54]);
 
 export type FightIndicators = {
   version: number;
@@ -93,9 +105,11 @@ export function indicatorsOf(fight: any, names: string[], costOf: CostOf): Fight
   const ourIds = new Set(ours.map((e) => e.id));
 
   type Acc = { dmgOut: number; dmgIn: number; healIn: number; deathTurn: number | null; turns: number; tpUsed: number;
-    tpUnder: number; mp: number; uses: Record<string, number>; costMissing: boolean; turnTp: number };
+    tpUnder: number; mp: number; uses: Record<string, number>; costMissing: boolean; turnTp: number;
+    hitsOut: number; hitsIn: number; absAtHits: number; relAtHits: number };
   const acc = new Map<number, Acc>(ours.map((e) => [e.id, {
     dmgOut: 0, dmgIn: 0, healIn: 0, deathTurn: null, turns: 0, tpUsed: 0, tpUnder: 0, mp: 0, uses: {}, costMissing: false, turnTp: 0,
+    hitsOut: 0, hitsIn: 0, absAtHits: 0, relAtHits: 0,
   }]));
   const effects = new Map<number, Effect>();
   const weaponOf = new Map<number, number>();
@@ -131,6 +145,23 @@ export function indicatorsOf(fight: any, names: string[], costOf: CostOf): Fight
     a.uses[key] = (a.uses[key] ?? 0) + 1;
     if (ref?.cost == null) a.costMissing = true;
     else a.turnTp += ref.cost;
+  };
+  /** Coup direct de l'entité qui joue sur `target` : boucliers de la cible relevés si c'est nous qui frappons un ennemi. */
+  const directHit = (target: number) => {
+    const t = ents.get(target);
+    const s = current == null ? null : ents.get(current);
+    if (!t || !s || s.team === t.team) return;
+    const mine = acc.get(s.id);
+    if (mine) {
+      mine.hitsOut++;
+      for (const e of effects.values()) {
+        if (e.target !== target) continue;
+        if (ABS_SHIELDS.has(e.type)) mine.absAtHits += e.value;
+        else if (REL_SHIELDS.has(e.type)) mine.relAtHits += e.value;
+      }
+    }
+    const hit = acc.get(target);
+    if (hit) hit.hitsIn++;
   };
   const poisonCaster = (target: number): number | null => {
     let best: Effect | null = null;
@@ -180,6 +211,7 @@ export function indicatorsOf(fight: any, names: string[], costOf: CostOf): Fight
         if (awakenedFrom != null) { current = awakenedFrom; awakenedFrom = null; }
         break;
       case A.LIFE_LOST: case A.LIFE_DAMAGE: case A.AFTEREFFECT:
+        if (a[0] !== A.AFTEREFFECT) directHit(a[1]);
         damage(a[1], a[2], current);
         if (a[1] !== current) lastHit = a[1];
         break;
@@ -253,6 +285,9 @@ export function indicatorsOf(fight: any, names: string[], costOf: CostOf): Fight
         deathTurn: c.deathTurn, turns: c.turns,
         tpAvg: c.costMissing ? null : round1(c.tpUsed / n), tpMax: e.tp, tpUnder: c.costMissing ? null : c.tpUnder,
         mpAvg: round1(c.mp / n), uses: c.uses,
+        hitsOut: c.hitsOut, hitsIn: c.hitsIn,
+        enemyAbsShield: c.hitsOut ? round1(c.absAtHits / c.hitsOut) : null,
+        enemyRelShield: c.hitsOut ? round1(c.relAtHits / c.hitsOut) : null,
       };
     }),
   };

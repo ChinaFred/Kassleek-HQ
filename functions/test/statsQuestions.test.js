@@ -3,9 +3,12 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const path = require("node:path");
 const {
-  maxUsesPerTurn, pctOfMax, damagePerTP, leekItemUsage, reportAggregate, checkQuestionInput, cleanAnswer, fitContext,
+  maxUsesPerTurn, pctOfMax, damagePerTP, checkQuestionInput, cleanAnswer, fitContext, addDay, emptyTotals, leekEntry, dataWarnings,
 } = require("../lib/statsQuestions.js");
+const { counts, dayKey, firstDay, SCHEMA } = require("../lib/statsDays.js");
+const { kindOf, versionKey } = require("../lib/fightSet.js");
 const { cutCounts } = require("../lib/cuts.js");
+const { leekItemUsage, reportAggregate, totalsFromFights } = require("./statsQuestionsReference.js");
 
 // Cas partagés avec l'app (test/questions_test.dart) : logique dupliquée.
 const fixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/stats-questions.json"), "utf8"));
@@ -123,4 +126,135 @@ test("contexte : tronqué proprement et signalé", () => {
   assert.strictEqual(cut.poireaux.length, 1);
   assert.match(cut.troncature, /1 poireau\(x\) retiré/);
   assert.strictEqual(fitContext(big, 50), null);
+});
+
+// Totaux des poireaux sur les documents du jour (étape 4) : comparés à l'ancien calcul sur la liste des combats
+// (`statsQuestionsReference.js`), fixtures des totaux par jour (`statsDays.test.js`).
+const fightsFx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/stats-fights.json"), "utf8"));
+const daysFx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/stats-days.json"), "utf8"));
+const nos = fightsFx.comptes.flatMap((c) => c.poireaux).sort();
+const namesOf = (f) => (f.us ?? []).map((x) => x?.name);
+/** 2026-12-09 à 13 h à Paris : dernier jour de la fixture. */
+const NOW = Date.UTC(2026, 11, 9, 12);
+
+/** Totaux des poireaux `nos` sur les documents du jour à partir de `debut` (null : tous). */
+function fromDays(debut, kind, version) {
+  const totals = new Map(nos.map((n) => [n, emptyTotals()]));
+  for (const [jour, d] of Object.entries(daysFx.jours)) {
+    if (debut != null && jour < debut) continue;
+    assert.strictEqual(addDay(totals, { ...d, jour, schema: daysFx.schema }, kind, version), true);
+  }
+  return totals;
+}
+/** Combats d'un poireau retenus par l'ancien `selectFights` sur la même période, par date croissante. */
+const fightsOf = (leek, debut, kind, version) => fightsFx.combats.filter((f) => counts(f) && namesOf(f).includes(leek)
+  && (kind == null || kindOf(f) === kind) && (version == null || versionKey(f.aiVersion) === version)
+  && (debut == null || dayKey(f.date) >= debut)).sort((a, b) => a.date - b.date || a.id - b.id);
+
+const close = (a, b, where) => assert.ok(Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(a)), `${where} : ${a} ≠ ${b}`);
+function sameNumbers(a, b, where) {
+  if (typeof a === "number") return close(a, b, where);
+  if (a && typeof a === "object") {
+    assert.deepStrictEqual(Object.keys(a).sort(), Object.keys(b).sort(), where);
+    return Object.keys(a).forEach((k) => sameNumbers(a[k], b[k], `${where}.${k}`));
+  }
+  assert.deepStrictEqual(a, b, where);
+}
+
+/** Fiche de poireau et catalogue fictifs : objets du dernier combat équipé, coûts et recharges inventés. */
+function leekDoc(leek) {
+  const eq = [...fightsFx.combats].filter((f) => counts(f)).sort((a, b) => b.date - a.date)
+    .map((f) => f.us.find((x) => x.name === leek)?.equipment).find((e) => e?.weapons?.length);
+  return {
+    name: leek, level: 100, talent: 1200, stats: { tp: 14, strength: 200 },
+    weapons: (eq?.weapons ?? []).map((t) => ({ template: t })), chips: (eq?.chips ?? []).map((t) => ({ template: t })),
+  };
+}
+const catalog = {};
+for (const f of fightsFx.combats) {
+  for (const l of f.indicators?.leeks ?? []) for (const k of Object.keys(l.uses ?? {})) {
+    catalog[k] ??= { name: k, kind: k.split("_")[0], cost: 2 + (k.length % 4), cooldown: k.startsWith("chip") ? k.length % 3 : 0, effects: [] };
+  }
+}
+
+const KINDS = [null, "solo", "farmer", "team"];
+const VERSIONS = [null, "a1b2c3d", "e4f5a6b", "inconnue"];
+const PERIODS = [null, 0, 1, 3];
+
+test("période : aujourd'hui et les N jours civils pleins de Paris (cas de l'app, premierJour)", () => {
+  assert.strictEqual(firstDay(Date.UTC(2026, 11, 9, 20), 2), "2026-12-07");
+  // 23 h 30 UTC le 9 : déjà le 10 à Paris.
+  assert.strictEqual(firstDay(Date.UTC(2026, 11, 9, 23, 30), 30), "2026-11-10");
+  assert.strictEqual(firstDay(Date.UTC(2027, 0, 2, 12), 90), "2026-10-04");
+  assert.strictEqual(firstDay(Date.UTC(2026, 2, 1, 12), 1), "2026-02-28");
+  assert.strictEqual(firstDay(NOW, 0), "2026-12-09");
+});
+
+test("totaux des poireaux sur les documents du jour = ancien calcul sur la liste des combats", () => {
+  let checked = 0, leeks = 0;
+  for (const days of PERIODS) {
+    const debut = days == null ? null : firstDay(NOW, days);
+    for (const kind of KINDS) {
+      for (const version of VERSIONS) {
+        const totals = fromDays(debut, kind, version);
+        for (const leek of nos) {
+          const where = `${days ?? "tout"} j · ${kind ?? "toutes"} · ${version ?? "toutes"} · ${leek}`;
+          const rows = fightsOf(leek, debut, kind, version);
+          const ref = totalsFromFights(rows, leek);
+          sameNumbers(totals.get(leek), ref, where);
+          const doc = leekDoc(leek);
+          assert.deepStrictEqual(leekEntry(leek, doc, totals.get(leek), catalog, {}), leekEntry(leek, doc, ref, catalog, {}), where);
+          checked += rows.length;
+          if (rows.length) leeks++;
+        }
+      }
+    }
+  }
+  assert.ok(checked > 2000 && leeks > 150, `${checked} combats, ${leeks} poireaux non vides`);
+});
+
+test("écart assumé : tours sous les PT max suivent la règle de l'app (turns du poireau, sinon du combat)", () => {
+  let differs = 0;
+  for (const leek of nos) {
+    const rows = fightsOf(leek, null, null, null);
+    const app = totalsFromFights(rows, leek);
+    const old = totalsFromFights(rows, leek, { ancienneRegleSous: true });
+    // Seule la part des tours sous les PT max peut changer ; le reste est identique.
+    sameNumbers({ ...app, sous: null }, { ...old, sous: null }, leek);
+    if (app.sous.tours !== old.sous.tours) differs++;
+  }
+  assert.ok(differs > 0, "la fixture porte des indicateurs de poireau sans turns");
+});
+
+test("fiche d'un poireau : combats, talent, rapports et objets", () => {
+  const leek = "Pomme";
+  const totals = fromDays(null, null, null).get(leek);
+  const e = leekEntry(leek, leekDoc(leek), totals, catalog, {});
+  const rows = fightsOf(leek, null, null, null);
+  assert.strictEqual(e.combats.n, rows.length);
+  assert.strictEqual(e.combats.victoires + e.combats.nuls + e.combats.defaites + e.combats.resultatInconnu, rows.length);
+  assert.ok(!("echantillonTronque" in e.combats) && !("lus" in e.combats) && !("limiteDeLecture" in e.combats));
+  assert.ok(e.objets.length > 0 && e.objets.every((o) => o.usage.tours > 0));
+  const autres = e.autresObjetsUtilises.map((o) => o.usages);
+  assert.deepStrictEqual(autres, [...autres].sort((a, b) => b - a), "les plus utilisés d'abord");
+});
+
+test("document du jour d'un autre schéma : ignoré, rien d'ajouté", () => {
+  const totals = new Map([["Pomme", emptyTotals()]]);
+  const [jour, d] = Object.entries(daysFx.jours)[0];
+  assert.strictEqual(addDay(totals, { ...d, jour, schema: SCHEMA + 1 }, null, null), false);
+  assert.strictEqual(addDay(totals, { ...d, jour }, null, null), false);
+  assert.deepStrictEqual(totals.get("Pomme"), emptyTotals());
+});
+
+test("avertissements : rien si les totaux sont complets, sinon dits à Claude", () => {
+  const ok = { repriseFaite: true, ignores: [], plafond: null, enAttente: [], enAttenteAuMoins: false };
+  assert.deepStrictEqual(dataWarnings(ok), []);
+  assert.match(dataWarnings({ ...ok, repriseFaite: false })[0], /Reprise .* Totaux partiels/);
+  assert.match(dataWarnings({ ...ok, ignores: ["2026-12-01", "2026-12-03"] })[0], /^2 jour\(s\) ignoré\(s\).*2026-12-03, 2026-12-01/);
+  assert.match(dataWarnings({ ...ok, plafond: 1080 })[0], /1080 jours/);
+  const days = Array.from({ length: 12 }, (_, i) => `2026-11-${String(10 + i).padStart(2, "0")}`);
+  const w = dataWarnings({ ...ok, enAttente: days, enAttenteAuMoins: true })[0];
+  assert.match(w, /^Au moins 12 jour\(s\) à recalculer.*2026-11-21,.*…\.$/);
+  assert.ok(!w.includes("2026-11-11"), "10 jours cités au plus");
 });

@@ -5,6 +5,7 @@ import { ACCOUNTS_KEY, encrypt, decrypt } from "./crypto";
 import { requireMember } from "./access";
 import { STATS_SYSTEM, STATS_FORMAT, checkStatsInput, cleanConstats } from "./statsInsights";
 import { withClaudeRun } from "./claudeRun";
+import { PERIOD_RULE } from "./statsDays";
 
 const MODEL = "claude-opus-5-5";
 /** Plafond d'appels facturés par jour (UTC) et par utilisateur, tous écrans confondus. */
@@ -165,7 +166,7 @@ export const explainStats = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: EX
     const msg = await callClaude(uid, {
       costItem: "decryptage-stats",
       system: STATS_SYSTEM,
-      content: `Périmètre : ${scope} · combats ${filters.type} · période : ${filters.periode}\n\nRésumé des cartes (JSON) :\n${input}`,
+      content: `Périmètre : ${scope} · combats ${filters.type} · période : ${filters.periode}${filters.periode === "tout" ? "" : ` (${PERIOD_RULE})`}\n\nRésumé des cartes (JSON) :\n${input}`,
       format: STATS_FORMAT,
       maxTokens: 8000,
     });

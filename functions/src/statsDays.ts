@@ -61,6 +61,18 @@ export function dayKey(date: number): string {
   return `${p.year}-${p.month}-${p.day}`;
 }
 
+/**
+ * Premier jour d'une période de `days` jours à l'instant `now` (ms) : aujourd'hui à Paris et les `days` jours civils pleins
+ * qui précèdent (« 30 jours » : 31 documents du jour). Même règle que `premierJour` (app).
+ */
+export function firstDay(now: number, days: number): string {
+  const [y, m, d] = dayKey(now / 1000).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d - days)).toISOString().slice(0, 10);
+}
+
+/** Règle de période des statistiques, dite à Claude avec le libellé « N jours ». */
+export const PERIOD_RULE = "jours civils, heure de Paris, aujourd'hui compris";
+
 /** Jour valide au format `AAAA-MM-JJ`. */
 export function isDayKey(v: unknown): v is string {
   if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;

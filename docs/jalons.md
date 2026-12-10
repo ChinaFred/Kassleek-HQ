@@ -474,12 +474,11 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
     `functions/test/fixtures/deploy-trash.json`.
 - 2026-12-06 : un commit sans checks qui ne change que `data/`, `docs/` ou des `.md` (ex. `publications.json` poussé par un workflow, que GitHub ne fait pas tester) reprend les checks de son plus proche ancêtre testé (10 commits au plus, `dataOnly` dans `hqDeploy.ts`).
 
-## Totaux des statistiques par jour (2026-12-10, étapes 1 à 3 : serveur et app)
+## Totaux des statistiques par jour (2026-12-10, étapes 1 à 4 : serveur, app et questions)
 
 - Décidé : l'écran Statistiques lira des totaux calculés par le serveur, sans plus lire `fights` ni de plafond. Un
   document par éleveur et par jour civil de Paris, `statsJours/{uid}_{jour}`, recalculé en entier à partir des combats du
-  jour (idempotent : combat réécrit, déclencheur rejoué, rapport ajouté après coup se règlent seuls). Reste l'étape 4
-  (`statsQuestions` sur ces totaux).
+  jour (idempotent : combat réécrit, déclencheur rejoué, rapport ajouté après coup se règlent seuls).
 - Calcul pur (`functions/src/statsDays.ts`, `SCHEMA` = 1) : combats comptés comme l'écran (terminés, hors test et défi,
   solo, fermier ou équipe) ; un groupe par sorte × version × composition (noms triés de `us`), pour ne jamais compter
   deux fois un combat fermier ou équipe. Groupe : premier combat (date, id, version), `agg` (V/N/D, inconnus, écart au
@@ -521,3 +520,17 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   et par la clé (items de la carte 7 à usage égal), battle royale plus comptée pour l'état « Aucun combat pour
   l'instant ». `test/stats_jours_test.dart` compare l'ancien calcul (gardé dans `test/stats_reference.dart`) au nouveau
   sur les fixtures du serveur : 4 sortes × 8 périmètres × 4 versions × 2 périodes.
+- Questions (étape 4, `functions/src/statsQuestions.ts`) : le contexte d'un nouveau fil somme, par poireau demandé, les
+  groupes des documents du jour de la période qui le contiennent, de la sorte et de la version du fil (`addDay`) : V/N/D
+  et écart au talent, usage de l'équipement, part des tours sous les PT max, rapports. Même source et même période que
+  les cartes (aujourd'hui et les N jours civils pleins de Paris, `firstDay` = `premierJour` ; « tout » : tous les jours,
+  par pages de 60, 1 080 au plus) ; `selectFights` (500 combats lus par poireau) n'y sert plus, `echantillonTronque`,
+  `lus` et `limiteDeLecture` disparaissent. Totaux incomplets dits à Claude (`totauxPartiels`, règle 9 de la consigne) :
+  reprise pas finie au schéma courant, documents d'un autre schéma, plafond de lecture, jours marqués à recalculer
+  (`statsDirty`, 100 lus au plus ; pas de recalcul ici, l'app appelle `refreshStats`). Écarts : tours sous les PT max à
+  la règle de l'app (`turns` du poireau, sinon du combat ; l'ancien calcul ignorait le poireau sans `turns`), talents
+  des fermiers plus remplis depuis le détail rangé (`withFarmerTalents`, comme l'écran), « autres objets utilisés » :
+  les 10 plus utilisés. Lectures par question : poireaux, catalogue, `statsMeta`, marqueurs, puis 31 documents sur 30 j
+  (au lieu de 500 combats par poireau). `explainStats` dit la règle de période à Claude. `test/statsQuestions.test.js`
+  compare ces totaux à l'ancien calcul sur la liste (`test/statsQuestionsReference.js`) : 4 périodes × 4 sortes × 4
+  versions × 5 poireaux.

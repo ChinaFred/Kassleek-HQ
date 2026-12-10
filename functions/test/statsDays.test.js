@@ -20,7 +20,7 @@ const {
   trancheOf, retryState, encoreOf, MAX_FAILURES, RETRY_BASE_MS, FORCED_WINDOW_DAYS,
 } = require("../lib/statsDays.js");
 const { tally, talentsOf, expectedScore, versionKey } = require("../lib/fightSet.js");
-const { leekItemUsage, reportAggregate } = require("../lib/statsQuestions.js");
+const { leekItemUsage, reportAggregate } = require("./statsQuestionsReference.js");
 const { cutCounts } = require("../lib/cuts.js");
 
 const fightsFixture = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures/stats-fights.json"), "utf8"));

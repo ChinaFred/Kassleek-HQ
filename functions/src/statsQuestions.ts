@@ -1,5 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, FieldValue, QueryDocumentSnapshot } from "firebase-admin/firestore";
 import type Anthropic from "@anthropic-ai/sdk";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
@@ -9,23 +9,21 @@ import { effectValue, itemValues, RULES } from "./gameRules";
 import { checkStatsInput } from "./statsInsights";
 import { effectText, MAX_THREAD_CHARS, parse } from "./advice";
 import { effectLabels } from "./sync";
-import { cutCounts } from "./cuts";
-import { reportSummary } from "./fightReport";
-import { FIGHT_KINDS, FightKind, selectFights, tally, withFarmerTalents } from "./fightSet";
+import { FIGHT_KINDS, FightKind, kindOf } from "./fightSet";
+import { dayKey, firstDay, PERIOD_RULE, SCHEMA } from "./statsDays";
 
 /**
  * Questions stratégiques de l'écran Statistiques : un fil `statsThreads/{id}` par périmètre et filtres, 10 questions
  * au plus. Le contexte est construit ici, côté serveur, à la première question puis figé (préfixe mis en cache) :
- * fiche des poireaux, objets équipés, usage réel par tour et part du maximum possible, rapports de combat, et le
- * résumé des cartes envoyé par l'app. Fonctions pures testées par `test/statsQuestions.test.js`.
+ * fiche des poireaux, objets équipés, usage réel par tour et part du maximum possible, rapports de combat, sommés à
+ * partir des totaux par jour `statsJours` (même source et même période que les cartes), et le résumé des cartes envoyé
+ * par l'app. Fonctions pures testées par `test/statsQuestions.test.js`.
  */
 
 export const MAX_QUESTIONS = 10;
 export const MAX_QUESTION = 1000;
 export const MAX_LEEKS = 8;
 export const MAX_CONTEXT = 120_000;
-/** Combats lus par poireau (les plus récents), comme l'analyse des combats. */
-const SCAN = 500;
 
 /** Sorte de combat d'un filtre de l'écran (« tous » : toutes). */
 const KIND_OF_TYPE: Record<string, FightKind | undefined> = { tous: undefined, solo: "solo", fermier: "farmer", "équipe": "team" };
@@ -77,76 +75,66 @@ export function damagePerTP(item: any, stats: Record<string, number> | null | un
   return round1(total / cost);
 }
 
-type FightRow = { us?: any[]; indicators?: any; fightReport?: any; result?: string | null };
+/** Somme de `agg` des groupes (décompte de `tally`, sans arrondi). */
+type Agg = { wins: number; draws: number; losses: number; unknown: number; rated: number; score: number; expected: number; variance: number };
 
 /**
- * Usages par objet d'un poireau, comptés sur les tours des combats où l'objet était équipé (ou utilisé, si
- * l'équipement du combat manque), combats triés par date croissante. `equipe` : porté au dernier combat dont
- * l'équipement est connu. Même calcul que la carte « Mon équipement sert-il ? » (`usageEquipement`, `stats.dart`).
+ * Totaux d'un poireau sur la période, sommés à partir des groupes des documents du jour (`statsDays.ts`) qui le
+ * contiennent : combats (`n`) et leur décompte (`agg`) ; usage de l'équipement (combats avec ses indicateurs, tours, par
+ * clé du catalogue usages et tours des combats où l'objet était équipé ou utilisé) ; tours sous les PT max (règle de
+ * l'app : `turns` du poireau, sinon du combat) ; rapports de combat (combats rapportés, coupures du poireau et de ses
+ * bulbes, PT relevés du poireau seul).
  */
-export function leekItemUsage(fights: FightRow[], name: string) {
-  let combats = 0;
-  let tours = 0;
-  const items: Record<string, { uses: number; tours: number; equipe: boolean }> = {};
-  let last = new Set<string>();
-  for (const f of fights) {
-    const l = (f.indicators?.leeks ?? []).find((x: any) => x?.name === name);
-    const turns = num(l?.turns ?? f.indicators?.turns);
-    if (!l || turns == null) continue;
-    combats++;
-    tours += turns;
-    const eq = (f.us ?? []).find((x: any) => x?.name === name)?.equipment;
-    const worn = new Set<string>([
-      ...(eq?.weapons ?? []).map((w: unknown) => `weapon_${w}`),
-      ...(eq?.chips ?? []).map((c: unknown) => `chip_${c}`),
-    ]);
-    if (worn.size) last = worn;
-    const uses: Record<string, number> = l.uses ?? {};
-    for (const k of new Set([...worn, ...Object.keys(uses)])) {
-      const it = (items[k] ??= { uses: 0, tours: 0, equipe: false });
-      it.tours += turns;
-      it.uses += num(uses[k]) ?? 0;
+export type LeekTotals = {
+  n: number;
+  agg: Agg;
+  usage: { combats: number; tours: number; items: Record<string, { uses: number; tours: number }> };
+  sous: { tours: number; toursSous: number };
+  rapports: { combats: number; ecourtees: number; jeu: number; nonDistinguees: number; tpTours: number; tpPerdus: number };
+};
+
+export const emptyTotals = (): LeekTotals => ({
+  n: 0,
+  agg: { wins: 0, draws: 0, losses: 0, unknown: 0, rated: 0, score: 0, expected: 0, variance: 0 },
+  // Sans prototype : les clés viennent des indicateurs des combats.
+  usage: { combats: 0, tours: 0, items: Object.create(null) },
+  sous: { tours: 0, toursSous: 0 },
+  rapports: { combats: 0, ecourtees: 0, jeu: 0, nonDistinguees: 0, tpTours: 0, tpPerdus: 0 },
+});
+
+/**
+ * Ajoute un document du jour `statsJours` aux totaux `totals` (clé : nom du poireau), pour la sorte `kind` (null : toutes)
+ * et la version `version` (commit ou « inconnue », null : toutes). Un groupe compte pour chaque poireau demandé de sa
+ * composition : tous ses combats le contiennent. Rend false, sans rien ajouter, pour un document d'un autre schéma.
+ */
+export function addDay(totals: Map<string, LeekTotals>, doc: any, kind: FightKind | null, version: string | null): boolean {
+  if (doc?.schema !== SCHEMA) return false;
+  for (const g of Array.isArray(doc.groupes) ? doc.groupes : []) {
+    if ((kind != null && kindOf(g) !== kind) || (version != null && g?.version !== version)) continue;
+    for (const p of Array.isArray(g.poireaux) ? g.poireaux : []) {
+      const t = totals.get(p?.nom);
+      if (!t) continue;
+      t.n += g.n;
+      for (const k of Object.keys(t.agg) as (keyof Agg)[]) t.agg[k] += g.agg[k];
+      t.usage.combats += p.usage.combats;
+      t.usage.tours += p.usage.tours;
+      for (const it of p.usage.items) {
+        const o = (t.usage.items[it.cle] ??= { uses: 0, tours: 0 });
+        o.uses += it.u;
+        o.tours += it.t;
+      }
+      t.sous.tours += p.gaspillage.tours;
+      t.sous.toursSous += p.gaspillage.toursSous;
+      // `analyses` du groupe : combats rapportés, tous avec ce poireau.
+      t.rapports.combats += g.gaspillage.analyses;
+      t.rapports.ecourtees += p.gaspillage.ecourtees;
+      t.rapports.jeu += p.gaspillage.jeu;
+      t.rapports.nonDistinguees += p.gaspillage.nonDistinguees;
+      t.rapports.tpTours += p.rapports.tpTours;
+      t.rapports.tpPerdus += p.rapports.tpPerdus;
     }
   }
-  for (const [k, it] of Object.entries(items)) it.equipe = last.has(k);
-  return { combats, tours, items };
-}
-
-/**
- * Agrégats des rapports de combat (journal de l'IA analysé) d'un poireau : combats rapportés, recherches écourtées et
- * coupures du jeu (siennes et de ses bulbes, `cutCounts`), ancien total non distingué, PT non dépensés par tour (lignes
- * `[History]`, champ `tp` du résumé rangé dans le combat).
- * Le rapport ne relève pas les tours hors de portée.
- */
-export function reportAggregate(fights: FightRow[], name: string) {
-  let n = 0;
-  let recherchesEcourtees = 0;
-  let coupuresDuJeu = 0;
-  let coupuresNonDistinguees = 0;
-  let turns = 0;
-  let lost = 0;
-  for (const f of fights) {
-    const r = f.fightReport;
-    if (!r || typeof r !== "object") continue;
-    n++;
-    const c = cutCounts(r, name)!;
-    recherchesEcourtees += c.ecourtees;
-    coupuresDuJeu += c.jeu;
-    coupuresNonDistinguees += c.nonDistinguees;
-    // Résumé rangé dans le combat, ou rapport complet d'un combat pas encore compacté.
-    const tp = reportSummary(r).tp.find((e) => e.who === name);
-    turns += tp?.turns ?? 0;
-    lost += tp?.tpLost ?? 0;
-  }
-  return {
-    combatsRapportes: n,
-    recherchesEcourtees,
-    coupuresDuJeu,
-    coupuresNonDistinguees,
-    toursAvecPT: turns,
-    ptPerdusParTour: turns ? round1(lost / turns) : null,
-    toursHorsDePortee: "non fourni : le rapport ne relève pas la portée",
-  };
+  return true;
 }
 
 export type QuestionInput =
@@ -244,7 +232,8 @@ export function fitContext(ctx: { poireaux: unknown[]; cartes?: unknown; [k: str
 }
 
 const SYSTEM_BASE = `Tu réponds aux questions stratégiques d'un éleveur de poireaux Leek Wars sur ses statistiques de combat.
-Les données JSON qui suivent ce texte sont figées pour tout le fil : périmètre et filtres (type de combat, période),
+Les données JSON qui suivent ce texte sont figées pour tout le fil : périmètre et filtres (type de combat, période en
+jours civils, heure de Paris, aujourd'hui compris),
 fiche de chaque poireau (niveau, talent, caractéristiques, objets équipés avec leur fiche du catalogue et leurs valeurs
 réelles), usage réel de chaque objet (usages par tour joué, maximum possible par tour, % du maximum), agrégats des
 rapports de combat (recherchesEcourtees : l'IA a arrêté sa recherche pour tenir son budget, normal ; coupuresDuJeu :
@@ -264,6 +253,8 @@ Méthode obligatoire :
 7. Les statistiques ne montrent pas le déroulé des tours : quand la question en dépend, dis-le et propose la suite
    « analyse-combats ».
 8. N'invente aucune donnée. Chaque fait cite un chiffre des données et son échantillon n (combats ou tours).
+9. Si « totauxPartiels » figure, les totaux des poireaux ne couvrent pas tous les combats de la période : dis-le dans
+   limites et ne conclus rien de ferme qui en dépend.
 Format de la réponse : verdict (oui, non, ca-depend, donnees-insuffisantes), reponse (3 phrases au plus, 600
 caractères), faits (6 au plus : texte, chiffre court, n), limites (4 au plus : ce que les données ne disent pas),
 suites (3 au plus : ticket-ia pour un changement du code de l'IA, equipement pour un changement d'objet,
@@ -312,8 +303,101 @@ function itemSheet(key: string, i: any, stats: Record<string, number> | null, la
 }
 
 /**
- * Contexte figé d'un nouveau fil : poireaux de l'appelant, leurs combats de la sorte `kind` (null : toutes), de la version
- * `version` (null : toutes) et de la période (`selectFights`), résumé des cartes.
+ * Fiche d'un poireau pour le contexte : fiche (`leek`, document `leeks/{id}`), objets portés avec leur fiche du catalogue
+ * et leur usage, décompte des combats de la période et rapports, d'après ses totaux (`addDay`). `autresObjetsUtilises` :
+ * les 10 objets non portés les plus utilisés (usages décroissants, puis clé).
+ */
+export function leekEntry(
+  name: string, leek: any, t: LeekTotals, catalog: Record<string, any>, labels: Record<string, string>,
+) {
+  const stats: Record<string, number> | null = leek.stats ?? null;
+  const sheet = (key: string) => {
+    const it = t.usage.items[key];
+    const s = itemSheet(key, catalog[key], stats, labels);
+    const perTurn = it && it.tours ? it.uses / it.tours : null;
+    return {
+      ...s,
+      usage: it
+        ? {
+          usages: it.uses, tours: it.tours, parTour: perTurn == null ? null : Math.round(100 * perTurn) / 100,
+          pctDuMax: pctOfMax(perTurn, s.maxParTour),
+        }
+        : { note: "aucun combat avec indicateurs où il était équipé" },
+    };
+  };
+  const worn = [
+    ...(leek.weapons ?? []).map((x: any) => `weapon_${x.template}`),
+    ...(leek.chips ?? []).map((x: any) => `chip_${x.template}`),
+  ];
+  const r = t.rapports;
+  return {
+    nom: name, niveau: leek.level ?? null, talent: leek.talent ?? null, caracteristiques: leek.stats ?? "inconnues",
+    combats: {
+      n: t.n,
+      victoires: t.agg.wins, nuls: t.agg.draws, defaites: t.agg.losses, resultatInconnu: t.agg.unknown,
+      // Écart au talent (talent des fermiers pour un combat fermier) sur les combats dont les talents sont connus.
+      talent: { n: t.agg.rated, score: round1(t.agg.score), attendu: round1(t.agg.expected) },
+      avecIndicateurs: t.usage.combats, toursJoues: t.usage.tours,
+      toursSousPtMaxPct: t.sous.tours ? Math.round((100 * t.sous.toursSous) / t.sous.tours) : null,
+    },
+    rapports: {
+      combatsRapportes: r.combats,
+      recherchesEcourtees: r.ecourtees,
+      coupuresDuJeu: r.jeu,
+      coupuresNonDistinguees: r.nonDistinguees,
+      toursAvecPT: r.tpTours,
+      ptPerdusParTour: r.tpTours ? round1(r.tpPerdus / r.tpTours) : null,
+      toursHorsDePortee: "non fourni : le rapport ne relève pas la portée",
+    },
+    objets: worn.map(sheet),
+    autresObjetsUtilises: Object.entries(t.usage.items)
+      .filter(([k, it]) => !worn.includes(k) && it.uses > 0)
+      .sort(([ka, a], [kb, b]) => b.uses - a.uses || (ka < kb ? -1 : ka > kb ? 1 : 0))
+      .slice(0, 10)
+      .map(([k, it]) => ({ cle: k, nom: catalog[k]?.fr ?? catalog[k]?.name ?? k, usages: it.uses, tours: it.tours })),
+  };
+}
+
+/** Jours en attente de recalcul cités au plus dans le contexte. */
+const MAX_DIRTY_LISTED = 10;
+
+/**
+ * Avertissements sur les totaux lus, dits à Claude (`totauxPartiels`) : reprise de l'historique pas finie au schéma courant
+ * (`repriseFaite`), documents d'un autre schéma ignorés (`ignores`), plafond de documents lus atteint (`plafond`), jours de
+ * la période marqués à recalculer (`enAttente`, `enAttenteAuMoins` : liste lue jusqu'à sa limite). Vide : totaux complets.
+ */
+export function dataWarnings(o: {
+  repriseFaite: boolean; ignores: string[]; plafond: number | null; enAttente: string[]; enAttenteAuMoins: boolean;
+}): string[] {
+  const w: string[] = [];
+  if (!o.repriseFaite) {
+    w.push("Reprise de l'historique en cours sur le serveur : des jours de la période ne sont peut-être pas encore comptés. Totaux partiels.");
+  }
+  if (o.ignores.length) {
+    const j = [...o.ignores].sort().reverse();
+    w.push(`${j.length} jour(s) ignoré(s), totaux d'un autre schéma : ${j.slice(0, MAX_DIRTY_LISTED).join(", ")}${j.length > MAX_DIRTY_LISTED ? "…" : ""}. Totaux partiels.`);
+  }
+  if (o.plafond != null) w.push(`Seuls les ${o.plafond} jours les plus récents sont lus. Totaux partiels.`);
+  if (o.enAttente.length) {
+    const j = [...o.enAttente].sort().reverse();
+    w.push(`${o.enAttenteAuMoins ? "Au moins " : ""}${j.length} jour(s) à recalculer (combats nouveaux ou modifiés pas encore comptés) : ${j.slice(0, MAX_DIRTY_LISTED).join(", ")}${j.length > MAX_DIRTY_LISTED ? "…" : ""}.`);
+  }
+  return w;
+}
+
+/** Documents du jour lus par page, et au plus (« tout » : environ trois ans ; une période de 999 jours tient en dessous). */
+const DAYS_PAGE = 60;
+const MAX_DAYS = 18 * DAYS_PAGE;
+/** Marqueurs de jours à recalculer lus au plus (`statsDirty`). */
+const MAX_DIRTY = 100;
+
+/**
+ * Contexte figé d'un nouveau fil : poireaux de l'appelant, leurs totaux sur la période de la sorte `kind` (null : toutes)
+ * et de la version `version` (null : toutes), sommés à partir des documents du jour `statsJours` (même source et même
+ * période que les cartes de l'app : aujourd'hui et les N jours civils pleins de Paris qui précèdent ; « tout » : tous les
+ * jours), résumé des cartes. Lectures : poireaux, catalogue, `statsMeta/{uid}`, marqueurs `statsDirty` de l'appelant
+ * (MAX_DIRTY au plus), documents du jour de la période (MAX_DAYS au plus). Les recalculs en attente ne sont pas faits ici
+ * (l'app appelle `refreshStats`) : ils sont dits à Claude (`totauxPartiels`), comme une reprise pas finie.
  */
 async function buildContext(
   uid: string, names: string[], scope: string, filters: { type: string; periode: string }, input: string,
@@ -325,65 +409,43 @@ async function buildContext(
   if (unknown.length) throw new HttpsError("invalid-argument", `Poireau inconnu : ${unknown.join(", ")}.`);
   const catalog: Record<string, any> = (await db.doc("meta/catalog").get()).get("items") ?? {};
   const labels = await effectLabels();
+  const now = Date.now();
   const days = filters.periode === "tout" ? null : Number(filters.periode.split(" ")[0]);
-  const since = days == null ? null : Date.now() / 1000 - days * 86400;
-  const poireaux = [];
-  for (const name of names) {
-    const leek = leeks.find((l) => l.name === name)!;
-    const sel = await selectFights(uid, {
-      leekName: name, kind: kind ?? undefined, versionCommit: version ?? undefined, since: since ?? undefined, scan: SCAN,
-      withoutBattleRoyale: true,
-    });
-    const rows = (await withFarmerTalents(sel.fights)).reverse();
-    const t = tally(rows);
-    const stats: Record<string, number> | null = leek.stats ?? null;
-    const usage = leekItemUsage(rows, name);
-    const sheet = (key: string) => {
-      const it = usage.items[key];
-      const s = itemSheet(key, catalog[key], stats, labels);
-      const perTurn = it && it.tours ? it.uses / it.tours : null;
-      return {
-        ...s,
-        usage: it
-          ? {
-            usages: it.uses, tours: it.tours, parTour: perTurn == null ? null : Math.round(100 * perTurn) / 100,
-            pctDuMax: pctOfMax(perTurn, s.maxParTour),
-          }
-          : { note: "aucun combat avec indicateurs où il était équipé" },
-      };
-    };
-    const worn = [
-      ...(leek.weapons ?? []).map((x: any) => `weapon_${x.template}`),
-      ...(leek.chips ?? []).map((x: any) => `chip_${x.template}`),
-    ];
-    let underTurns = 0;
-    let under = 0;
-    for (const f of rows) {
-      const l = (f.indicators?.leeks ?? []).find((x: any) => x?.name === name);
-      if (num(l?.tpUnder) != null && num(l?.turns)) {
-        under += l.tpUnder;
-        underTurns += l.turns;
-      }
+  const debut = days == null ? null : firstDay(now, days);
+
+  const meta = (await db.doc(`statsMeta/${uid}`).get()).data() ?? {};
+  const repriseFaite = meta.schema === SCHEMA && meta.reprise?.etat === "faite";
+  const dirty = (await db.collection("statsDirty").where("ownerUid", "==", uid).select("jour").limit(MAX_DIRTY).get()).docs;
+  const enAttente = dirty.map((d) => String(d.get("jour"))).filter((j) => debut == null || j >= debut);
+
+  const totals = new Map(names.map((n) => [n, emptyTotals()]));
+  const ignores: string[] = [];
+  let premier: string | null = null;
+  let lus = 0;
+  let complet = false;
+  let q = db.collection("statsJours").where("ownerUid", "==", uid);
+  if (debut != null) q = q.where("jour", ">=", debut);
+  q = q.orderBy("jour", "desc").limit(DAYS_PAGE);
+  let after: QueryDocumentSnapshot | null = null;
+  while (lus < MAX_DAYS) {
+    const page: FirebaseFirestore.QuerySnapshot = await (after ? q.startAfter(after) : q).get();
+    for (const d of page.docs) {
+      const doc = d.data();
+      if (!addDay(totals, doc, kind, version)) ignores.push(String(doc.jour));
+      else if (doc.combats > 0) premier = String(doc.jour);
     }
-    poireaux.push({
-      nom: name, niveau: leek.level ?? null, talent: leek.talent ?? null, caracteristiques: leek.stats ?? "inconnues",
-      combats: {
-        n: rows.length, lus: sel.scanned, limiteDeLecture: sel.scanFull ? `${SCAN} derniers combats lus` : null,
-        echantillonTronque: sel.scanFull,
-        victoires: t.wins, nuls: t.draws, defaites: t.losses, resultatInconnu: t.unknown,
-        // Écart au talent (talent des fermiers pour un combat fermier) sur les combats dont les talents sont connus.
-        talent: { n: t.rated, score: round1(t.score), attendu: round1(t.expected) },
-        avecIndicateurs: usage.combats, toursJoues: usage.tours,
-        toursSousPtMaxPct: underTurns ? Math.round((100 * under) / underTurns) : null,
-      },
-      rapports: reportAggregate(rows, name),
-      objets: worn.map(sheet),
-      autresObjetsUtilises: Object.entries(usage.items)
-        .filter(([k, it]) => !worn.includes(k) && it.uses > 0)
-        .slice(0, 10)
-        .map(([k, it]) => ({ cle: k, nom: catalog[k]?.fr ?? catalog[k]?.name ?? k, usages: it.uses, tours: it.tours })),
-    });
+    lus += page.size;
+    if (page.size < DAYS_PAGE) {
+      complet = true;
+      break;
+    }
+    after = page.docs[page.size - 1];
   }
+  const warnings = dataWarnings({
+    repriseFaite, ignores, plafond: complet ? null : lus, enAttente, enAttenteAuMoins: dirty.length >= MAX_DIRTY,
+  });
+
+  const poireaux = names.map((name) => leekEntry(name, leeks.find((l) => l.name === name)!, totals.get(name)!, catalog, labels));
   let cartes: unknown;
   try {
     cartes = JSON.parse(input);
@@ -393,7 +455,11 @@ async function buildContext(
     cartes = { erreur: "résumé des cartes illisible" };
   }
   const json = fitContext({
-    perimetre: { scope, type: kind == null ? "tous" : { solo: "solo", farmer: "fermier", team: "équipe" }[kind], periode: filters.periode, version: version ?? "toutes" },
+    perimetre: {
+      scope, type: kind == null ? "tous" : { solo: "solo", farmer: "fermier", team: "équipe" }[kind], periode: filters.periode,
+      jours: { du: debut ?? premier, au: dayKey(now / 1000), regle: PERIOD_RULE }, version: version ?? "toutes",
+    },
+    ...(warnings.length ? { totauxPartiels: warnings } : {}),
     poireaux, cartes,
   });
   if (!json) throw new HttpsError("invalid-argument", "Trop de données pour une question : choisis moins de poireaux.");

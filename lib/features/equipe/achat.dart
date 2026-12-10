@@ -1,13 +1,16 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/icones.dart';
 import '../../core/items.dart';
 import '../../core/theme.dart';
 import '../../core/server.dart';
+import 'equiper.dart';
 
 /// Bouton « Acheter » d'une arme ou d'une puce (J10), en habs, pour le compte `farmerId`. Prix et statut viennent du
 /// catalogue (`price`, `buyable`, recopiés du marché par la synchro) ; les habs, du compte. Une confirmation annonce
-/// le prix et les habs restants ; le serveur relit prix et habs avant d'acheter. Rien sans prix connu.
+/// le prix et les habs restants ; le serveur relit prix et habs avant d'acheter. Rien sans prix connu. Objet déjà
+/// dans l'inventaire : état « Dans l'inventaire » et « Racheter » discret.
 class AcheterBouton extends StatefulWidget {
   const AcheterBouton({
     super.key,
@@ -71,7 +74,7 @@ class _AcheterBoutonState extends State<AcheterBouton> {
       });
       final texte = (res as Map?)?['synced'] == false
           ? 'Acheté : $label. L\'inventaire se mettra à jour à la prochaine synchro.'
-          : 'Acheté : $label. Il est dans l\'inventaire.';
+          : 'Acheté : $label.';
       if (mounted) setState(() => _resultat = (texte, false));
       messenger.showSnackBar(SnackBar(content: Text(texte)));
     } catch (e) {
@@ -107,15 +110,12 @@ class _AcheterBoutonState extends State<AcheterBouton> {
         builder: (context, snap) {
           final acc = snap.data?.data();
           final habs = (acc?['habs'] as num?)?.toInt();
-          final list = widget.kind == 'weapon' ? 'weapons' : 'chips';
-          final owned = ((acc?['inventory']?[list] as List?) ?? const [])
-              .where((x) => (x as Map)['template'] == widget.itemId)
-              .fold<int>(
-                0,
-                (n, x) => n + ((x as Map)['quantity'] as int? ?? 1),
-              );
+          final owned = quantiteEnInventaire(acc, widget.kind, widget.itemId);
           final short = habs != null && habs < price;
           final r = _resultat;
+          final tip = short
+              ? 'Le compte n\'a que $habs habs.'
+              : 'Acheter avec les habs du compte';
           return Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -133,21 +133,38 @@ class _AcheterBoutonState extends State<AcheterBouton> {
                     ),
                   ),
                 ),
-              if (owned > 0) Text('$owned dans l\'inventaire'),
-              Tooltip(
-                message: short
-                    ? 'Le compte n\'a que $habs habs.'
-                    : 'Acheter avec les habs du compte',
-                child: FilledButton.tonalIcon(
-                  icon: const Icon(Icons.shopping_cart_outlined),
-                  label: Text(
-                    _busy ? 'Achat…' : 'Acheter · ${price.toInt()} habs',
-                  ),
-                  onPressed: _busy || short
-                      ? null
-                      : () => _buy(label, price.toInt(), habs),
+              // Déjà en inventaire : l'état d'abord, racheter reste possible mais discret (même confirmation).
+              if (owned > 0) ...[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(HqIcons.inventaire, size: 18),
+                    const SizedBox(width: 6),
+                    Text('Dans l\'inventaire${owned > 1 ? ' (×$owned)' : ''}'),
+                  ],
                 ),
-              ),
+                Tooltip(
+                  message: '$tip · ${price.toInt()} habs',
+                  child: TextButton(
+                    onPressed: _busy || short
+                        ? null
+                        : () => _buy(label, price.toInt(), habs),
+                    child: Text(_busy ? 'Achat…' : 'Racheter'),
+                  ),
+                ),
+              ] else
+                Tooltip(
+                  message: tip,
+                  child: FilledButton.tonalIcon(
+                    icon: const Icon(Icons.shopping_cart_outlined),
+                    label: Text(
+                      _busy ? 'Achat…' : 'Acheter · ${price.toInt()} habs',
+                    ),
+                    onPressed: _busy || short
+                        ? null
+                        : () => _buy(label, price.toInt(), habs),
+                  ),
+                ),
             ],
           );
         },

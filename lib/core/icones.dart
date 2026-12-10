@@ -38,4 +38,16 @@ abstract final class HqIcons {
 
   /// Résultat nul.
   static const nul = Icons.remove;
+
+  /// Équiper un objet sur un poireau.
+  static const equiper = Icons.add_task;
+
+  /// Objet porté par le poireau (état, pas une action).
+  static const equipe = Icons.check_circle_outline;
+
+  /// Objet rangé dans l'inventaire du compte (état).
+  static const inventaire = Icons.inventory_2_outlined;
+
+  /// Préparer une répartition du capital (rien n'est dépensé).
+  static const preparerCapital = Icons.playlist_add;
 }

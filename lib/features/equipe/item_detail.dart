@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/items.dart';
 import '../../core/theme.dart';
 import 'achat.dart';
+import 'equiper.dart';
 
 /// Libellé d'un type d'effet (texte du front officiel, `src/lang/fr/effect.json`). `{0}`/`{1}` : bornes.
 const _labels = <int, String>{
@@ -139,12 +140,16 @@ String? _cibles(int t) {
 
 /// Ouvre la fiche d'un objet : coût, portée, effets, et valeur de chaque effet selon les caractéristiques
 /// du poireau, modifiables pour simuler. `onRemove` : objet équipé sur ce poireau, bouton « Retirer ».
+/// `leekId` : bouton « Équiper » sur ce poireau (à la place du modèle `replaces` s'il est donné), dès que l'objet
+/// est dans l'inventaire, par exemple juste après l'achat.
 Future<void> showItemDetail(
   BuildContext context, {
   required String kind,
   required int template,
   required Map stats,
   int? farmerId,
+  int? leekId,
+  int? replaces,
   VoidCallback? onRemove,
   VoidCallback? onReplace,
 }) => showDialog(
@@ -154,6 +159,8 @@ Future<void> showItemDetail(
     template: template,
     stats: stats,
     farmerId: farmerId,
+    leekId: leekId,
+    replaces: replaces,
     onRemove: onRemove,
     onReplace: onReplace,
   ),
@@ -165,6 +172,8 @@ class _ItemDetail extends StatefulWidget {
     required this.template,
     required this.stats,
     this.farmerId,
+    this.leekId,
+    this.replaces,
     this.onRemove,
     this.onReplace,
   });
@@ -175,11 +184,15 @@ class _ItemDetail extends StatefulWidget {
   /// Retire l'objet du poireau (fiche ouverte depuis une case équipée) ; null : pas de bouton.
   final VoidCallback? onRemove;
 
-  /// Objet équipé : « Remplacer… » le retire puis ouvre le choix d'un autre objet.
+  /// Objet équipé : « Remplacer… » ouvre le choix d'un autre objet, puis fait l'échange.
   final VoidCallback? onReplace;
 
   /// Compte qui achèterait l'objet (bouton « Acheter », J10) ; null : pas d'achat proposé.
   final int? farmerId;
+
+  /// Poireau à équiper (bouton « Équiper ») et modèle qu'il remplace ; null : pas de bouton.
+  final int? leekId;
+  final int? replaces;
 
   @override
   State<_ItemDetail> createState() => _ItemDetailState();
@@ -240,6 +253,14 @@ class _ItemDetailState extends State<_ItemDetail> {
               farmerId: widget.farmerId!,
               kind: widget.kind,
               itemId: widget.template,
+            );
+      final equiper = widget.leekId == null
+          ? null
+          : EquiperBouton(
+              leekId: widget.leekId!,
+              kind: widget.kind,
+              itemId: widget.template,
+              replaces: widget.replaces,
             );
       return AlertDialog(
         title: Row(
@@ -362,6 +383,8 @@ class _ItemDetailState extends State<_ItemDetail> {
                             ),
                         ],
                       ),
+                    if (equiper != null)
+                      Align(alignment: Alignment.centerRight, child: equiper),
                     if (acheter != null)
                       Align(alignment: Alignment.centerRight, child: acheter),
                   ],
@@ -387,6 +410,7 @@ class _ItemDetailState extends State<_ItemDetail> {
                         onPressed: remplacer,
                         child: const Text('Remplacer…'),
                       ),
+                    ?equiper,
                     ?acheter,
                     TextButton(
                       onPressed: () => Navigator.pop(context),

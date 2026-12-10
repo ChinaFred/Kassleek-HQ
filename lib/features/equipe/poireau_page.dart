@@ -24,8 +24,12 @@ import '../reglages/menu_compte.dart';
 
 /// Fiche d'un poireau : caractéristiques et équipement, modifiable depuis l'inventaire du compte.
 class PoireauPage extends StatefulWidget {
-  const PoireauPage({super.key, required this.leekId});
+  const PoireauPage({super.key, required this.leekId, this.capitalPrepare});
   final int leekId;
+
+  /// Répartition du capital conseillée (gain par caractéristique), préremplie dans les caractéristiques et
+  /// laissée à valider ; null : rien de prérempli.
+  final Map<String, int>? capitalPrepare;
 
   @override
   State<PoireauPage> createState() => _PoireauPageState();
@@ -95,21 +99,69 @@ class _PoireauPageState extends State<PoireauPage> {
     return true;
   }
 
-  /// Remplacer un objet : le retire (case libérée), puis ouvre le choix d'objet sur l'inventaire relu.
+  /// Remplacer un objet : choix du nouvel objet d'abord (fermer le choix ne retire rien), puis échange par
+  /// `equipTarget` (ajout puis retrait côté serveur quand les emplacements sont pleins).
   Future<void> _replace(
     String kind,
     Map<String, dynamic> item,
     String name,
     Map<String, dynamic> leek,
-    Map<String, dynamic> cat,
+    Map<String, dynamic>? account,
+    Map<String, dynamic> cat, {
+    required bool chargement,
+  }) => _pick(
+    kind,
+    leek,
+    account,
+    cat,
+    chargement: chargement,
+    remplace: (item, name),
+  );
+
+  /// Équipe le modèle `template` à la place de l'objet porté `old`. Avec une place libre, le serveur ajoute sans
+  /// retirer : l'ancien objet est alors retiré ensuite, jamais avant.
+  Future<void> _echanger(
+    String kind,
+    int template,
+    Map<String, dynamic> old,
+    String oldName,
   ) async {
-    final farmerId = leek['farmerId'] as int;
-    if (!await _remove(kind, item, name, farmerId)) return;
-    final account =
-        (await FirebaseFirestore.instance.doc('accounts/$farmerId').get())
-            .data();
-    if (!mounted) return;
-    await _pick(kind, leek, account, cat, chargement: false);
+    _busy.value = true;
+    try {
+      final r =
+          (await callServer('equipTarget', {
+            'leekId': widget.leekId,
+            'kind': kind,
+            'item': template,
+            'replaces': old['template'] as int,
+          }) as Map?) ??
+          const {};
+      final y = r['equipped'] as String? ?? '#$template';
+      if (r['removed'] == null && r['alreadyEquipped'] != true) {
+        try {
+          await callServer('equip', {
+            'leekId': widget.leekId,
+            'kind': kind,
+            'op': 'remove',
+            'itemId': old['id'],
+          });
+        } on ServerException catch (e) {
+          _snack(
+            SnackBar(
+              content: Text(
+                '$y équipé, mais $oldName n\'a pas pu être retiré : ${e.texte}',
+              ),
+            ),
+          );
+          return;
+        }
+      }
+      _snack(SnackBar(content: Text('$y équipé à la place de $oldName.')));
+    } on ServerException catch (e) {
+      _snack(SnackBar(content: Text('Remplacement : ${e.texte}')));
+    } finally {
+      _busy.value = false;
+    }
   }
 
   Future<void> _undoRemove(
@@ -150,8 +202,9 @@ class _PoireauPageState extends State<PoireauPage> {
     String kind,
     Map<String, dynamic> leek,
     Map<String, dynamic>? account,
-    Map<String, dynamic> cat,
-  ) async {
+    Map<String, dynamic> cat, {
+    int? replaces,
+  }) async {
     final level = leek['level'] as int;
     final habs = (account?['habs'] as num?)?.toInt();
     final items = [
@@ -201,12 +254,15 @@ class _PoireauPageState extends State<PoireauPage> {
                         : null,
                   ),
                 ),
+                // Après l'achat, la fiche propose d'équiper ce poireau (à la place de l'objet à remplacer).
                 onTap: () => showItemDetail(
                   ctx,
                   kind: kind,
                   template: id,
                   stats: (leek['stats'] as Map?) ?? const {},
                   farmerId: leek['farmerId'] as int?,
+                  leekId: widget.leekId,
+                  replaces: replaces,
                 ),
               ),
           ],
@@ -221,8 +277,14 @@ class _PoireauPageState extends State<PoireauPage> {
     Map<String, dynamic>? account,
     Map<String, dynamic> cat, {
     required bool chargement,
+    (Map<String, dynamic>, String)? remplace,
   }) async {
     final list = kind == 'weapon' ? 'weapons' : 'chips';
+    // Modèles déjà portés : un remplacement par l'un d'eux ne changerait rien.
+    final portes = {
+      for (final x in (leek[list] as List? ?? const []))
+        if (x is Map) x['template'],
+    };
     final inv = List<Map<String, dynamic>>.from(
       (account?['inventory']?[list] as List?) ?? const [],
     );
@@ -240,10 +302,20 @@ class _PoireauPageState extends State<PoireauPage> {
           subtitle: const Text('Marché de Leek Wars, en habs'),
           onTap: () => Navigator.pop(ctx, _market),
         );
+        final titre = remplace == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'Remplacer ${remplace.$2} par :',
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+              );
         if (inv.isEmpty) {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              ?titre,
               Padding(
                 padding: const EdgeInsets.all(24),
                 child: Text(
@@ -266,6 +338,7 @@ class _PoireauPageState extends State<PoireauPage> {
         return ListView(
           shrinkWrap: true,
           children: [
+            ?titre,
             for (final it in inv)
               Builder(
                 builder: (_) {
@@ -273,14 +346,17 @@ class _PoireauPageState extends State<PoireauPage> {
                   final name = info?['name'] as String? ?? '#${it['template']}';
                   final need = info?['level'] as int?;
                   final tooHigh = need != null && need > level;
+                  final dejaPorte =
+                      remplace != null && portes.contains(it['template']);
                   return ListTile(
                     leading: ItemImage(kind: kind, name: name, size: 40),
                     title: Text(itemLabel(info, it['template'])),
                     subtitle: Text(
                       'Niveau ${need ?? '?'}${(it['quantity'] as int? ?? 1) > 1 ? ' · ×${it['quantity']}' : ''}'
-                      '${tooHigh ? ' · trop élevé pour ce poireau' : ''}',
+                      '${tooHigh ? ' · trop élevé pour ce poireau' : ''}'
+                      '${dejaPorte ? ' · déjà porté' : ''}',
                     ),
-                    enabled: !tooHigh,
+                    enabled: !tooHigh && !dejaPorte,
                     trailing: IconButton(
                       tooltip: 'Détail de ${itemLabel(info, it['template'])}',
                       icon: const Icon(Icons.info_outline),
@@ -302,7 +378,18 @@ class _PoireauPageState extends State<PoireauPage> {
       },
     );
     if (chosen == _market) {
-      if (mounted) await _marche(kind, leek, account, cat);
+      if (mounted) {
+        await _marche(
+          kind,
+          leek,
+          account,
+          cat,
+          replaces: remplace?.$1['template'] as int?,
+        );
+      }
+    } else if (chosen != null && remplace != null) {
+      final pile = inv.firstWhere((p) => p['id'] == chosen);
+      await _echanger(kind, pile['template'] as int, remplace.$1, remplace.$2);
     } else if (chosen != null) {
       await _equip(kind, 'add', chosen);
     }
@@ -366,7 +453,11 @@ class _PoireauPageState extends State<PoireauPage> {
                   _Entete(leek: l),
                   const SizedBox(height: 16),
                   _Titre('Caractéristiques'),
-                  Caracteristiques(leek: l, columns: wide ? 4 : 2),
+                  Caracteristiques(
+                    leek: l,
+                    columns: wide ? 4 : 2,
+                    prepare: widget.capitalPrepare,
+                  ),
                   const SizedBox(height: 16),
                 ];
                 final equipement = [
@@ -403,8 +494,15 @@ class _PoireauPageState extends State<PoireauPage> {
                         ),
                         onRemove: (item, name) =>
                             _remove(kind, item, name, l['farmerId'] as int),
-                        onReplace: (item, name) =>
-                            _replace(kind, item, name, l, cat),
+                        onReplace: (item, name) => _replace(
+                          kind,
+                          item,
+                          name,
+                          l,
+                          account,
+                          cat,
+                          chargement: chargement,
+                        ),
                       ),
                     ),
                 ];
@@ -696,9 +794,8 @@ class _Equipement extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+          // Sans espacement : chaque case porte sa marge (pas de 80 px comme avant), pour loger la zone d'appui du ×.
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
             children: [
               for (final it in list)
                 Builder(
@@ -749,8 +846,8 @@ class _Equipement extends StatelessWidget {
   }
 }
 
-/// Case d'équipement : 56 px carrés, nom dessous. Objet porté : × de retrait dans le coin, appui sur la case pour
-/// sa fiche (« Remplacer… », « Retirer »). Case vide : choix d'un objet.
+/// Case d'équipement : 56 px carrés, nom dessous. Objet porté : × de retrait dans le coin (zone d'appui de 48 px,
+/// aspect inchangé), appui sur la case pour sa fiche (« Remplacer… », « Retirer »). Case vide : choix d'un objet.
 class _Case extends StatelessWidget {
   const _Case({
     required this.label,
@@ -771,71 +868,97 @@ class _Case extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final empty = label.isEmpty;
+    // 80 px de large et 16 px au-dessus de la case (pas inchangé : 72 px + 8 d'espacement) : la zone d'appui de
+    // 48 px du × tient dans la case de grille et ne couvre que le coin de l'objet, pas son centre.
     return SizedBox(
-      width: 72,
+      width: 80,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Stack(
-            children: [
-              // Marge en haut à droite : le × reste dans la zone qui reçoit les appuis.
-              Padding(
-                padding: const EdgeInsets.only(top: 8, right: 8),
-                child: Tooltip(
-                  message: tooltip,
-                  child: InkWell(
-                    onTap: onTap,
-                    child: Container(
-                      width: 56,
-                      height: 56,
-                      decoration: BoxDecoration(
-                        color: empty
-                            ? scheme.surfaceContainerLowest
-                            : scheme.surface,
-                        border: Border.all(
-                          color: empty ? scheme.outlineVariant : scheme.outline,
-                          width: 1.5,
+          SizedBox(
+            width: 80,
+            height: 72,
+            child: Stack(
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 16,
+                  child: Tooltip(
+                    message: tooltip,
+                    child: InkWell(
+                      onTap: onTap,
+                      child: Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: empty
+                              ? scheme.surfaceContainerLowest
+                              : scheme.surface,
+                          border: Border.all(
+                            color: empty
+                                ? scheme.outlineVariant
+                                : scheme.outline,
+                            width: 1.5,
+                          ),
                         ),
+                        alignment: Alignment.center,
+                        child: child,
                       ),
-                      alignment: Alignment.center,
-                      child: child,
                     ),
                   ),
                 ),
-              ),
-              if (!empty)
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: Material(
-                    color: scheme.surfaceContainerHigh,
-                    shape: Border.all(color: scheme.outline),
-                    child: InkWell(
-                      onTap: onRemove,
-                      child: Tooltip(
-                        message: 'Retirer $label',
+                // × dessiné comme avant (22 px, 8 px au-dessus et à droite du coin de la case), dans une zone
+                // d'appui de 48 px.
+                if (!empty)
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    width: 48,
+                    height: 48,
+                    child: Tooltip(
+                      message: 'Retirer $label',
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: onRemove,
                         child: Padding(
-                          padding: const EdgeInsets.all(3),
-                          child: Icon(
-                            Icons.close,
-                            size: 16,
-                            color: onRemove == null
-                                ? scheme.onSurfaceVariant
-                                : scheme.error,
+                          padding: const EdgeInsets.only(top: 8, right: 16),
+                          child: Align(
+                            alignment: Alignment.topRight,
+                            child: Material(
+                              color: scheme.surfaceContainerHigh,
+                              shape: Border.all(color: scheme.outline),
+                              child: InkWell(
+                                onTap: onRemove,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(3),
+                                  child: Icon(
+                                    Icons.close,
+                                    size: 16,
+                                    color: onRemove == null
+                                        ? scheme.onSurfaceVariant
+                                        : scheme.error,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
           const SizedBox(height: 4),
-          Text(
-            label,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: Theme.of(context).textTheme.bodySmall,
+          SizedBox(
+            width: 64,
+            child: Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           ),
         ],
       ),

@@ -17,13 +17,30 @@ Future<dynamic> callServer(
     return res.data;
   } on FirebaseFunctionsException catch (e) {
     debugPrint('Function $name échouée : ${e.code} ${e.message}');
-    throw ServerException('${e.message ?? e.code} [${e.code}]');
+    throw ServerException(
+      '${e.message ?? e.code} [${e.code}]',
+      code: e.code,
+      texte: e.message ?? e.code,
+      details: e.details,
+    );
   }
 }
 
 class ServerException implements Exception {
-  ServerException(this.message);
+  ServerException(this.message, {this.code, String? texte, this.details})
+    : texte = texte ?? message;
   final String message;
+
+  /// Code de l'erreur (`failed-precondition`…), message du serveur sans ce code, et `details` joints par le serveur.
+  final String? code;
+  final String texte;
+  final Object? details;
+
+  /// `details.reason` d'un refus prévu par le serveur (ex. `choose-replacement`), sinon null.
+  String? get reason => switch (details) {
+    {'reason': final String r} => r,
+    _ => null,
+  };
   @override
   String toString() => message;
 }

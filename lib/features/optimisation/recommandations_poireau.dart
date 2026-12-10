@@ -12,13 +12,15 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../combats/releve.dart';
 import '../equipe/achat.dart';
+import '../equipe/equiper.dart';
+import '../equipe/poireau_page.dart';
 import '../reglages/cle_claude_dialog.dart';
 import '../reglages/menu_compte.dart';
 
 /// Bouton « Recommandations » de la fiche du poireau et ses fils (J9). Chaque clic ouvre un fil `advice/{id}` :
 /// les conseils (capital, arme, puce, 3 au plus) sont les premières bulles du bot, puis l'éleveur pose ses questions.
 /// Le dernier fil est ouvert ; les précédents et les recommandations d'avant J9 sont en lecture seule. Rien n'est
-/// appliqué depuis ici : l'éleveur applique lui-même.
+/// appliqué sans geste de l'éleveur : acheter, équiper (confirmés) ou préparer le capital (validé sur la fiche).
 class RecommandationsPoireau extends StatefulWidget {
   const RecommandationsPoireau({super.key, required this.leek});
   final Map<String, dynamic> leek;
@@ -504,6 +506,7 @@ class _FilState extends State<_Fil> {
                   for (final m in msgs)
                     _Message(
                       m,
+                      leekId: (d['leekId'] as num?)?.toInt(),
                       farmerId: widget.readOnly ? null : widget.farmerId,
                     ),
                 ],
@@ -555,8 +558,9 @@ class _FilState extends State<_Fil> {
 
 /// Bulle d'un message du fil, selon son rôle et son genre.
 class _Message extends StatelessWidget {
-  const _Message(this.m, {this.farmerId});
+  const _Message(this.m, {this.leekId, this.farmerId});
   final Map<String, dynamic> m;
+  final int? leekId;
   final int? farmerId;
 
   static const _types = {'capital': 'Capital', 'arme': 'Arme', 'puce': 'Puce'};
@@ -589,7 +593,11 @@ class _Message extends StatelessWidget {
           ] else
             SelectableText(m['text'] as String? ?? ''),
           if (m['target'] is Map && m['targetError'] == null)
-            _Cible(Map<String, dynamic>.from(m['target']), farmerId: farmerId),
+            _Cible(
+              Map<String, dynamic>.from(m['target']),
+              leekId: leekId,
+              farmerId: farmerId,
+            ),
           if (m['targetError'] != null && kind != 'recommandation')
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -643,81 +651,146 @@ class _Conseil extends StatelessWidget {
   );
 }
 
-/// Cible vérifiée par le serveur : gains de capital et coût, ou objet avec son statut et l'objet remplacé.
+/// Cible vérifiée par le serveur : gains de capital et coût, ou objet avec son état en direct (porté, dans
+/// l'inventaire, à acheter) et l'objet remplacé. Fil actif (`farmerId` connu) : actions « Préparer cette
+/// répartition », « Acheter », « Équiper ».
 class _Cible extends StatelessWidget {
-  const _Cible(this.t, {this.farmerId});
+  const _Cible(this.t, {this.leekId, this.farmerId});
   final Map<String, dynamic> t;
+  final int? leekId;
   final int? farmerId;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final lw = LwColors.of(context);
+    final actif = farmerId != null && leekId != null;
     final Widget body;
     if (t['type'] == 'capital') {
       final gains = Map<String, dynamic>.from(t['gains'] as Map);
-      body = Wrap(
-        spacing: 10,
-        runSpacing: 4,
-        crossAxisAlignment: WrapCrossAlignment.center,
+      body = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          for (final e in gains.entries)
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                StatIcon(e.key, size: 18),
-                const SizedBox(width: 4),
-                Text(
-                  '+${e.value} ${statLabels[e.key] ?? e.key}',
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    color: lw.stat(e.key, scheme),
+          Wrap(
+            spacing: 10,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final e in gains.entries)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    StatIcon(e.key, size: 18),
+                    const SizedBox(width: 4),
+                    Text(
+                      '+${e.value} ${statLabels[e.key] ?? e.key}',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: lw.stat(e.key, scheme),
+                      ),
+                    ),
+                  ],
+                ),
+              Text(
+                'coût ${t['cost']} / ${t['capital']} capital',
+                style: TextStyle(color: lw.gold, fontWeight: FontWeight.bold),
+              ),
+            ],
+          ),
+          if (actif)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: OutlinedButton.icon(
+                icon: const Icon(HqIcons.preparerCapital),
+                label: const Text('Préparer cette répartition'),
+                // Rien n'est dépensé ici : la fiche s'ouvre avec les points en attente, à valider là-bas.
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => PoireauPage(
+                      leekId: leekId!,
+                      capitalPrepare: {
+                        for (final e in gains.entries)
+                          if (e.value is num) e.key: (e.value as num).toInt(),
+                      },
+                    ),
                   ),
                 ),
-              ],
+              ),
             ),
-          Text(
-            'coût ${t['cost']} / ${t['capital']} capital',
-            style: TextStyle(color: lw.gold, fontWeight: FontWeight.bold),
-          ),
         ],
       );
     } else {
+      final kind = t['kind'] as String;
+      final item = t['item'] as int;
       body = ValueListenableBuilder(
         valueListenable: catalog,
         builder: (context, cat, _) {
-          final info = cat['${t['kind']}_${t['item']}'] as Map?;
-          // Bouton d'achat sous la ligne : dans une Row, son message de résultat (pleine largeur) écrasait le texte.
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          final info = cat['${kind}_$item'] as Map?;
+          Widget ligne(String? etat) => Row(
             children: [
-              Row(
-                children: [
-                  ItemImage(
-                    kind: t['kind'] as String,
-                    name: info?['name'] as String? ?? '${t['name']}',
-                    size: 32,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${t['name']} (niv. ${t['level']}) · '
-                      '${t['status'] == 'inventaire' ? 'dans l\'inventaire' : 'à acheter'}'
-                      '${t['replacesName'] == null ? '' : ' · remplace ${t['replacesName']}'}',
-                    ),
-                  ),
-                ],
+              ItemImage(
+                kind: kind,
+                name: info?['name'] as String? ?? '${t['name']}',
+                size: 32,
               ),
-              if (farmerId != null && t['status'] != 'inventaire')
-                Padding(
-                  padding: const EdgeInsets.only(top: 4, left: 40),
-                  child: AcheterBouton(
-                    farmerId: farmerId!,
-                    kind: t['kind'] as String,
-                    itemId: t['item'] as int,
-                  ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '${t['name']} (niv. ${t['level']})'
+                  '${etat == null ? '' : ' · $etat'}'
+                  '${t['replacesName'] == null || etat == 'équipé' ? '' : ' · remplace ${t['replacesName']}'}',
                 ),
+              ),
             ],
+          );
+          if (leekId == null) return ligne(null);
+          // État lu en direct (et non le statut figé à la vérification) ; actions sous la ligne : dans une Row,
+          // le message de résultat (pleine largeur) écrasait le texte.
+          return PoireauEtCompte(
+            leekId: leekId!,
+            builder: (context, leek, account) {
+              final etat = leek == null || account == null
+                  ? null
+                  : etatObjet(
+                      kind: kind,
+                      item: item,
+                      leek: leek,
+                      account: account,
+                    );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ligne(switch (etat) {
+                    EtatObjet.porte => 'équipé',
+                    EtatObjet.inventaire => 'dans l\'inventaire',
+                    EtatObjet.absent => 'à acheter',
+                    null => null,
+                  }),
+                  if (actif && etat != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4, left: 40),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          EquiperBouton(
+                            leekId: leekId!,
+                            kind: kind,
+                            itemId: item,
+                            replaces: (t['replaces'] as num?)?.toInt(),
+                          ),
+                          if (etat != EtatObjet.porte)
+                            AcheterBouton(
+                              farmerId: farmerId!,
+                              kind: kind,
+                              itemId: item,
+                            ),
+                        ],
+                      ),
+                    ),
+                ],
+              );
+            },
           );
         },
       );

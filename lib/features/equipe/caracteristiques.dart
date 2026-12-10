@@ -54,6 +54,36 @@ int _base(String stat, int level) => switch (stat) {
   return (cost, gain);
 }
 
+/// Met en attente les gains conseillés `gains` (gain par caractéristique) dans `bonus`/`spent`, au prix des
+/// paliers (`capitalPrice`, à partir des points déjà ajoutés `added`) et dans la limite de `capital`. Rend les
+/// caractéristiques non préparées : inconnues, gain invalide, capital insuffisant, ou palier qui donne un autre gain.
+List<String> preparerCapital(
+  Map<String, int> gains,
+  int Function(String stat) added,
+  int capital,
+  Map<String, int> bonus,
+  Map<String, int> spent,
+) {
+  final refus = <String>[];
+  var used = spent.values.fold(0, (a, b) => a + b);
+  for (final e in gains.entries) {
+    final s = e.key;
+    if (!_costs.containsKey(s) || e.value <= 0) {
+      refus.add(s);
+      continue;
+    }
+    final (cost, gain) = capitalPrice(s, added(s) + (bonus[s] ?? 0), e.value);
+    if (gain != e.value || used + cost > capital) {
+      refus.add(s);
+      continue;
+    }
+    bonus[s] = (bonus[s] ?? 0) + gain;
+    spent[s] = (spent[s] ?? 0) + cost;
+    used += cost;
+  }
+  return refus;
+}
+
 /// Caractéristiques en lignes zébrées, avec la dépense du capital comme sur le site : un bouton + par
 /// caractéristique ouvre les trois ajouts (1, 10, 100) ; les ajouts restent en attente jusqu'à « Valider ».
 class Caracteristiques extends StatefulWidget {
@@ -61,9 +91,13 @@ class Caracteristiques extends StatefulWidget {
     super.key,
     required this.leek,
     required this.columns,
+    this.prepare,
   });
   final Map<String, dynamic> leek;
   final int columns;
+
+  /// Gains conseillés par caractéristique, mis en attente à l'ouverture (rien n'est dépensé avant « Valider »).
+  final Map<String, int>? prepare;
 
   @override
   State<Caracteristiques> createState() => _CaracteristiquesState();
@@ -77,6 +111,9 @@ class _CaracteristiquesState extends State<Caracteristiques> {
   bool _busy = false;
   String? _error;
 
+  /// Répartition conseillée mise en attente à l'ouverture : texte d'aide près de « Valider ».
+  bool _prepare = false;
+
   Map get _baseStats => (widget.leek['baseStats'] as Map?) ?? const {};
   int get _level => (widget.leek['level'] as num?)?.toInt() ?? 1;
   int get _capital => (widget.leek['capital'] as num?)?.toInt() ?? 0;
@@ -88,6 +125,23 @@ class _CaracteristiquesState extends State<Caracteristiques> {
       ((_baseStats[s] as num?)?.toInt() ?? _base(s, _level)) - _base(s, _level);
 
   @override
+  void initState() {
+    super.initState();
+    final p = widget.prepare;
+    if (p == null || p.isEmpty) return;
+    if (_capital <= 0 || widget.leek['baseStats'] is! Map) {
+      _error = 'Répartition conseillée non préparée : capital libre ou points déjà ajoutés inconnus (lance une synchro).';
+      return;
+    }
+    final refus = preparerCapital(p, _added, _capital, _bonus, _spent);
+    _prepare = _bonus.isNotEmpty;
+    if (refus.isNotEmpty) {
+      _error =
+          'Non préparé (capital insuffisant ou caractéristique inconnue) : ${refus.map((s) => statLabels[s] ?? s).join(', ')}.';
+    }
+  }
+
+  @override
   void didUpdateWidget(Caracteristiques old) {
     super.didUpdateWidget(old);
     // Après une synchro (capital ou caractéristiques changés), les ajouts en attente ne valent plus.
@@ -96,6 +150,7 @@ class _CaracteristiquesState extends State<Caracteristiques> {
             widget.leek['baseStats'].toString()) {
       _bonus.clear();
       _spent.clear();
+      _prepare = false;
     }
   }
 
@@ -130,7 +185,7 @@ class _CaracteristiquesState extends State<Caracteristiques> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Valider'),
+            child: Text('Répartir $_used point${_used > 1 ? 's' : ''}'),
           ),
         ],
       ),
@@ -154,6 +209,7 @@ class _CaracteristiquesState extends State<Caracteristiques> {
         _bonus.clear();
         _spent.clear();
         _open = null;
+        _prepare = false;
       });
       messenger.showSnackBar(const SnackBar(content: Text('Capital réparti.')));
     } on ServerException catch (e) {
@@ -321,6 +377,11 @@ class _CaracteristiquesState extends State<Caracteristiques> {
               alignment: WrapAlignment.end,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                if (_prepare)
+                  Text(
+                    'Répartition conseillée préparée : vérifie, puis valide.',
+                    style: TextStyle(color: scheme.onSurfaceVariant),
+                  ),
                 Text(
                   'Capital restant : $_left / $_capital',
                   style: TextStyle(fontWeight: FontWeight.bold, color: lw.gold),
@@ -331,6 +392,7 @@ class _CaracteristiquesState extends State<Caracteristiques> {
                       : () => setState(() {
                           _bonus.clear();
                           _spent.clear();
+                          _prepare = false;
                         }),
                   child: const Text('Tout annuler'),
                 ),

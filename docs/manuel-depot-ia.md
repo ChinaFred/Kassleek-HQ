@@ -58,9 +58,10 @@ la corbeille que les chemins affichés dans la confirmation. Au-delà de 200 sup
 
 - **Repository access** : *Only select repositories* › ton dépôt d'IA, et lui seul.
 - **Repository permissions** : Actions *Read and write*, Contents *Read-only*, Issues *Read and write*,
-  Checks *Read-only* et Commit statuses *Read-only* (Metadata *Read-only* est ajouté d'office). Checks et Commit
-  statuses servent à l'aperçu du déploiement par HQ : sans elles, l'état des checks s'affiche « illisible ».
-- **Mode « HQ »** : la lecture suffit. Contents, Metadata, Checks et Commit statuses en *Read-only* ; Actions n'est
+  Commit statuses *Read-only* (Metadata *Read-only* est ajouté d'office). Commit statuses sert à l'aperçu du
+  déploiement par HQ. GitHub ne propose pas « Checks » pour un jeton à grain fin : les checks ne se lisent que sur un
+  dépôt public ; sur un dépôt privé, leur état s'affiche « illisible » et HQ ne déploie pas.
+- **Mode « HQ »** : la lecture suffit. Contents, Metadata et Commit statuses en *Read-only* ; Actions n'est
   pas utile, Issues seulement pour les tickets. Choisis le mode « HQ » dans l'écran Déploiement avant d'enregistrer un
   jeton sans la permission Actions : en mode « Workflow GitHub », le serveur vérifie l'accès au workflow.
 - **Expiration** : au choix. Un jeton expiré se remplace dans l'app.
@@ -81,7 +82,7 @@ Menu ⋮ › « Mon dépôt d'IA » : le dépôt (`propriétaire/nom`, ou son ad
 | Jeton GitHub refusé ou expiré | jeton supprimé, expiré ou mal copié : crée-en un autre |
 | GitHub refuse (404) | dépôt mal écrit, ou jeton limité à un autre dépôt |
 | … mais pas son workflow deploy-leek.yml | workflow absent, ou permission Actions manquante |
-| Aperçu : « checks illisibles » | permissions Checks ou Commit statuses manquantes sur le jeton |
+| Aperçu : « checks illisibles » | permission Commit statuses manquante sur le jeton, ou dépôt d'IA privé |
 | … pas encore le workflow « Rejeu d'un tour » | `.github/workflows/rejeu-tour.yml` absent de la branche par défaut, ou sans `workflow_dispatch` |
 | Le déploiement échoue sur GitHub | secrets Leek Wars absents ou faux : voir le run sur l'onglet Actions |
 | Mode HQ : « Checks GitHub en échec / en cours / aucun » | HQ ne déploie qu'un commit aux checks verts |

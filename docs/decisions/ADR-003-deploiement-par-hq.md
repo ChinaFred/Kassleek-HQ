@@ -18,7 +18,7 @@ Actions et recopier ses mots de passe dans GitHub. HQ détient déjà ces mots d
   `hq`, après un essai réussi ; `deploy-leek.yml` reste en secours, désactivé tant que le mode `hq` est actif.
 - **Commit accepté** : sur la branche par défaut, avec des checks GitHub au vert. Sinon HQ refuse et dit pourquoi.
   Contrôles lus : check-runs et statuts de commit (statut combiné) ; vert s'il y en a au moins un, aucun en échec, aucun
-  en cours (un statut rouge ou en attente bloque comme un check-run). Jeton à grain fin : Checks et Commit statuses en lecture.
+  en cours (un statut rouge ou en attente bloque comme un check-run). Jeton à grain fin : Commit statuses en lecture ; « Checks » n'existe pas pour ce type de jeton, les check-runs ne se lisent donc que sur un dépôt public.
 - **Écriture par compte** : une tâche par compte, file à une instance, 4 requêtes par seconde au plus. Ordre :
   dossiers absents (les moins profonds d'abord), IA absentes, IA dont le contenu diffère, puis `DEPLOYED.ts` en
   dernier. Chemins acceptés : `src/**/*.ts`, sans `..`, hors `src/_oldLeekScript/`. Seuls les comptes dont

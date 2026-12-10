@@ -227,7 +227,7 @@ async function readChecks(r: Repo, sha: string): Promise<Checks> {
     if (!(e instanceof HttpsError) || e.code !== "permission-denied") throw e;
     return {
       etat: "illisible", total: 0, echecs: [], enCours: [],
-      message: "Le jeton GitHub ne lit pas les checks : ajoute les permissions Checks et Commit statuses en lecture (voir l'aide).",
+      message: "Le jeton GitHub ne lit pas les checks : ajoute la permission Commit statuses en lecture ; sur un dépôt privé, un jeton à grain fin ne peut pas les lire (voir l'aide).",
     };
   }
 }

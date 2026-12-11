@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/access.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
-import 'textes.dart';
+import '../deploiement/textes.dart';
 
 /// « Sonde du moteur » (administrateur, ADR-005, jalon M1) : lance 4 tâches × 10 combats du moteur officiel de Leek Wars sur
 /// Google Cloud (job Cloud Run `kassleek-moteur`) au commit en ligne d'un poireau, puis affiche les mesures que

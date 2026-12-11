@@ -8,7 +8,7 @@
 HQ joue des combats complets avec le générateur officiel de Leek Wars
 ([leek-wars/leek-wars-generator](https://github.com/leek-wars/leek-wars-generator), licence MIT), dans un job Cloud Run
 `kassleek-moteur` (région `us-central1`). Premier usage, M1 : une **sonde** réservée à l'administrateur (carte « Sonde du
-moteur » de l'écran Déploiement) joue 4 tâches × 10 combats (le poireau en miroir et contre `Test_Offensif` et `Test_Tank`
+moteur » de l'onglet Combats, en mode Test) joue 4 tâches × 10 combats (le poireau en miroir et contre `Test_Offensif` et `Test_Tank`
 du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 et après) reprendront la même chaîne.
 
 ## Séparation

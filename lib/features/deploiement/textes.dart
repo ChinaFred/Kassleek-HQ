@@ -14,13 +14,20 @@ String jourHeure(DateTime d) {
 DateTime? depuisSecondes(Object? s) =>
     s is num ? DateTime.fromMillisecondsSinceEpoch((s * 1000).round()) : null;
 
-/// « version N (commit) » quand la publication est numérotée, sinon le commit court.
-String libelleVersion(Object? number, Object? sha) =>
-    number is num ? 'version $number ($sha)' : '$sha';
+/// Numéro lisible : « 46 », ou « 46.1 » pour un build (profils ou répliques changés, même logique) ; null sans numéro.
+String? numeroVersion(Object? number, [Object? build]) => number is num
+    ? (build is num && build > 0
+          ? '${number.toInt()}.${build.toInt()}'
+          : '${number.toInt()}')
+    : null;
 
-/// En-tête d'un compte : « Version N », sinon « Commit abc1234 », sinon « Aucune version connue ».
+/// « version N (commit) » (« version 46.1 (…) » pour un build) quand la publication est numérotée, sinon le commit court.
+String libelleVersion(Object? number, Object? sha, [Object? build]) =>
+    number is num ? 'version ${numeroVersion(number, build)} ($sha)' : '$sha';
+
+/// En-tête d'un compte : « Version N » (ou N.b), sinon « Commit abc1234 », sinon « Aucune version connue ».
 String titreEnLigne(Map c) => switch ((c['numero'], c['sha7'])) {
-  (final num n, _) => 'Version $n',
+  (final num n, _) => 'Version ${numeroVersion(n, c['build'])}',
   (_, final String sha) => 'Commit $sha',
   _ => 'Aucune version connue',
 };
@@ -76,7 +83,7 @@ String miseEnLigne(Map c) {
 
 /// Clé de la version d'un compte (numéro, sinon commit) ; null si rien n'est connu.
 String? _cle(Map c) => switch ((c['numero'], c['commit'])) {
-  (final num n, _) => 'n$n',
+  (final num n, _) => 'n${numeroVersion(n, c['build'])}',
   (_, final String commit) => 'c$commit',
   _ => null,
 };
@@ -101,7 +108,7 @@ String libelleConformite(Map v) {
   return switch ((v['etat'], v['annonce'])) {
     ('conforme', _) => 'conforme',
     ('ecart', final Map a) =>
-      'écart : le site annonce la ${libelleVersion(a['numero'], a['commit'])}$enCours',
+      'écart : le site annonce la ${libelleVersion(a['numero'], a['commit'], a['build'])}$enCours',
     ('ecart', _) => 'écart : le site n\'annonce aucune version$enCours',
     _ => 'illisible : ${v['erreur'] ?? 'raison inconnue'}$enCours',
   };
@@ -150,7 +157,7 @@ String? messageFin(Map d) {
       if (c['etat'] != 'ok') '${c['nom']}',
   ];
   final version = d['numero'] is num
-      ? 'Version ${d['numero']}'
+      ? 'Version ${numeroVersion(d['numero'], d['build'])}'
       : 'Commit ${d['sha7']}';
   return [
     '$version en ligne sur $ok compte${ok > 1 ? 's' : ''}.',

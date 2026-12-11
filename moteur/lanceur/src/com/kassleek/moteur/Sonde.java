@@ -19,6 +19,8 @@ import java.util.Map;
 import java.util.zip.GZIPInputStream;
 
 import com.leekwars.generator.Generator;
+import com.leekwars.generator.fight.Fight;
+import com.leekwars.generator.fight.FightListener;
 import com.leekwars.generator.leek.RegisterManager;
 import com.leekwars.generator.outcome.Outcome;
 import com.leekwars.generator.polyglot.PolyglotEntityAI;
@@ -48,8 +50,16 @@ public final class Sonde {
 	static final String FORMAT_ENTREE = "moteur-sonde/1";
 	static final String FORMAT_SORTIE = "moteur-sonde-resultat/1";
 	/** Plafonds durs, repris de la Function (`functions/src/engineProbe.ts`) : une entrée qui les dépasse est refusée. */
-	static final int MAX_TACHES = 4;
-	static final int MAX_COMBATS = 10;
+	static final int MAX_TACHES = 8;
+	static final int MAX_COMBATS = 5;
+	/**
+	 * Budget de durée d'une tâche, compté depuis le script d'entrée (`BUDGET_TACHE_MS`, 55 min par défaut, sous le délai de
+	 * 60 min du job) : un combat n'est lancé que si le plus long déjà joué par la tâche (10 min à défaut) tient encore dans le
+	 * budget. La tâche finit alors proprement, `nonJoues` dit combien de combats elle a laissés, au lieu d'être annulée en
+	 * plein combat par Cloud Run.
+	 */
+	static final long BUDGET_TACHE_MS = 55 * 60_000L;
+	static final long COMBAT_PREVU_MS = 10 * 60_000L;
 	static final int MAX_FICHIERS = 2000;
 	static final long MAX_ENTREE_OCTETS = 20_000_000L;
 	static final long MAX_SOURCES_OCTETS = 40_000_000L;
@@ -107,8 +117,18 @@ public final class Sonde {
 			transpiler(e.get("sources"), sortie);
 			ecrire(adresseSortie, sortie);
 
+			long budget = Math.clamp(parseLong(System.getenv("BUDGET_TACHE_MS"), BUDGET_TACHE_MS), 60_000L, BUDGET_TACHE_MS);
+			long plusLong = COMBAT_PREVU_MS;
+			sortie.put("nonJoues", 0);
 			for (int i = 0; i < plan.size(); i++) {
-				combats.add(jouer(generator, plan.get(i), travail.resolve("scenario-" + i + ".json")));
+				if (System.currentTimeMillis() - debutTache + plusLong > budget) {
+					sortie.put("nonJoues", plan.size() - i);
+					System.err.println("Sonde : budget de durée atteint, " + (plan.size() - i) + " combat(s) non joué(s)");
+					break;
+				}
+				ObjectNode joue = jouer(generator, plan.get(i), travail.resolve("scenario-" + i + ".json"));
+				plusLong = Math.max(plusLong, joue.path("ms").asLong(0));
+				combats.add(joue);
 				memoire(sortie);
 				ecrire(adresseSortie, sortie);
 			}
@@ -209,10 +229,14 @@ public final class Sonde {
 		r.put("graine", scenario.path("random_seed").asLong(0));
 		Files.writeString(fichier, scenario.toString());
 		Compteurs stats = new Compteurs();
+		// Le moteur appelle l'écouteur à chaque tour puis une dernière fois après le calcul du vainqueur : il garde le combat,
+		// seul accès à l'état final des poireaux (PV).
+		Fight[] combat = new Fight[1];
+		FightListener ecouteur = f -> combat[0] = f;
 		long t0 = System.nanoTime();
 		Outcome o;
 		try {
-			o = generator.runScenario(Scenario.fromFile(fichier.toFile()), null, new Registres(), stats);
+			o = generator.runScenario(Scenario.fromFile(fichier.toFile()), ecouteur, new Registres(), stats);
 		} catch (Throwable t) {
 			r.put("ms", (System.nanoTime() - t0) / 1_000_000);
 			r.put("exception", couper(t.getClass().getSimpleName() + " : " + t.getMessage()));
@@ -235,6 +259,10 @@ public final class Sonde {
 		erreurs.put("eux", Math.max(0, stats.erreurs[eux] - stats.coupures[eux] - stats.horloge[eux]));
 		tourMax.put("nous", stats.tourMaxNs[nous] / 1_000_000);
 		tourMax.put("eux", stats.tourMaxNs[eux] / 1_000_000);
+		pvFinaux(r, combat[0], nous);
+		// Mémoire résidente après le combat : une croissance de combat en combat signale une fuite (tâche tuée faute de mémoire).
+		Long rss = statut("VmRSS:");
+		if (rss != null) r.put("rssMo", rss);
 		if (o.exception != null) r.put("exception", couper(o.exception.getClass().getSimpleName() + " : " + o.exception.getMessage()));
 		if (o.fight != null) {
 			ObjectNode f = o.fight.toJSON();
@@ -249,6 +277,30 @@ public final class Sonde {
 			r.put("empreinte", sha256(f.path("actions").toString()));
 		}
 		return r;
+	}
+
+	/**
+	 * PV de fin de combat par camp (poireaux seuls, sans les invocations) : `pv` = somme des PV restants, `pvMax` = somme des
+	 * PV max. Sert à mesurer la marge d'une victoire ou d'une défaite. Absent si le combat n'a pas tourné.
+	 */
+	static void pvFinaux(ObjectNode r, Fight combat, int nous) {
+		if (combat == null) return;
+		try {
+			long[] pv = new long[2], max = new long[2];
+			for (Entity e : combat.getState().getEntities().values()) {
+				int team = e.getTeam();
+				if (e.isSummon() || team != 0 && team != 1) continue;
+				pv[team] += Math.max(0, e.getLife());
+				max[team] += Math.max(0, e.getTotalLife());
+			}
+			ObjectNode p = r.putObject("pv"), m = r.putObject("pvMax");
+			p.put("nous", pv[nous]);
+			p.put("eux", pv[1 - nous]);
+			m.put("nous", max[nous]);
+			m.put("eux", max[1 - nous]);
+		} catch (RuntimeException e) {
+			System.err.println("Sonde : PV finaux illisibles : " + e);
+		}
 	}
 
 	/**
@@ -355,14 +407,7 @@ public final class Sonde {
 	/** Pic de mémoire résidente du processus (VmHWM) et, s'il est lisible, pic du conteneur (cgroup v2 memory.peak), en Mo. */
 	static void memoire(ObjectNode sortie) {
 		ObjectNode m = sortie.putObject("memoire");
-		Long hwm = null, cgroup = null;
-		try {
-			for (String l : Files.readAllLines(Path.of("/proc/self/status"))) {
-				if (l.startsWith("VmHWM:")) hwm = Long.parseLong(l.replaceAll("[^0-9]", "")) / 1024;
-			}
-		} catch (Exception e) {
-			System.err.println("Sonde : /proc/self/status illisible : " + e);
-		}
+		Long hwm = statut("VmHWM:"), cgroup = null;
 		try {
 			Path peak = Path.of("/sys/fs/cgroup/memory.peak");
 			if (Files.exists(peak)) cgroup = Long.parseLong(Files.readString(peak).trim()) / (1024 * 1024);
@@ -371,6 +416,18 @@ public final class Sonde {
 		}
 		if (hwm == null) m.putNull("picRssMo"); else m.put("picRssMo", hwm);
 		if (cgroup == null) m.putNull("picConteneurMo"); else m.put("picConteneurMo", cgroup);
+	}
+
+	/** Ligne de `/proc/self/status` (ex. `VmRSS:`, `VmHWM:`) en Mo, null si illisible. */
+	static Long statut(String cle) {
+		try {
+			for (String l : Files.readAllLines(Path.of("/proc/self/status"))) {
+				if (l.startsWith(cle)) return Long.parseLong(l.replaceAll("[^0-9]", "")) / 1024;
+			}
+		} catch (Exception e) {
+			System.err.println("Sonde : /proc/self/status illisible : " + e);
+		}
+		return null;
 	}
 
 	static byte[] gunzipSiBesoin(byte[] octets) throws IOException {

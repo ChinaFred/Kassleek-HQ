@@ -584,10 +584,13 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 
 | # | Jalon | Critère de réussite vérifiable | Statut |
 |---|---|---|---|
-| M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de l'onglet Combats, entrée « Sensibilité ») joue 4 tâches × 10 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
+| M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de l'onglet Combats, entrée « Sensibilité ») joue 8 tâches × 5 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
 
 - Lanceur et script d'entrée joués hors Docker et dans l'image construite en session (base locale : même empreinte, autorité du
   proxy de la session ajoutée) ; appel réel à Cloud Run, IAM, adresses signées et Artifact Registry non vérifiés.
 - Essai local avec le code de Kassbi (ADR-005) : 20 combats sur 20, ~2,5 min par combat, 10 combats ≈ 30 min (plafond de
   tâche porté à 60 min) ; un jumeau coupé à froid a divergé : « même graine » peut répondre « non » sous charge.
+- Sonde du 2026-12-11 sur Cloud Run (Kassbi, horloge relâchée) : 0 coupure, graines identiques, tour le plus long 5,2 s ; mais
+  28 combats rendus sur 40, les 4 tâches arrêtées au délai (combat : médiane 158 s, max 582 s ; 29 507 vCPU-s). D'où 8 tâches
+  × 5 combats, budget de durée par tâche (arrêt propre, `nonJoues`) et PV finaux par camp (`margePv`).
 - Hors M1 : écran Campagne, variantes de profil, pool d'adversaires réels (M3 et après), mesure à 1 vCPU.

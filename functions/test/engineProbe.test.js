@@ -12,7 +12,7 @@ const assert = require("node:assert");
 const { HttpsError } = require("firebase-functions/v2/https");
 const {
   probeParams, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
-  probeMeasures, fightRows, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
+  probeMeasures, fightRows, pvMargin, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
   launchFailure, failurePlan, isOwnExecution, recentExecutions, cancelConfirmed, taskAlreadyExists, URL_TTL_MS, FOLLOW_DEADLINE_MS,
   MAX_RESULT_BYTES, RESULT_RANGE_HEADER, RESULT_RANGE,
 } = require("../lib/engineProbe.js");
@@ -33,13 +33,13 @@ test("probeParams : leekId entier positif seulement ; taille et durée ne vienne
   }
 });
 
-test("plafonds écrits dans le code : 4 tâches × 10 combats, 2 vCPU, 60 min", () => {
-  assert.strictEqual(TASKS, 4);
-  assert.strictEqual(FIGHTS_PER_TASK, 10);
+test("plafonds écrits dans le code : 8 tâches × 5 combats, 2 vCPU, 60 min", () => {
+  assert.strictEqual(TASKS, 8);
+  assert.strictEqual(FIGHTS_PER_TASK, 5);
   assert.strictEqual(VCPU_PER_TASK, 2);
   assert.strictEqual(TASK_TIMEOUT_S, 3600);
   assert.deepStrictEqual(runBody("https://storage.googleapis.com/b/entree?sig=1"), {
-    overrides: { containerOverrides: [{ env: [{ name: "ENTREE", value: "https://storage.googleapis.com/b/entree?sig=1" }] }], taskCount: 4, timeout: "3600s" },
+    overrides: { containerOverrides: [{ env: [{ name: "ENTREE", value: "https://storage.googleapis.com/b/entree?sig=1" }] }], taskCount: 8, timeout: "3600s" },
   });
 });
 
@@ -72,7 +72,7 @@ test("buildOf : caractéristiques et équipement du poireau (hors invocations), 
   assert.strictEqual(buildOf(null, "Kassbi"), null);
 });
 
-test("probePlan : 4 × 10 combats, adversaires en rotation, camps alternés, deux jumeaux à la même graine dans deux tâches", () => {
+test("probePlan : 8 × 5 combats, adversaires en rotation, camps alternés, deux jumeaux à la même graine dans deux tâches", () => {
   const build = buildOf({ data: { leeks: [{ name: "K", level: 1, life: 100, tp: 10, mp: 3, strength: 0, agility: 0, frequency: 0, wisdom: 0, resistance: 0, science: 0, magic: 0, cores: 1, ram: 1, equipment: { weapons: [], chips: [], components: [] } }] } }, "K");
   const seeds = Array.from({ length: 40 }, (_, i) => i + 1);
   const tests = TEST_OPPONENTS.map((name) => ({ name, ai: `Tests/${name}.ts` }));
@@ -103,9 +103,10 @@ test("probePlan : 4 × 10 combats, adversaires en rotation, camps alternés, deu
 
 test("probeInput : la fixture d'entrée a le format exact lu par moteur/lanceur", () => {
   assert.strictEqual(entree.format, PROBE_FORMAT);
-  assert.strictEqual(entree.taches.length, TASKS);
-  assert.strictEqual(entree.sorties.length, TASKS);
-  assert.ok(entree.taches.every((t) => t.length === FIGHTS_PER_TASK));
+  // Fixture relevée quand la sonde jouait 4 tâches × 10 combats : même format, autre découpage.
+  assert.strictEqual(entree.taches.length, 4);
+  assert.strictEqual(entree.sorties.length, entree.taches.length);
+  assert.ok(entree.taches.every((t) => t.length === 10));
   assert.deepStrictEqual(Object.keys(entree.taches[0][0]).sort(), ["adversaire", "camp", "cle", "jumeau", "scenario"]);
   assert.ok(Object.keys(entree.sources).every((p) => /^[A-Za-z0-9_][\w./-]*\.ts$/.test(p) && !p.includes("..")));
   assert.throws(() => probeInput("x", "c", {}, [[]], []), /une adresse de sortie par tâche/);
@@ -192,7 +193,7 @@ test("checkTaskResult : sorties réelles du lanceur acceptées, champs bornés",
     const r = checkTaskResult(raw, t, keys);
     assert.ok("result" in r, JSON.stringify(r));
     assert.strictEqual(r.result.etat, "fini");
-    assert.strictEqual(r.result.combats.length, FIGHTS_PER_TASK);
+    assert.strictEqual(r.result.combats.length, 10);
     assert.ok(r.result.combats.every((c) => ["nous", "eux", "nul"].includes(c.vainqueur) && c.exception === null && /^[0-9a-f]{64}$/.test(c.empreinte)));
     assert.ok(r.result.memoire.picRssMo > 0);
   }
@@ -360,4 +361,29 @@ test("sorties réelles du correctif de l'horloge : coupures à l'horloge disting
 test("format de sortie attendu par le serveur", () => {
   assert.strictEqual(RESULT_FORMAT, "moteur-sonde-resultat/1");
   assert.strictEqual(essai0.format, RESULT_FORMAT);
+});
+
+test("PV finaux : lus et bornés, marge en points, combats non joués comptés", () => {
+  const combat = (pv, pvMax) => ({ cle: "t0-c0", adversaire: "miroir", camp: 1, graine: 5, vainqueur: "nous", tours: 9, ms: 1000, pv, pvMax });
+  const lire = (pv, pvMax, nonJoues) => checkTaskResult({ format: RESULT_FORMAT, tache: 0, etat: "fini", nonJoues, combats: [combat(pv, pvMax)] }, 0, ["t0-c0"]).result;
+  const r = lire({ nous: 600, eux: 0 }, { nous: 1000, eux: 1200 }, 2);
+  assert.deepStrictEqual(r.combats[0].pv, { nous: 600, eux: 0 });
+  assert.strictEqual(r.nonJoues, 2);
+  assert.strictEqual(pvMargin(r.combats[0]), 60);
+  assert.strictEqual(pvMargin({ ...r.combats[0], pv: { nous: 100, eux: 900 } }), -65);
+  const m = probeMeasures([r], 1_800_000_000_000, 1_800_000_100_000);
+  assert.strictEqual(m.nonJoues, 2);
+  assert.deepStrictEqual(m.margePv, { mediane: 60, min: 60, max: 60, n: 1 });
+  assert.strictEqual(fightRows([r])[0].margePv, 60);
+  // Lanceur antérieur ou valeurs absurdes : pas de PV, pas de marge, rien de compté.
+  for (const bad of [lire(undefined, undefined, undefined), lire({ nous: -1, eux: 3 }, { nous: 10, eux: 10 }, 99), lire({ nous: "x", eux: 1 }, { nous: 0, eux: 0 }, -1)]) {
+    assert.strictEqual(pvMargin(bad.combats[0]), null);
+    assert.strictEqual(bad.nonJoues, null);
+  }
+});
+
+test("mémoire gagnée par combat : médiane des tâches, null sans deux relevés", () => {
+  const tache = (t, rss) => checkTaskResult({ format: RESULT_FORMAT, tache: t, etat: "fini", combats: rss.map((rssMo, j) => ({ cle: `t${t}-c${j}`, vainqueur: "nous", tours: 5, ms: 1000, rssMo })) }, t, rss.map((_, j) => `t${t}-c${j}`)).result;
+  assert.strictEqual(probeMeasures([tache(0, [1000, 1300, 1600]), tache(1, [900, 1000])], 1_800_000_000_000, 1_800_000_100_000).memoireParCombatMo, 200);
+  assert.strictEqual(probeMeasures([tache(0, [1000]), tache(1, ["x", -5])], 1_800_000_000_000, 1_800_000_100_000).memoireParCombatMo, null);
 });

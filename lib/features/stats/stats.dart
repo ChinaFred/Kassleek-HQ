@@ -434,7 +434,7 @@ Defaites partsDefaites(Iterable<GroupeStats> groupes) {
 
 /// Version courante du rapport de combat (`REPORT_VERSION`, `functions/src/fightReport.ts`). Un changement se fait des
 /// deux côtés : `functions/test/fixtures/report-todo.json` le vérifie.
-const versionRapport = 3;
+const versionRapport = 4;
 
 /// Ids des combats dont le journal reste à analyser avant « Décrypter avec Claude » (pas de rapport à la version
 /// courante, journal pas marqué indisponible sur Leek Wars : règle `needsReport` du serveur), du plus récent au plus

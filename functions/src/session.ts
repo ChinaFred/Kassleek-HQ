@@ -35,8 +35,18 @@ export async function lwAuth<T = any>(farmerId: number, method: "GET" | "POST" |
     res = await lwSend(method, path, token, body);
   }
   const payload: any = await res.json().catch(() => null);
-  if (!res.ok) throw new LwError(res.status, payload?.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new LwError(res.status, lwErrorCode(res.status, payload));
   return payload as T;
+}
+
+/**
+ * Code d'erreur d'une réponse refusée. Leek Wars répond `{error: code}`, mais `garden/start-*-fight` répond le code en
+ * chaîne JSON nue (`"error_fight_target_not_in_garden"`) ; corps vide ou illisible : `HTTP <statut>`.
+ */
+export function lwErrorCode(status: number, payload: unknown): string {
+  if (typeof payload === "string" && payload) return payload;
+  const code = (payload as any)?.error;
+  return typeof code === "string" && code ? code : `HTTP ${status}`;
 }
 
 export class LwError extends Error {

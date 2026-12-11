@@ -7,7 +7,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../deploiement/textes.dart';
 
-/// « Sonde du moteur » (administrateur, ADR-005, jalon M1) : lance 4 tâches × 10 combats du moteur officiel de Leek Wars sur
+/// « Sonde du moteur » (administrateur, ADR-005, jalon M1) : lance 8 tâches × 5 combats du moteur officiel de Leek Wars sur
 /// Google Cloud (job Cloud Run `kassleek-moteur`) au commit en ligne d'un poireau, puis affiche les mesures que
 /// `followEngineProbe` range dans `engineProbes/{id}` : combats rendus, durées, transpilation, mémoire, démarrage, vCPU-secondes,
 /// coupures (au budget d'opérations, à l'horloge) et même graine rejouée. Invisible pour un membre.
@@ -46,7 +46,7 @@ class _SondeState extends State<_Sonde> {
         title: const Text('Lancer la sonde du moteur ?'),
         content: Text(
           '40 combats de $nom (en miroir et contre Test_Offensif et Test_Tank) au commit en ligne, joués par le moteur '
-          'officiel sur Google Cloud : 4 tâches de 10 combats, 2 vCPU et 4 Gio chacune, 60 min au plus. '
+          'officiel sur Google Cloud : 8 tâches de 5 combats, 2 vCPU et 4 Gio chacune, 60 min au plus. '
           'Facturé sur le projet Google (moins de 1 \$ par sonde). Une seule sonde à la fois, 5 par jour.',
         ),
         actions: [
@@ -231,6 +231,8 @@ class _Resultat extends StatelessWidget {
     // Sondes d'avant le correctif de l'horloge (ADR-005) : coupures non distinguées, erreurs coupures comprises.
     final horloge = m['coupuresHorloge'] as num?;
     final garde = m['horlogeTourMs'] as num?;
+    final nonJoues = m['nonJoues'] as num? ?? 0;
+    final marge = m['margePv'] as Map? ?? const {};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -270,6 +272,20 @@ class _Resultat extends StatelessWidget {
             '${m['rendus']} sur ${m['attendus']} '
                 '(${bilan['victoires'] ?? 0} V · ${bilan['defaites'] ?? 0} D · ${bilan['nuls'] ?? 0} N)',
           ),
+          if (nonJoues > 0)
+            _ligne(
+              context,
+              'Combats non joués (tâche arrêtée avant son délai)',
+              '$nonJoues',
+              alerte: true,
+            ),
+          if (marge['mediane'] is num)
+            _ligne(
+              context,
+              'Marge de PV en fin de combat (nous − adversaire, en points)',
+              'médiane ${_pts(marge['mediane'] as num)} · de ${_pts(marge['min'] as num)} à '
+                  '${_pts(marge['max'] as num)} (n = ${marge['n']})',
+            ),
           _ligne(
             context,
             'Durée d\'un combat (hors 1er de chaque tâche)',
@@ -379,6 +395,10 @@ class _Resultat extends StatelessWidget {
     if (med is! num || max is! num) return '—';
     return 'médiane ${_s(med)} · max ${_s(max)} (n = ${e['n']})';
   }
+
+  /// « +42,5 » : marge signée, en points de pourcentage.
+  static String _pts(num v) =>
+      '${v > 0 ? '+' : ''}${v.toStringAsFixed(1).replaceAll('.', ',')}';
 
   static String _s(num ms) =>
       '${(ms / 1000).toStringAsFixed(1).replaceAll('.', ',')} s';

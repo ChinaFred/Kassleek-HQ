@@ -8,7 +8,7 @@
 HQ joue des combats complets avec le générateur officiel de Leek Wars
 ([leek-wars/leek-wars-generator](https://github.com/leek-wars/leek-wars-generator), licence MIT), dans un job Cloud Run
 `kassleek-moteur` (région `us-central1`). Premier usage, M1 : une **sonde** réservée à l'administrateur (carte « Sonde du
-moteur » de l'onglet Combats, en mode Test) joue 4 tâches × 10 combats (le poireau en miroir et contre `Test_Offensif` et `Test_Tank`
+moteur » de l'onglet Combats, en mode Test) joue 8 tâches × 5 combats (le poireau en miroir et contre `Test_Offensif` et `Test_Tank`
 du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 et après) reprendront la même chaîne.
 
 ## Séparation
@@ -32,7 +32,7 @@ du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 e
    dans son dernier combat solo rangé (`fightRaw`), et prépare l'entrée `moteur-sonde/1`.
 2. Entrée rangée dans Cloud Storage (`moteur/sondes/{id}/entree.json.gz`) ; adresses signées v4 propres à la sonde, 90 min :
    lecture de l'entrée, écriture d'un résultat par tâche, bornée par l'en-tête signé `x-goog-content-length-range: 0,200000`
-   (envoyé par le lanceur). Exécution lancée par l'API Cloud Run v2 (`jobs.run`, surcharges : `ENTREE`, 4 tâches, 3600 s),
+   (envoyé par le lanceur). Exécution lancée par l'API Cloud Run v2 (`jobs.run`, surcharges : `ENTREE`, 8 tâches, 3600 s),
    jeton du compte de service des Functions (aucune dépendance npm ajoutée).
    - Refus net (4xx) : sonde en échec, place du jour rendue, verrou levé.
    - Lancement incertain (délai de 20 s dépassé, réseau, 5xx) : place gardée, verrou laissé (il expire seul, 85 min) ; les
@@ -40,7 +40,7 @@ du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 e
      pendant 15 min.
    - Échec après le lancement (nom d'exécution refusé, document non écrit, suivi non mis en file) : exécution annulée ; le
      verrou n'est levé que si l'annulation est confirmée, sinon l'exécution est cherchée comme ci-dessus.
-3. Chaque tâche (une JVM, 2 vCPU, 4 Gio, aucun nouvel essai) joue ses 10 combats et réécrit son résultat après chaque combat.
+3. Chaque tâche (une JVM, 2 vCPU, 4 Gio, aucun nouvel essai) joue ses 5 combats et réécrit son résultat après chaque combat (avec les PV finaux de chaque camp). Elle ne lance plus de combat quand le plus long déjà joué (10 min à défaut) ne tient plus dans son budget de 55 min : elle finit proprement et compte les combats non joués.
 4. `followEngineProbe` (Cloud Tasks, toutes les 30 s) lit l'exécution et les résultats, les valide (`checkTaskResult`) et les
    agrège dans `engineProbes/{id}` (lecture bornée à 200 000 octets). L'entrée (code des IA) est supprimée à la fin, et à tout
    échec. Au-delà de 75 min : exécution annulée (verrou gardé tant que l'annulation n'est pas confirmée). Une tâche Cloud
@@ -49,7 +49,7 @@ du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 e
    restent dans Firestore). Posée dans la console : la poser par le workflow remplacerait toute la configuration de cycle de
    vie du bucket et demanderait un rôle d'administration du stockage.
 
-Plafonds écrits dans le code, jamais lus de l'appelant : 4 tâches, 10 combats par tâche, 60 min par tâche, 5 sondes par jour.
+Plafonds écrits dans le code, jamais lus de l'appelant : 8 tâches, 5 combats par tâche, 60 min par tâche, 5 sondes par jour.
 
 ## Sécurité
 

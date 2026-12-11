@@ -33,8 +33,8 @@ export const RESULT_FORMAT = "moteur-sonde-resultat/1";
  * Plafonds durs de la sonde (M1) : 4 tâches de 10 combats, 2 vCPU et 4 Gio par tâche, 60 min par tâche au plus. Essai local du
  * 2026-12-11 (code de Kassbi, 2 cœurs par tâche) : 10 combats en 1655 s et 1827 s, d'où 60 min plutôt que 30.
  */
-export const TASKS = 4;
-export const FIGHTS_PER_TASK = 10;
+export const TASKS = 8;
+export const FIGHTS_PER_TASK = 5;
 export const VCPU_PER_TASK = 2;
 export const TASK_TIMEOUT_S = 3600;
 /** Durée de vie des adresses signées : la tâche la plus lente doit encore pouvoir écrire à la fin de son délai. */
@@ -48,6 +48,8 @@ export const JOB = "kassleek-moteur";
 /** IA de test du dépôt d'IA jouées contre le poireau (profils contrastés de son livre). */
 export const TEST_OPPONENTS = ["Test_Offensif", "Test_Tank"];
 /** Taille maximale d'un résultat de tâche : imposée à l'écriture (en-tête signé) et à la lecture (téléchargement borné). */
+/** Lignes de combat lues au plus dans un résultat ; seules celles dont la clé est prévue pour la tâche sont gardées. */
+export const MAX_RESULT_FIGHTS = 64;
 export const MAX_RESULT_BYTES = 200_000;
 /** En-tête signé dans les adresses d'écriture ; le lanceur l'envoie tel quel (`moteur/lanceur`, `Sonde.PLAGE_SORTIE`). */
 export const RESULT_RANGE_HEADER = "x-goog-content-length-range";
@@ -264,6 +266,8 @@ export type FightResult = {
   coupuresHorloge: { nous: number; eux: number } | null; erreurs: { nous: number; eux: number };
   /** Tour d'IA le plus long de chaque camp (ms), null si absent. */
   tourMaxMs: { nous: number | null; eux: number | null };
+  /** PV restants et PV max de chaque camp à la fin du combat (poireaux seuls) ; null : lanceur antérieur, ou combat non joué. */
+  pv: { nous: number; eux: number } | null; pvMax: { nous: number; eux: number } | null;
   exception: string | null; empreinte: string | null;
 };
 export type TaskResult = {
@@ -271,6 +275,8 @@ export type TaskResult = {
   finMs: number | null; vcpu: number | null; memoire: { picRssMo: number | null; picConteneurMo: number | null };
   /** Garde-fou d'horloge par tour posé dans le conteneur (ms) ; null : lanceur antérieur au correctif. */
   horlogeTourMs: number | null;
+  /** Combats du plan laissés par la tâche pour finir avant son délai (budget de durée du lanceur) ; null : lanceur antérieur. */
+  nonJoues: number | null;
   /** Transpilation de toutes les sources avant le premier combat (lanceur) ; null : lanceur sans cette étape. */
   transpilation: { ms: number | null; fichiers: number | null; echecs: number | null }; combats: FightResult[];
 };
@@ -293,7 +299,7 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
   const keys = new Set(expected);
   const seen = new Set<string>();
   const combats: FightResult[] = [];
-  for (const v of Array.isArray(o.combats) ? o.combats.slice(0, FIGHTS_PER_TASK) : []) {
+  for (const v of Array.isArray(o.combats) ? o.combats.slice(0, MAX_RESULT_FIGHTS) : []) {
     const c = obj(v);
     const cle = typeof c?.cle === "string" ? c.cle : null;
     if (!c || !cle || !keys.has(cle) || seen.has(cle)) continue;
@@ -301,6 +307,7 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
     const side = (x: unknown, max: number) => ({ nous: int(obj(x)?.nous, 0, max), eux: int(obj(x)?.eux, 0, max) });
     const coupures = side(c.coupures, 64), erreurs = side(c.erreurs, 10_000), tourMax = side(c.tourMaxMs, 24 * 3600_000);
     const horloge = obj(c.coupuresHorloge) ? side(c.coupuresHorloge, 64) : null;
+    const pv = side(c.pv, 1e7), pvMax = side(c.pvMax, 1e7);
     const empreinte = typeof c.empreinte === "string" && /^[0-9a-f]{64}$/.test(c.empreinte) ? c.empreinte : null;
     combats.push({
       cle, adversaire: cutText(c.adversaire, SHORT), camp: int(c.camp, 1, 2), jumeau: cutText(c.jumeau, 4), graine: int(c.graine, 0, 2 ** 31),
@@ -309,6 +316,8 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
       coupures: { nous: coupures.nous ?? 0, eux: coupures.eux ?? 0 },
       coupuresHorloge: horloge && { nous: horloge.nous ?? 0, eux: horloge.eux ?? 0 },
       erreurs: { nous: erreurs.nous ?? 0, eux: erreurs.eux ?? 0 }, tourMaxMs: tourMax,
+      pv: pv.nous !== null && pv.eux !== null ? { nous: pv.nous, eux: pv.eux } : null,
+      pvMax: pvMax.nous !== null && pvMax.eux !== null ? { nous: pvMax.nous, eux: pvMax.eux } : null,
       exception: cutText(c.exception, TEXT), empreinte,
     });
   }
@@ -317,7 +326,7 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
     result: {
       tache, etat, erreur: cutText(o.erreur, TEXT), debutTacheMs: TIME(o.debutTacheMs), jvmPretMs: TIME(o.jvmPretMs), finMs: TIME(o.finMs),
       vcpu: int(o.vcpu, 1, 64), memoire: { picRssMo: int(m?.picRssMo, 0, 1_000_000), picConteneurMo: int(m?.picConteneurMo, 0, 1_000_000) },
-      horlogeTourMs: int(o.horlogeTourMs, 1, 24 * 3600_000),
+      horlogeTourMs: int(o.horlogeTourMs, 1, 24 * 3600_000), nonJoues: int(o.nonJoues, 0, FIGHTS_PER_TASK),
       transpilation: { ms: int(o.transpilationMs, 0, 24 * 3600_000), fichiers: int(o.transpilationFichiers, 0, 100_000), echecs: int(o.transpilationEchecs, 0, 100_000) },
       combats,
     },
@@ -337,6 +346,16 @@ const spread = (xs: number[]) => ({ mediane: median(xs), max: xs.length ? Math.m
 export const rendered = (c: FightResult) => c.vainqueur !== null && c.exception === null;
 
 /**
+ * Marge de PV d'un combat, en points de pourcentage : part de PV restants de notre camp moins celle de l'adversaire
+ * (+100 : victoire sans une égratignure, −100 : l'inverse). null sans PV finaux.
+ */
+export function pvMargin(c: FightResult): number | null {
+  if (!c.pv || !c.pvMax || c.pvMax.nous <= 0 || c.pvMax.eux <= 0) return null;
+  const part = (pv: number, max: number) => Math.min(1, pv / max);
+  return Math.round((part(c.pv.nous, c.pvMax.nous) - part(c.pv.eux, c.pvMax.eux)) * 1000) / 10;
+}
+
+/**
  * Mesures de la sonde à partir des résultats validés des tâches (null : pas encore de résultat) :
  * - combats rendus sur `TASKS × FIGHTS_PER_TASK`, bilan (nous) ;
  * - durée d'un combat (médiane, max) hors premier combat de chaque tâche, qui porte la mise en route à froid ;
@@ -347,6 +366,8 @@ export const rendered = (c: FightResult) => c.vainqueur !== null && c.exception 
  * - coupures (too_much_ops) : au budget d'opérations (`coupures`) et à l'horloge (`coupuresHorloge`, null si un résultat ne
  *   les distingue pas : `coupures` mêle alors les deux) ; tour d'IA le plus long et garde-fou d'horloge par tour ; erreurs
  *   des IA (hors coupures quand elles sont distinguées), échecs du moteur ;
+ * - combats non joués (budget de durée des tâches) ; marge de PV des combats rendus qui la portent : part de PV restants à
+ *   nous moins celle de l'adversaire, en points de pourcentage (médiane, min, max) ;
  * - même graine : jumeaux comparés (vainqueur, tours, empreinte des actions) ; verdict false dès qu'une paire diffère,
  *   null tant qu'une paire manque sans différence, true quand toutes les paires sont identiques.
  */
@@ -386,6 +407,7 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
   const distinct = all.length > 0 && all.every((c) => c.coupuresHorloge !== null);
   const clock = (c: FightResult) => (c.coupuresHorloge?.nous ?? 0) + (c.coupuresHorloge?.eux ?? 0);
   const turns = all.flatMap((c) => [c.tourMaxMs.nous, c.tourMaxMs.eux]).filter((x): x is number => x !== null);
+  const margins = ok.map(pvMargin).filter((x): x is number => x !== null);
   const guards = tasks.map((t) => t?.horlogeTourMs ?? null).filter((x): x is number => x !== null);
   return {
     attendus: TASKS * FIGHTS_PER_TASK,
@@ -406,6 +428,8 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
     horlogeTourMs: guards.length ? Math.min(...guards) : null,
     erreursIA: all.reduce((s, c) => s + c.erreurs.nous + c.erreurs.eux, 0),
     echecsMoteur: all.filter((c) => c.exception !== null).length,
+    nonJoues: tasks.reduce((s, t) => s + (t?.nonJoues ?? 0), 0),
+    margePv: { mediane: median(margins), min: margins.length ? Math.min(...margins) : null, max: margins.length ? Math.max(...margins) : null, n: margins.length },
     // « non » dès qu'une paire diffère (définitif) ; « oui » seulement quand toutes les paires sont comparées.
     memeGraine: { paires: pairs, comparees: compared, identiques: same, verdict: same < compared ? false : compared < pairs ? null : true },
   };
@@ -417,6 +441,7 @@ export const fightRows = (tasks: (TaskResult | null)[]) =>
     cle: c.cle, adversaire: c.adversaire, camp: c.camp, jumeau: c.jumeau, vainqueur: c.vainqueur, tours: c.tours, ms: c.ms,
     coupures: c.coupures.nous + c.coupures.eux,
     coupuresHorloge: c.coupuresHorloge === null ? null : c.coupuresHorloge.nous + c.coupuresHorloge.eux, exception: c.exception,
+    margePv: pvMargin(c),
   }));
 
 // ---------------------------------------------------------------------------------------------------------------------

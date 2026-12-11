@@ -13,7 +13,6 @@ import '../reglages/menu_compte.dart';
 import '../stats/stats.dart' show versionRapport;
 import 'comparaison.dart';
 import 'fight_tile.dart';
-import 'lecteur_combat_page.dart';
 import 'rejeu.dart';
 
 /// Lecture d'un combat en phrases simples, tirée des indicateurs (`fight/get`) et du rapport du journal de l'IA
@@ -361,6 +360,12 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
               : 'Analyse du combat · $label',
         ),
         actions: [
+          if (lecteurPossible(f))
+            IconButton(
+              tooltip: 'Voir le combat',
+              icon: const Icon(HqIcons.voirCombat),
+              onPressed: () => ouvrirLecteurCombat(context, f),
+            ),
           if (!widget.adversaire)
             TextButton.icon(
               icon: const Icon(HqIcons.reanalyser),
@@ -523,21 +528,6 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
         // Suites, de la plus légère (lecture) à celle qui consomme un défi du compte.
         const SizedBox(height: 16),
         Text('Aller plus loin', style: theme.textTheme.titleMedium),
-        if (f['status'] == 'done')
-          _suite(
-            context,
-            'Le combat rejoué par le lecteur officiel de Leek Wars, sans quitter HQ.',
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                icon: const Icon(HqIcons.voirCombat, size: 18),
-                label: const Text('Voir le combat'),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => LecteurCombatPage(f)),
-                ),
-              ),
-            ),
-          ),
         _suite(
           context,
           'Le combat sur le site, avec son rejeu graphique. Lecture seule.',

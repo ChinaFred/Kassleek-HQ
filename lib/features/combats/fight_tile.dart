@@ -9,6 +9,7 @@ import '../../core/pastilles.dart';
 import '../../core/theme.dart';
 import 'analyse_combat_page.dart';
 import 'indicateurs.dart';
+import 'lecteur_combat_page.dart';
 
 const _types = {0: 'solo', 1: 'fermier', 2: 'équipe', 3: 'battle royale'};
 
@@ -107,6 +108,12 @@ class FightTile extends StatelessWidget {
                     icon: const Icon(HqIcons.analyseCombat),
                     onPressed: () => ouvrirAnalyseCombat(context, f),
                   ),
+                if (lecteurPossible(f))
+                  IconButton(
+                    tooltip: 'Voir le combat',
+                    icon: const Icon(HqIcons.voirCombat),
+                    onPressed: () => ouvrirLecteurCombat(context, f),
+                  ),
                 if (done && f['id'] != null)
                   IconButton(
                     tooltip: 'Voir le combat sur Leek Wars',
@@ -132,6 +139,14 @@ void ouvrirAnalyseCombat(BuildContext context, Map f) =>
         ),
       ),
     );
+
+/// Le lecteur sait lire ce combat : terminé et identifié (`fightForPlayer` lit aussi les combats de test, `test: true`).
+bool lecteurPossible(Map f) => f['status'] == 'done' && f['id'] != null;
+
+/// Ouvre le combat dans le lecteur officiel, sans passer par l'analyse.
+void ouvrirLecteurCombat(BuildContext context, Map f) =>
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => LecteurCombatPage(f)));
 
 /// Ouvre la page du combat sur leekwars.com (navigateur ou onglet).
 Future<void> openFight(BuildContext context, Object id) async {

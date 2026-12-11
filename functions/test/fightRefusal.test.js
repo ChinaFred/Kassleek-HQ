@@ -26,7 +26,7 @@ test("combat en génération : refus passager, les autres arrêtent le lot", () 
   assert.strictEqual(stillGenerating(new Error("x")), false);
 });
 
-test("adversaire proposé puis refusé : un autre adversaire est tiré, pas pour les autres refus", () => {
+test("adversaire proposé puis refusé : nouvel essai, pas pour les autres refus", () => {
   assert.strictEqual(targetGone(new LwError(409, "error_fight_target_not_in_garden")), true);
   assert.strictEqual(targetGone(new LwError(409, "error_fight_not_enough_fights")), false);
 });

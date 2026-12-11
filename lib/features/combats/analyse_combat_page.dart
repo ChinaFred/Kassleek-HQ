@@ -393,6 +393,50 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
     );
   }
 
+  /// Profil du ou des adversaires au moment du combat (niveau, talent, caractéristiques, équipement) et leur talent total.
+  /// Vu de l'adversaire (combat de test), l'autre camp est le nôtre.
+  Widget _adversaires(BuildContext context) {
+    final theme = Theme.of(context);
+    final camp = ((widget.f[widget.adversaire ? 'us' : 'them'] as List?) ?? [])
+        .whereType<Map>()
+        .toList();
+    if (camp.isEmpty) return const SizedBox.shrink();
+    final total = talentTotal(camp);
+    final nous = talentTotal(
+      ((widget.f[widget.adversaire ? 'them' : 'us'] as List?) ?? [])
+          .whereType<Map>()
+          .toList(),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const TalentIcon(),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  [
+                    camp.length > 1 ? 'Adversaires' : 'Adversaire',
+                    if (total != null)
+                      'talent ${camp.length > 1 ? 'total ' : ''}$total',
+                    if (total != null && nous != null)
+                      'nous $nous (${nous >= total ? '+' : '−'}${(nous - total).abs()})',
+                  ].join(' · '),
+                  style: theme.textTheme.titleMedium,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (final x in camp) FicheCombattant(x),
+        ],
+      ),
+    );
+  }
+
   Widget _body(BuildContext context, IconData icon) {
     final theme = Theme.of(context);
     final lw = LwColors.of(context);
@@ -434,6 +478,7 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
             ),
           ),
         ),
+        _adversaires(context),
         if (_logsError != null)
           _Bloc(
             icon: Icons.info_outline,

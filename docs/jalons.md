@@ -584,7 +584,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 
 | # | Jalon | Critère de réussite vérifiable | Statut |
 |---|---|---|---|
-| M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de l'onglet Combats, en mode Test) joue 4 tâches × 10 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
+| M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de l'onglet Combats, entrée « Sensibilité ») joue 4 tâches × 10 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
 
 - Lanceur et script d'entrée joués hors Docker et dans l'image construite en session (base locale : même empreinte, autorité du
   proxy de la session ajoutée) ; appel réel à Cloud Run, IAM, adresses signées et Artifact Registry non vérifiés.

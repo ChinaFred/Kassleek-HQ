@@ -36,6 +36,9 @@ class _CombatsPageState extends State<CombatsPage> {
   /// Mode « Test » (combats contre les robots) plutôt que « Classés ».
   final _test = ValueNotifier<bool>(false);
 
+  /// Onglet « Sensibilité » : combats joués par le moteur officiel (sonde, puis campagnes ; ADR-005).
+  bool _sensibilite = false;
+
   /// farmerId -> potager (combats restants, fermier/équipe possibles, compositions) ou {'error': …}.
   final _garden = ValueNotifier<Map<int, Map>>({});
   Timer? _timer;
@@ -298,29 +301,38 @@ class _CombatsPageState extends State<CombatsPage> {
                       children: [
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: SegmentedButton<bool>(
+                          child: SegmentedButton<int>(
                             segments: const [
+                              ButtonSegment(value: 0, label: Text('Classés')),
+                              ButtonSegment(value: 1, label: Text('Test')),
                               ButtonSegment(
-                                value: false,
-                                label: Text('Classés'),
+                                value: 2,
+                                label: Text('Sensibilité'),
                               ),
-                              ButtonSegment(value: true, label: Text('Test')),
                             ],
-                            selected: {test},
-                            onSelectionChanged: (v) => _test.value = v.first,
+                            selected: {_sensibilite ? 2 : (test ? 1 : 0)},
+                            onSelectionChanged: (v) {
+                              setState(() => _sensibilite = v.first == 2);
+                              if (v.first != 2) _test.value = v.first == 1;
+                            },
                           ),
                         ),
                         const SizedBox(height: 12),
-                        if (test) const SondeMoteur(),
-                        for (final f in farmers.entries)
-                          _compte(
-                            f.key,
-                            f.value,
-                            leeks.where((l) => l['farmerId'] == f.key).toList(),
-                            test,
-                          ),
+                        if (_sensibilite) const SondeMoteur(),
+                        if (!_sensibilite)
+                          for (final f in farmers.entries)
+                            _compte(
+                              f.key,
+                              f.value,
+                              leeks
+                                  .where((l) => l['farmerId'] == f.key)
+                                  .toList(),
+                              test,
+                            ),
                         const SizedBox(height: 12),
-                        if (test)
+                        if (_sensibilite)
+                          const SizedBox.shrink()
+                        else if (test)
                           _seriesRecentes()
                         else ...[
                           Text(

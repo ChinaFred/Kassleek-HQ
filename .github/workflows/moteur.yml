@@ -107,7 +107,7 @@ jobs:
           # aucun rôle, aucune variable ni secret (l'entrée arrive par une adresse signée, posée à chaque exécution).
           out=$(gcloud run jobs deploy "$JOB" --image "$ref" --region "$REGION" \
             --service-account "$JOB_SA_NAME@$PROJECT_ID.iam.gserviceaccount.com" \
-            --cpu 2 --memory 4Gi --tasks 4 --parallelism 4 --max-retries 0 --task-timeout 3600s \
+            --cpu 2 --memory 4Gi --tasks 4 --parallelism 4 --max-retries 0 --task-timeout 3600s --clear-env-vars \
             --labels app=kassleek-hq,role=moteur "${P[@]}" 2>&1) \
             || fail "Création ou mise à jour du job $JOB refusée : rôles « Administrateur Cloud Run » et « Utilisateur du compte de service » (sur $JOB_SA_NAME) nécessaires au compte du workflow. $(tail -2 <<<"$out" | tr '\n' ' ')"
           echo "Job $JOB à jour : $ref"

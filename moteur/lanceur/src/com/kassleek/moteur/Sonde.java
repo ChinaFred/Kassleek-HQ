@@ -156,7 +156,7 @@ public final class Sonde {
 		public void tooMuchOperations(Entity entity) {
 			super.tooMuchOperations(entity);
 			if (PolyglotEntityAI.clockCuts() > horlogeVue) {
-				horlogeVue++;
+				horlogeVue = PolyglotEntityAI.clockCuts();
 				horloge[camp(entity)]++;
 			} else {
 				coupures[camp(entity)]++;

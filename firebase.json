@@ -123,6 +123,13 @@
             "functionId": "lwAsset",
             "region": "us-central1"
           }
+        },
+        {
+          "source": "/avatar/**",
+          "function": {
+            "functionId": "lwAsset",
+            "region": "us-central1"
+          }
         }
       ],
       "headers": [
@@ -155,6 +162,15 @@
         },
         {
           "source": "/sound/**",
+          "headers": [
+            {
+              "key": "Content-Security-Policy",
+              "value": "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            }
+          ]
+        },
+        {
+          "source": "/avatar/**",
           "headers": [
             {
               "key": "Content-Security-Policy",

@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_android/webview_flutter_android.dart';
 
 import 'lecteur_vue.dart';
 
@@ -40,7 +41,19 @@ class _VueLecteurState extends State<VueLecteur> {
   @override
   void initState() {
     super.initState();
-    _c = WebViewController()
+    _c = WebViewController();
+    // Android exige par défaut un geste de l'utilisateur dans la page avant tout son : le lecteur restait muet.
+    final android = _c.platform;
+    if (android is AndroidWebViewController) {
+      android
+          .setMediaPlaybackRequiresUserGesture(false)
+          .catchError(
+            (Object e) => debugPrint(
+              'Lecteur de combat : son automatique non réglé : $e',
+            ),
+          );
+    }
+    _c
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..addJavaScriptChannel(canalLecteur, onMessageReceived: _message)
       ..setNavigationDelegate(

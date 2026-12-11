@@ -2,7 +2,8 @@
 // Lancé par `npm test` (compile puis exécute avec node --test).
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { indicatorsOf, costOfCatalog, aggregate } = require("../lib/indicators.js");
+const { indicatorsOf, costOfCatalog, aggregate, lacksShields, withShields } = require("../lib/indicators.js");
+const { daysToMark } = require("../lib/statsDays.js");
 const fight = require("./fixtures/fight-55193168.json");
 
 const costOf = costOfCatalog(fight.catalog);
@@ -37,6 +38,29 @@ test("combat 55193168 : un coup entièrement absorbé par le bouclier absolu est
   assert.equal(zero.length, 12);
   const l = indicatorsOf(fight, ["Poireautecteur"], costOf).leeks[0];
   assert.deepEqual([l.hitsOut, l.enemyAbsShield, l.enemyRelShield], [142, 8.3, 4.6]);
+});
+
+test("indicateurs rangés avant les boucliers adverses : seuls ces champs complétés, aucun jour des statistiques marqué", () => {
+  const fresh = indicatorsOf(fight, ["Poireautecteur"], costOf);
+  const { hitsOut, hitsIn, enemyAbsShield, enemyRelShield, ...old } = fresh.leeks[0];
+  // Valeur rangée différente du recalcul : elle est gardée (seuls les quatre champs manquants sont pris dans le recalcul).
+  const stored = { ...fresh, leeks: [{ ...old, dmgOut: 1 }] };
+  assert.equal(lacksShields(stored), true);
+  const next = withShields(stored, fresh);
+  assert.equal(lacksShields(next), false);
+  assert.deepEqual(next, { ...stored, leeks: [{ ...old, dmgOut: 1, hitsOut, hitsIn, enemyAbsShield, enemyRelShield }] });
+  assert.deepEqual([next.leeks[0].hitsOut, next.leeks[0].enemyAbsShield, next.leeks[0].enemyRelShield], [142, 8.3, 4.6]);
+  // Détail non rangé : inconnus (null), plus à compléter.
+  const unknown = withShields(stored, null);
+  assert.deepEqual(unknown.leeks[0], { ...old, dmgOut: 1, hitsOut: null, hitsIn: null, enemyAbsShield: null, enemyRelShield: null });
+  assert.equal(lacksShields(unknown), false);
+  // Poireau déjà complet : inchangé.
+  assert.equal(withShields(next, null).leeks[0], next.leeks[0]);
+  assert.equal(lacksShields(fresh), false);
+  // Réécriture du combat : la vue utile aux statistiques ne change pas.
+  const doc = { id: 55193168, date: 1765400000, type: 0, context: 2, status: "done", ownerUid: "u", result: "win" };
+  assert.deepEqual(daysToMark({ ...doc, indicators: stored }, { ...doc, indicators: next }), []);
+  assert.deepEqual(daysToMark({ ...doc, indicators: stored }, { ...doc, indicators: unknown }), []);
 });
 
 test("coût inconnu : PT absents, usage gardé sous le template", () => {

@@ -56,13 +56,37 @@ export type LeekIndicators = {
    * Coups directs (dégâts et dégâts de vie, soumis aux boucliers) donnés par le poireau lui-même à un ennemi, et reçus d'un
    * ennemi ; boucliers absolu et relatif (%) moyens de la cible au moment de nos coups (null sans coup). Un coup entièrement
    * absorbé compte : le moteur émet alors une perte de 0 PV (relevé sur le combat 55193168, 12 coups sous 21 absolu). Absents des combats
-   * analysés avant leur ajout : la version du calcul n'a pas changé, ils se remplissent au fil des nouveaux combats.
+   * analysés avant leur ajout (la version du calcul n'a pas changé) : complétés par `withShields` quand `fillIndicators` les lit ;
+   * null : détail du combat non rangé, inconnus.
    */
-  hitsOut?: number;
-  hitsIn?: number;
+  hitsOut?: number | null;
+  hitsIn?: number | null;
   enemyAbsShield?: number | null;
   enemyRelShield?: number | null;
 };
+
+/** Indicateurs rangés avant l'ajout des coups et boucliers adverses : un de nos poireaux n'a pas `hitsOut`. */
+export const lacksShields = (ind: FightIndicators): boolean =>
+  Array.isArray(ind.leeks) && ind.leeks.some((l) => l.hitsOut === undefined);
+
+/**
+ * Indicateurs rangés `stored` complétés des seuls coups et boucliers adverses, pris dans `fresh` (recalcul sur le détail
+ * rangé ; null : détail non rangé, champs mis à null). Les autres champs restent ceux rangés : la vue utile aux statistiques
+ * (`relevantView`) ne change pas, aucun jour n'est à recalculer.
+ */
+export function withShields(stored: FightIndicators, fresh: FightIndicators | null): FightIndicators {
+  return {
+    ...stored,
+    leeks: stored.leeks.map((l) => {
+      if (l.hitsOut !== undefined) return l;
+      const f = fresh?.leeks.find((x) => x.name === l.name);
+      return {
+        ...l, hitsOut: f?.hitsOut ?? null, hitsIn: f?.hitsIn ?? null,
+        enemyAbsShield: f?.enemyAbsShield ?? null, enemyRelShield: f?.enemyRelShield ?? null,
+      };
+    }),
+  };
+}
 
 const ABS_SHIELDS = new Set([6, 37]);
 const REL_SHIELDS = new Set([5, 54]);

@@ -58,9 +58,9 @@ jobs:
             echo "::warning::$out sans lecteur.html ou gamedata.json : lecteur non déployé."
             exit 0
           fi
-          # /image et /sound sont relayés par lwAsset : un fichier statique au même chemin passerait devant le relais.
-          if [ -e "$out/image" ] || [ -e "$out/sound" ]; then
-            echo "::warning::$out contient image/ ou sound/ (servis par le relais) : lecteur non déployé."
+          # /image, /sound et /avatar sont relayés par lwAsset : un fichier statique au même chemin passerait devant le relais.
+          if [ -e "$out/image" ] || [ -e "$out/sound" ] || [ -e "$out/avatar" ]; then
+            echo "::warning::$out contient image/, sound/ ou avatar/ (servis par le relais) : lecteur non déployé."
             exit 0
           fi
           echo "Lecteur construit : $(du -sh "$out" | cut -f1)."
@@ -100,8 +100,8 @@ jobs:
           fail() { echo "::error::Artefact du lecteur refusé : $1. Lecteur non déployé."; exit 1; }
           links=$(find "$out" -type l | head -5)
           [ -z "$links" ] || fail "liens symboliques ($(tr '\n' ' ' <<<"$links"))"
-          # /image et /sound sont relayés par lwAsset : un fichier statique au même chemin passerait devant le relais.
-          [ ! -e "$out/image" ] && [ ! -e "$out/sound" ] || fail "dossier image/ ou sound/ présent"
+          # /image, /sound et /avatar sont relayés par lwAsset : un fichier statique au même chemin passerait devant le relais.
+          [ ! -e "$out/image" ] && [ ! -e "$out/sound" ] && [ ! -e "$out/avatar" ] || fail "dossier image/, sound/ ou avatar/ présent"
           [ -f "$out/lecteur.html" ] || fail "lecteur.html absent"
           size=$(du -sb "$out" | cut -f1)
           [ "$size" -le 80000000 ] || fail "taille $size octets (plafond 80 Mo)"

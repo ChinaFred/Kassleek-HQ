@@ -539,3 +539,24 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   facturé), aussi dans `refreshStats` ; clé et plafond Claude vérifiés avant les lectures, refus sans appel quand aucun total
   n'existe (reprise jamais commencée ou en cours), documents mal formés ignorés et signalés, version de 7 ou 40 caractères,
   reprise arrêtée sur un jour ni écrit ni marqué.
+
+## Restes connus : lecteur de combat et boucliers adverses (2026-12-11)
+
+- Lecteur en ligne « grille vide, pas d'icône » : le client ajoute `?0` à toute texture (`?2?0` aux chapeaux), et `lwAsset`
+  répondait 404 à toute chaîne de requête depuis le 10 décembre. Un chemin accepté suivi d'un à trois nombres (`?N`) est
+  désormais redirigé (301 en cache) vers le chemin nu, sans appel à Leek Wars ; toute autre chaîne reste en 404. Vérifié en
+  local (lecteur construit, en-têtes de `firebase.json`, relais compilé, combat 55667928 dans Chromium) : combat dessiné et joué,
+  aucune image en 404, sons en 200 ; avec l'ancien relais, même essai : grille vide et 58 réponses 404.
+- Avatars dans le lecteur : le client les demande en `/avatar/<id>.png?<avatar_changed>`, chemin que le site du lecteur ne
+  relayait pas. `/avatar/**` est réécrit vers `lwAsset` avec la même CSP fermée ; seul `/avatar/<id>.png` est relayé, en PNG
+  seul (fichiers envoyés par des joueurs : pas de SVG), le compteur est ôté par la redirection, cache d'un jour.
+  Aucun changement de la surcouche.
+- Son sur Android : la WebView du lecteur n'exige plus de geste pour jouer un son (`setMediaPlaybackRequiresUserGesture(false)`,
+  `webview_flutter_android` passé de dépendance transitive à directe, même version). Web inchangé (`allow="autoplay"`).
+- Journaux d'IA dans le lecteur : non faits, choix motivé dans l'ADR-004 (connexion simulée dans le code tiers, donnée privée,
+  l'« Analyse du combat » les lit déjà).
+- Boucliers adverses des combats passés (`hitsOut`, `hitsIn`, `enemyAbsShield`, `enemyRelShield`) : `INDICATORS_VERSION` reste
+  à 1. `fillIndicators` (analyse, revue, recommandations : les seuls lecteurs de ces champs) complète les indicateurs rangés qui
+  ne les ont pas depuis le détail rangé (`fightRaw`), sans appel à Leek Wars, et ne réécrit que ces champs (`withShields`) :
+  la vue des statistiques ne change pas, aucun jour n'est marqué. Détail non rangé : champs à null (inconnus). Au plus les 50
+  combats d'un appel, une fois par combat : ni rafale, ni planificateur.

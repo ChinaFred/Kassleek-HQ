@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { assetPath, assetRefusal } = require("../lib/images.js");
+const { assetPath, assetRefusal, assetRedirect } = require("../lib/images.js");
 
 test("relais du lecteur : chemins réellement demandés par le lecteur acceptés", () => {
   for (const p of [
@@ -21,6 +21,43 @@ test("relais du lecteur : chemins réellement demandés par le lecteur acceptés
   });
 });
 
+test("relais du lecteur : avatar (`/avatar/<id>.png`) relayé en PNG", () => {
+  assert.deepStrictEqual(assetPath("/avatar/12345.png"), { upstream: "https://leekwars.com/avatar/12345.png", ext: "png" });
+  assert.strictEqual(assetPath("/avatar/12345.png?1702291234"), null);
+});
+
+test("relais du lecteur : suffixes de version du client redirigés vers le chemin nu, toute autre chaîne refusée", () => {
+  // Envoyés par le client épinglé : `?0` de toute texture, `?2` des chapeaux (`?2?0` en texture), compteur des avatars.
+  for (const [url, to] of [
+    ["/image/map/desert.png?0", "/image/map/desert.png"],
+    ["/image/leek/svg/leek_4_front_green.svg?0", "/image/leek/svg/leek_4_front_green.svg"],
+    ["/image/hat/christmas_hat.png?2?0", "/image/hat/christmas_hat.png"],
+    ["/image/flag/fr.png?2", "/image/flag/fr.png"],
+    ["/avatar/12345.png?1702291234", "/avatar/12345.png"],
+    ["/sound/move.mp3?0", "/sound/move.mp3"],
+  ]) {
+    assert.strictEqual(assetRedirect(url), to, url);
+  }
+  for (const url of [
+    "/image/map/desert.png", // pas de suffixe : relayé, pas redirigé
+    "/image/map/desert.png?",
+    "/image/map/desert.png??",
+    "/image/map/desert.png?v=1",
+    "/image/map/desert.png?0&x=1",
+    "/image/map/desert.png?0#x",
+    "/image/map/desert.png?0?0?0?0",
+    "/image/map/desert.png?" + "1".repeat(13),
+    "/image/map/desert.png?redirect=https://evil.com",
+    "/image/x.html?0", // chemin refusé : pas de redirection
+    "/image/../api/x.png?0",
+    "/avatar/123.svg?1",
+    "/sound/x.png?0",
+    "//evil.com/image/x.png?0",
+  ]) {
+    assert.strictEqual(assetRedirect(url), null, url);
+  }
+});
+
 test("relais du lecteur : traversée, hôte, extension et dossier hors liste refusés", () => {
   for (const p of [
     "/image/../api/farmer/get.png",
@@ -38,8 +75,23 @@ test("relais du lecteur : traversée, hôte, extension et dossier hors liste ref
     "/image/x.mp3", // un son sous /image
     "/sound/x.png", // une image sous /sound
     "/sound/x.svg",
-    "/avatar/123.png",
     "/fonts/roboto-latin.woff2",
+    // Avatars : PNG seul, identifiant et compteur numériques, rien d'autre en chaîne de requête.
+    "/avatar/123.svg",
+    "/avatar/123.gif",
+    "/avatar/123.PNG",
+    "/avatar/0.png",
+    "/avatar/012.png",
+    "/avatar/abc.png",
+    "/avatar/1/2.png",
+    "/avatar/../image/x.png",
+    "/avatar/123.png?",
+    "/avatar/123.png?v=1",
+    "/avatar/123.png?1&x=2",
+    "/avatar/123.png?1#x",
+    "/avatar/123.png?" + "1".repeat(13),
+    "/avatar/12345678901.png",
+    "/emblem/12.png",
     "/lwimg/weapon/x.png",
     "image/x.png",
     "/image/x.png?v=1",
@@ -76,7 +128,7 @@ test("relais du lecteur : type et contenu vérifiés contre l'extension, taille 
   assert.match(assetRefusal("exe", "image/png", png), /extension refusée/);
 });
 
-test("relais du lecteur : une chaîne de requête donne 404 no-store, sans appel à Leek Wars", async () => {
+test("relais du lecteur : suffixe de version redirigé (301 en cache), autre chaîne en 404 no-store, sans appel à Leek Wars", async () => {
   const { lwAsset } = require("../lib/images.js");
   const realFetch = global.fetch;
   let fetched = 0;
@@ -84,23 +136,39 @@ test("relais du lecteur : une chaîne de requête donne 404 no-store, sans appel
     fetched++;
     throw new Error("réseau interdit en test");
   };
+  const call = async (url) => {
+    const r = { headers: {}, status: 200, location: null };
+    const res = {
+      set(k, v) { r.headers[k.toLowerCase()] = v; return this; },
+      setHeader(k, v) { r.headers[k.toLowerCase()] = v; return this; },
+      getHeader(k) { return r.headers[k.toLowerCase()]; },
+      status(s) { r.status = s; return this; },
+      redirect(s, to) { r.status = s; r.location = to; return this; },
+      send() { return this; },
+      end() { return this; },
+    };
+    // Comme Express : `path` sans la chaîne de requête, `originalUrl` avec.
+    await lwAsset({ method: "GET", path: url.split("?")[0], originalUrl: url, url, headers: {} }, res);
+    return r;
+  };
   try {
-    for (const url of ["/image/weapon/b_laser.png?v=1", "/sound/move.mp3?", "/image/x.png?redirect=https://evil.com"]) {
-      const headers = {};
-      let status = 200;
-      const res = {
-        set(k, v) { headers[k.toLowerCase()] = v; return this; },
-        setHeader(k, v) { headers[k.toLowerCase()] = v; return this; },
-        getHeader(k) { return headers[k.toLowerCase()]; },
-        status(s) { status = s; return this; },
-        send() { return this; },
-        end() { return this; },
-      };
-      // Comme Express : `path` sans la chaîne de requête, `originalUrl` avec.
-      const req = { method: "GET", path: url.split("?")[0], originalUrl: url, url, headers: {} };
-      await lwAsset(req, res);
-      assert.strictEqual(status, 404, url);
-      assert.strictEqual(headers["cache-control"], "no-store", url);
+    for (const url of [
+      "/image/weapon/b_laser.png?v=1",
+      "/sound/move.mp3?",
+      "/image/x.png?redirect=https://evil.com",
+      "/avatar/12.png?redirect=https://evil.com",
+      "/image/x.png?0&y",
+    ]) {
+      const r = await call(url);
+      assert.strictEqual(r.status, 404, url);
+      assert.strictEqual(r.headers["cache-control"], "no-store", url);
+    }
+    for (const [url, to] of [["/image/map/desert.png?0", "/image/map/desert.png"], ["/image/hat/x.png?2?0", "/image/hat/x.png"], ["/avatar/12.png?99", "/avatar/12.png"]]) {
+      const r = await call(url);
+      assert.strictEqual(r.status, 301, url);
+      assert.strictEqual(r.location, to, url);
+      assert.match(r.headers["cache-control"], /^public, max-age=\d+/, url);
+      assert.strictEqual(r.headers["x-content-type-options"], "nosniff", url);
     }
     assert.strictEqual(fetched, 0);
   } finally {

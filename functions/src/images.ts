@@ -53,18 +53,46 @@ const ASSETS: Record<string, { type: string; accept: string[]; magic: (b: Buffer
  * Chemin accepté par le relais du lecteur : `/image/…` ou `/sound/…`, au plus quatre dossiers, segments faits de lettres,
  * chiffres, `_` et `-` (ni point, ni `..`, ni `/` en tête de segment, ni hôte), une extension de la liste fermée.
  * Les corps de poireaux (`/image/leek/svg/leek_11_front_green_angry.svg`) sont générés par Leek Wars : même forme.
- * Pas de chaîne de requête (même vide, `?` seul) : le lecteur n'en envoie pas ; le relais reçoit l'URL complète et la refuse.
+ * Pas de chaîne de requête : le relais reçoit l'URL complète. Le client en ajoute pourtant à ses images (`VERSION_QUERY`) :
+ * elles sont redirigées vers le même chemin sans elle (`assetRedirect`), jamais relayées telles quelles.
  */
 const ASSET_PATH = /^\/(image|sound)\/((?:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/){0,4}[A-Za-z0-9_][A-Za-z0-9_-]{0,127})\.([a-z0-9]{2,4})$/;
 
+/**
+ * Avatar d'éleveur, `/avatar/<id de l'éleveur>.png` (le client y ajoute `?<avatar_changed>`, redirigé comme les images).
+ * Fichier envoyé par un joueur : seul un PNG est relayé (type forcé, signature vérifiée, CSP `sandbox`), jamais un SVG.
+ */
+const AVATAR_PATH = /^\/avatar\/([1-9][0-9]{0,9})\.png$/;
+
+/**
+ * Suffixes de version que le client officiel ajoute aux images (commit épinglé) : `?0` à toute texture du jeu
+ * (`Texture`, `player/game/texture.ts`), `?2` aux chapeaux et drapeaux, donc `?2?0` pour un chapeau, et `?<avatar_changed>`
+ * aux avatars. Un à trois nombres de 12 chiffres au plus, rien d'autre.
+ */
+const VERSION_QUERY = /^(?:\?[0-9]{1,12}){1,3}$/;
+
 /** Chemin de Leek Wars et extension pour un chemin demandé au relais, ou null s'il est refusé. */
 export function assetPath(path: string): { upstream: string; ext: string } | null {
+  const avatar = AVATAR_PATH.exec(path);
+  if (avatar) return { upstream: `https://leekwars.com/avatar/${avatar[1]}.png`, ext: "png" };
   const m = ASSET_PATH.exec(path);
   if (!m || !ASSETS[m[3]]) return null;
   // Les sons ne sont jamais des images et inversement.
   const sound = m[3] === "mp3" || m[3] === "ogg" || m[3] === "wav";
   if (sound !== (m[1] === "sound")) return null;
   return { upstream: `https://leekwars.com/${m[1]}/${m[2]}.${m[3]}`, ext: m[3] };
+}
+
+/**
+ * Chemin vers lequel rediriger une URL faite d'un chemin accepté et d'un suffixe de version (`VERSION_QUERY`), ou null.
+ * La redirection ne fait aucun appel à Leek Wars et se garde en cache : faire varier le suffixe ne contourne pas le cache
+ * du fichier, qui n'existe que sous son chemin nu.
+ */
+export function assetRedirect(url: string): string | null {
+  const q = url.indexOf("?");
+  if (q < 0) return null;
+  const path = url.slice(0, q);
+  return VERSION_QUERY.test(url.slice(q)) && assetPath(path) ? path : null;
 }
 
 /**
@@ -86,8 +114,8 @@ export function assetRefusal(ext: string, contentType: string, body: Buffer): st
 export const assetMax = (ext: string): number => ASSETS[ext]?.max ?? 0;
 
 /**
- * Relais des images et des sons de leekwars.com pour le lecteur de combat, servi par le site Hosting du lecteur sous
- * `/image/**` et `/sound/**` (le lecteur les charge par des chemins absolus sur sa propre origine, et Leek Wars n'envoie pas
+ * Relais des images, des avatars et des sons de leekwars.com pour le lecteur de combat, servi par le site Hosting du lecteur
+ * sous `/image/**`, `/avatar/**` et `/sound/**` (le lecteur les charge par des chemins absolus sur sa propre origine, et Leek Wars n'envoie pas
  * d'en-tête CORS). Relais accepté par l'auteur du jeu (ADR-004). Le CDN de Hosting garde chaque fichier un mois : la fonction
  * n'est appelée qu'au premier affichage. Fichiers publics, aucune donnée d'utilisateur : pas de contrôle d'accès.
  * Le type envoyé est celui de l'extension, jamais celui de Leek Wars ; `nosniff` et une CSP fermée empêchent un fichier
@@ -97,7 +125,13 @@ export const lwAsset = onRequest(
   { invoker: "public", maxInstances: 4, concurrency: 40, cpu: 1, memory: "512MiB", timeoutSeconds: 30 },
   async (req, res) => {
     res.set("X-Content-Type-Options", "nosniff");
-    // URL complète (`originalUrl`, chaîne de requête comprise) : `?…` y est refusé, `req.path` l'aurait ôté.
+    // URL complète (`originalUrl`, chaîne de requête comprise) : `req.path` l'aurait ôtée. Suffixe de version du client :
+    // redirection permanente vers le chemin nu, gardée en cache, sans appel à Leek Wars. Toute autre chaîne : 404.
+    const to = req.method === "GET" ? assetRedirect(req.originalUrl) : null;
+    if (to) {
+      res.set("Cache-Control", "public, max-age=604800, s-maxage=2592000").redirect(301, to);
+      return;
+    }
     const a = req.method === "GET" ? assetPath(req.originalUrl) : null;
     if (!a) {
       res.set("Cache-Control", "no-store").status(404).send("Not found");
@@ -123,7 +157,8 @@ export const lwAsset = onRequest(
       }
       res.set("Content-Type", ASSETS[a.ext].type)
         .set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
-        .set("Cache-Control", "public, max-age=604800, s-maxage=2592000")
+        // Avatar : un jour seulement, il change sous le même chemin (le compteur du client est ôté par la redirection).
+        .set("Cache-Control", a.upstream.includes("/avatar/") ? "public, max-age=86400, s-maxage=86400" : "public, max-age=604800, s-maxage=2592000")
         .send(body);
     } catch (e) {
       console.error("Relais du lecteur échoué", a.upstream, e);

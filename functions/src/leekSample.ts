@@ -38,7 +38,8 @@ type SampleFight = { them?: any[]; indicators?: FightIndicators | null };
 /**
  * Adversaires rencontrés : médianes des PV au début du combat, du niveau et du talent de chaque poireau adverse (invocations
  * exclues) ; boucliers absolu et relatif de la cible au moment de nos coups, médiane des moyennes par combat (combats analysés
- * depuis l'ajout de cette mesure seulement : `n` le dit).
+ * depuis l'ajout de cette mesure, ou complétés depuis leur détail rangé par `fillIndicators` ; sans détail rangé, inconnus :
+ * `n` le dit).
  */
 export function opponentProfile(fights: SampleFight[], name: string) {
   const them = fights.flatMap((f) => (Array.isArray(f.them) ? f.them : []));

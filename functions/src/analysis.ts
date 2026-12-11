@@ -8,11 +8,13 @@ import { frenchTexts, syncCatalog } from "./sync";
 import { ACCOUNTS_KEY } from "./crypto";
 import { lwAuth, LwError } from "./session";
 import { fightReport, isReportSummary, RawFightLogs, REPORT_VERSION, reportSummary } from "./fightReport";
-import { loadRaw, saveFightRaw, saveLogsRaw } from "./rawStore";
+import { loadRaw, loadRawFight, saveFightRaw, saveLogsRaw } from "./rawStore";
 import { catchUpAccount } from "./archive";
 import { FIGHT_KINDS, FightKind, selectFights, versionKey } from "./fightSet";
 import { BatchStop, BUDGET_MS, DAILY_FIGHTS, LeekWarsGate, LOGS_NOT_READY_S, logsGoneFor, parseFightIds, reportState, reservation } from "./reportBatch";
-import { aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION } from "./indicators";
+import {
+  aggregate, costOfCatalog, CostOf, FightIndicators, indicatorsOf, INDICATORS_VERSION, lacksShields, withShields,
+} from "./indicators";
 
 /** Plafond de combats analysés par appel (et donc de `fight/get` de rattrapage). */
 const MAX_FIGHTS = 50;
@@ -98,7 +100,31 @@ export const storedIndicators = (d: FirebaseFirestore.DocumentSnapshot): FightIn
 export const kindParam = (v: unknown): FightKind | undefined => (FIGHT_KINDS.includes(v as FightKind) ? (v as FightKind) : undefined);
 
 /**
- * Indicateurs des combats `docs` d'un poireau : ceux rangés, sinon calculés sur le détail rangé (`fightRaw`), ou lu sur
+ * Indicateurs rangés avant l'ajout des coups et boucliers adverses (`lacksShields`) : ces seuls champs complétés depuis le
+ * détail rangé (`fightRaw`), jamais depuis Leek Wars, puis réécrits dans le combat (`withShields` : les autres champs ne
+ * bougent pas, aucun jour des statistiques n'est marqué). Détail non rangé : champs à null, écrits pour ne pas relire
+ * `fightRaw` à chaque appel. Recalcul en échec (journalisé par `safeIndicators`) ou écriture refusée : indicateurs rangés
+ * rendus tels quels, nouvel essai au prochain appel. Au plus les 50 combats d'un appel : pas de rafale, pas de planificateur.
+ */
+async function completeShields(
+  d: FirebaseFirestore.QueryDocumentSnapshot, ind: FightIndicators, name: string, costOf: () => Promise<CostOf>,
+): Promise<FightIndicators> {
+  try {
+    const raw = await loadRawFight(Number(d.id));
+    const fresh = raw ? safeIndicators(raw, d.get("usNames") ?? [name], await costOf()) : null;
+    if (raw && !fresh) return ind;
+    const next = withShields(ind, fresh);
+    await d.ref.update({ indicators: next });
+    return next;
+  } catch (e: any) {
+    console.error(`Combat ${d.id} : boucliers adverses non complétés`, e?.message ?? e);
+    return ind;
+  }
+}
+
+/**
+ * Indicateurs des combats `docs` d'un poireau : ceux rangés (complétés des boucliers adverses s'ils datent d'avant :
+ * `completeShields`), sinon calculés sur le détail rangé (`fightRaw`), ou lu sur
  * Leek Wars avec la session du compte du combat (séquentiel, espacé par `lwAuth`), puis écrits dans le combat. Un échec est
  * noté (`indicatorsFailedAt`) et pas retenté avant RETRY_MS. Lu par l'analyse, la revue et les recommandations (`leekSample.ts`).
  */
@@ -111,7 +137,9 @@ export async function fillIndicators(uid: string, docs: FirebaseFirestore.QueryD
     let ind = storedIndicators(d);
     // Échec récent noté : pas de nouvel appel à leekwars.com avant RETRY_MS (évite de relire en boucle un combat purgé).
     const failedAt: number = d.get("indicatorsFailedAt")?.toMillis?.() ?? 0;
-    if (!ind && Date.now() - failedAt < RETRY_MS) {
+    if (ind && lacksShields(ind)) {
+      ind = await completeShields(d, ind, name, async () => (costOf ??= await loadCostOf()));
+    } else if (!ind && Date.now() - failedAt < RETRY_MS) {
       failed++;
     } else if (!ind) {
       try {

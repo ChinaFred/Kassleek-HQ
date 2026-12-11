@@ -29,7 +29,8 @@ lecteur/build.sh
 
 Il faut git, node, npm, curl et le réseau vers github.com, le registre npm et leekwars.com. Sortie : `lecteur/dist-lecteur/`
 (`lecteur.html`, `assets/`, `fonts/`, `gamedata.json`, `LICENSE.txt`), à servir à la racine d'un site : le lecteur charge ses
-images et ses sons par `/image/…` et `/sound/…`, que le site relaie depuis leekwars.com (fonction `lwAsset` de HQ).
+images, les avatars des éleveurs et ses sons par `/image/…`, `/avatar/…` et `/sound/…`, que le site relaie depuis
+leekwars.com (fonction `lwAsset` de HQ).
 Le workflow « Déploiement Firebase » le construit dans un job sans secret ; un échec n'empêche pas le déploiement de l'app.
 
 ## Protocole
@@ -39,7 +40,8 @@ Le workflow « Déploiement Firebase » le construit dans un job sans secret ; u
 n'écoute rien et affiche un message. La page annonce `{type: 'kassleek:ready'}` à la page parente, à cette seule origine
 (jamais `*`) ; sans page parente (WebView Android), elle appelle le canal `KassleekHQ.postMessage('kassleek:ready')`.
 Elle attend ensuite `{type: 'kassleek:fight', fight}` venant de l'origine `?origin=`, où `fight` est la réponse de l'API
-`fight/get` de Leek Wars.
+`fight/get` de Leek Wars, sans journal d'IA (le lecteur n'affiche donc pas la console des journaux ; choix expliqué dans
+l'ADR-004).
 
 ## Licence et crédits
 

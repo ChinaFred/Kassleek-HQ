@@ -281,7 +281,8 @@ class _AccountTile extends StatelessWidget {
                         message: 'Habs du compte',
                         child: Pastille(
                           '${_milliers((account['habs'] as num).toInt())} habs',
-                          color: LwColors.of(context).gold,
+                          // Bleu : distinct de l'or du capital et du gris du talent.
+                          color: LwColors.of(context).link,
                         ),
                       ),
                   ],

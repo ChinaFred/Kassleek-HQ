@@ -163,3 +163,11 @@ Rien tant que le commit épinglé ne bouge pas. Le déplacer peut changer les ta
 Le correctif de l'horloge doit être refait sur le nouveau commit (le build le refuse sinon) : relire alors toutes les
 échéances de temps réel du générateur (`nanoTime`, `currentTimeMillis`, `scheduleDeadline`), une nouvelle pouvant s'ajouter
 sans casser le build ; la sonde la montrerait en coupures à l'horloge.
+
+## Contrôle de la campagne (M2, 2026-12-12)
+
+`runEngineProbe({leekId, mode: "controle"})` réutilise toute la sonde (verrou, plafond du jour, tâches, suivi) avec un autre
+plan : le profil en ligne contre son miroir et contre `Test_Soigneur`, puis une variante de profil rejouée aux mêmes graines.
+La variante est une copie du livre générée par la Function (`variantSource`) : seul un poids déjà déclaré dans
+`new LeekProfile({...})` change, vers un niveau nommé de `WeightLevels.ts` du même commit ; aucun texte venu de l'appelant
+n'entre dans le code joué. L'appelant ne choisit que le poireau et le mode.

@@ -39,15 +39,24 @@ class _SondeState extends State<_Sonde> {
   // Sans orderBy : aucun index composite (filtre ownerUid seul), la plus récente est choisie ici.
   late final _sondes = mine('engineProbes').snapshots();
 
-  Future<void> _lancer(int leekId, String nom) async {
+  Future<void> _lancer(int leekId, String nom, {bool controle = false}) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Lancer la sonde du moteur ?'),
+        title: Text(
+          controle
+              ? 'Lancer le contrôle de la campagne ?'
+              : 'Lancer la sonde du moteur ?',
+        ),
         content: Text(
-          '40 combats de $nom (en miroir et contre Test_Offensif et Test_Tank) au commit en ligne, joués par le moteur '
-          'officiel sur Google Cloud : 8 tâches de 5 combats, 2 vCPU et 8 Gio chacune, 60 min au plus. '
-          'Facturé sur le projet Google (moins de 1 \$ par sonde). Une seule sonde à la fois, 5 par jour.',
+          controle
+              ? '40 combats de $nom au commit en ligne : 32 avec son profil actuel (16 contre son miroir, 16 contre '
+                    'Test_Soigneur), puis 8 avec un profil plus offensif (attaque et avance au niveau au-dessus) '
+                    'rejoués contre Test_Soigneur aux mêmes graines. Même coût et mêmes plafonds qu\'une sonde '
+                    '(moins de 1 \$, une à la fois, 5 par jour).'
+              : '40 combats de $nom (en miroir et contre Test_Offensif et Test_Tank) au commit en ligne, joués par le moteur '
+                    'officiel sur Google Cloud : 8 tâches de 5 combats, 2 vCPU et 8 Gio chacune, 60 min au plus. '
+                    'Facturé sur le projet Google (moins de 1 \$ par sonde). Une seule sonde à la fois, 5 par jour.',
         ),
         actions: [
           TextButton(
@@ -68,6 +77,7 @@ class _SondeState extends State<_Sonde> {
       // La Function lit le dépôt d'IA et prépare l'entrée avant de lancer le job : jusqu'à quelques minutes.
       await callServer('runEngineProbe', {
         'leekId': leekId,
+        if (controle) 'mode': 'controle',
       }, const Duration(minutes: 5));
     } on ServerException catch (e) {
       _erreur.value = e.texte;
@@ -147,6 +157,18 @@ class _SondeState extends State<_Sonde> {
                           busy
                               ? 'Préparation…'
                               : 'Lancer la sonde (40 combats)',
+                        ),
+                      ),
+                    ),
+                    ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => OutlinedButton.icon(
+                        onPressed: busy || !noms.containsKey(id)
+                            ? null
+                            : () => _lancer(id, noms[id]!, controle: true),
+                        icon: const Icon(Icons.tune),
+                        label: const Text(
+                          'Contrôle de la campagne (40 combats)',
                         ),
                       ),
                     ),
@@ -231,12 +253,17 @@ class _Resultat extends StatelessWidget {
     // Sondes d'avant le correctif de l'horloge (ADR-005) : coupures non distinguées, erreurs coupures comprises.
     final horloge = m['coupuresHorloge'] as num?;
     final garde = m['horlogeTourMs'] as num?;
+    final controle = s['mode'] == 'controle';
+    final c = s['controle'] as Map? ?? const {};
     final nonJoues = m['nonJoues'] as num? ?? 0;
     final marge = m['margePv'] as Map? ?? const {};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Dernière sonde', style: theme.textTheme.titleMedium),
+        Text(
+          controle ? 'Dernier contrôle de la campagne' : 'Dernière sonde',
+          style: theme.textTheme.titleMedium,
+        ),
         Text(entete, style: theme.textTheme.bodySmall),
         const SizedBox(height: 4),
         Text(
@@ -351,21 +378,78 @@ class _Resultat extends StatelessWidget {
                 : 'Erreurs des IA (hors coupures) · échecs du moteur',
             '${m['erreursIA'] ?? 0} · ${m['echecsMoteur'] ?? 0}',
           ),
-          _ligne(
-            context,
-            'Même graine deux fois → même résultat',
-            switch (graine['verdict']) {
-              true =>
-                'oui (${graine['identiques']} paire(s) sur ${graine['paires']})',
-              false =>
-                'non (${graine['identiques']} identique(s) sur ${graine['comparees']} comparée(s))',
-              _ =>
-                'pas encore comparé (${graine['comparees'] ?? 0} paire(s) sur ${graine['paires'] ?? 2})',
-            },
-          ),
+          if (!controle)
+            _ligne(
+              context,
+              'Même graine deux fois → même résultat',
+              switch (graine['verdict']) {
+                true =>
+                  'oui (${graine['identiques']} paire(s) sur ${graine['paires']})',
+                false =>
+                  'non (${graine['identiques']} identique(s) sur ${graine['comparees']} comparée(s))',
+                _ =>
+                  'pas encore comparé (${graine['comparees'] ?? 0} paire(s) sur ${graine['paires'] ?? 2})',
+              },
+            ),
         ],
+        if (controle && c.isNotEmpty) ..._controle(context, c),
       ],
     );
+  }
+
+  /// Contrôle de la campagne : profil actuel contre le miroir et le soigneur, variante contre le soigneur, paires.
+  List<Widget> _controle(BuildContext context, Map c) {
+    final g = c['groupes'] as Map? ?? const {};
+    final mi = c['miroir'] as Map? ?? const {};
+    final p = c['paires'] as Map? ?? const {};
+    final v = s['variante'] as Map? ?? const {};
+    final poids = (v['poids'] as Map? ?? const {}).entries
+        .map(
+          (e) =>
+              '${e.key} ${(v['temoin'] as Map?)?[e.key] ?? '?'} → ${e.value}',
+        )
+        .join(', ');
+    String groupe(Object? x) {
+      final e = x is Map ? x : const {};
+      final marge = e['margeMediane'], tours = e['toursMedians'];
+      return '${e['victoires'] ?? 0} V · ${e['defaites'] ?? 0} D · ${e['nuls'] ?? 0} N'
+          '${marge is num ? ' · marge ${_pts(marge)}' : ''}'
+          '${tours is num ? ' · ${tours.round()} tours' : ''}';
+    }
+
+    return [
+      const SizedBox(height: 12),
+      Text('Profils', style: Theme.of(context).textTheme.titleSmall),
+      _ligne(
+        context,
+        'Profil actuel contre son miroir',
+        groupe(g['temoinMiroir']),
+      ),
+      _ligne(
+        context,
+        'Camp qui joue en premier, en miroir (bruit de fond)',
+        '${mi['camp1'] ?? 0} victoire(s) sur ${mi['decides'] ?? 0} combat(s) décidé(s)',
+      ),
+      _ligne(
+        context,
+        'Profil actuel contre Test_Soigneur',
+        groupe(g['temoinSoigneur']),
+      ),
+      _ligne(
+        context,
+        'Plus offensif contre Test_Soigneur${poids.isEmpty ? '' : ' ($poids)'}',
+        groupe(g['varianteSoigneur']),
+      ),
+      _ligne(
+        context,
+        'Plus offensif, mêmes graines que le profil actuel',
+        (p['comparees'] ?? 0) == 0
+            ? 'pas encore comparé'
+            : '${p['differents']} combat(s) différent(s) sur ${p['comparees']} · marge meilleure '
+                  '${p['meilleures']}, moins bonne ${p['moinsBonnes']}, égale ${p['egales']}'
+                  '${p['ecartMoyen'] is num ? ' · écart moyen ${_pts(p['ecartMoyen'] as num)}' : ''}',
+      ),
+    ];
   }
 
   static Widget _ligne(

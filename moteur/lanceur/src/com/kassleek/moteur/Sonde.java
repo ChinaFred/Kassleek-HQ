@@ -21,6 +21,7 @@ import java.util.zip.GZIPInputStream;
 import com.leekwars.generator.Generator;
 import com.leekwars.generator.leek.RegisterManager;
 import com.leekwars.generator.outcome.Outcome;
+import com.leekwars.generator.polyglot.PolyglotEntityAI;
 import com.leekwars.generator.polyglot.TypeScriptTranspiler;
 import com.leekwars.generator.scenario.Scenario;
 import com.leekwars.generator.state.Entity;
@@ -73,6 +74,8 @@ public final class Sonde {
 		sortie.putNull("erreur");
 		sortie.put("debutTacheMs", debutTache);
 		sortie.put("vcpu", Runtime.getRuntime().availableProcessors());
+		// Garde-fou d'horloge par tour posé par entree.sh (défaut du moteur : 5 s), affiché par la carte.
+		sortie.put("horlogeTourMs", parseLong(System.getenv("POLYGLOT_TURN_WALL_CLOCK_MS"), 5_000));
 		ArrayNode combats = sortie.putArray("combats");
 		String adresseSortie = null;
 		int code = 0;
@@ -131,10 +134,19 @@ public final class Sonde {
 		System.exit(code);
 	}
 
-	/** Statistiques du combat comptées par camp (0 ou 1) : coupures au temps (too_much_ops), erreurs de l'IA. */
+	/**
+	 * Statistiques du combat comptées par camp (0 ou 1). Le moteur rapporte sous la même erreur (too_much_ops) le budget
+	 * d'opérations dépassé et les coupures dues au temps (chien de garde, attente, calcul natif) : le correctif du générateur
+	 * (`moteur/generateur-horloge.patch`) compte ces dernières dans `PolyglotEntityAI.clockCuts()` juste avant de lever
+	 * l'erreur, sur le fil du combat. Les combats d'une tâche se jouent l'un après l'autre : un compteur qui a avancé depuis
+	 * la coupure précédente désigne une coupure à l'horloge. Le moteur compte aussi chaque coupure en erreur.
+	 */
 	static final class Compteurs extends LocalTrophyManager {
 		final int[] coupures = new int[2];
+		final int[] horloge = new int[2];
 		final int[] erreurs = new int[2];
+		final long[] tourMaxNs = new long[2];
+		private long horlogeVue = PolyglotEntityAI.clockCuts();
 
 		private static int camp(Entity e) {
 			return e != null && e.getTeam() == 1 ? 1 : 0;
@@ -143,7 +155,20 @@ public final class Sonde {
 		@Override
 		public void tooMuchOperations(Entity entity) {
 			super.tooMuchOperations(entity);
-			coupures[camp(entity)]++;
+			if (PolyglotEntityAI.clockCuts() > horlogeVue) {
+				horlogeVue++;
+				horloge[camp(entity)]++;
+			} else {
+				coupures[camp(entity)]++;
+			}
+		}
+
+		/** Durée d'un tour d'IA (invocations attribuées à leur camp), mesurée par le moteur. */
+		@Override
+		public void addTimes(Entity entity, long time, long operations) {
+			super.addTimes(entity, time, operations);
+			int c = camp(entity);
+			tourMaxNs[c] = Math.max(tourMaxNs[c], time);
 		}
 
 		@Override
@@ -198,11 +223,18 @@ public final class Sonde {
 		r.put("tours", o.duration);
 		// winner : index du camp gagnant (0 ou 1), -1 nul, -2 « tous vivants gagnent » (compté nul).
 		r.put("vainqueur", o.winner == nous ? "nous" : o.winner == eux ? "eux" : "nul");
-		ObjectNode ops = r.putObject("ops"), coupures = r.putObject("coupures"), erreurs = r.putObject("erreurs");
+		ObjectNode ops = r.putObject("ops"), coupures = r.putObject("coupures"), horloge = r.putObject("coupuresHorloge");
+		ObjectNode erreurs = r.putObject("erreurs"), tourMax = r.putObject("tourMaxMs");
+		// coupures : budget d'opérations dépassé, comme sur le site ; coupuresHorloge : temps (banc trop lent ou IA qui bloque).
 		coupures.put("nous", stats.coupures[nous]);
 		coupures.put("eux", stats.coupures[eux]);
-		erreurs.put("nous", stats.erreurs[nous]);
-		erreurs.put("eux", stats.erreurs[eux]);
+		horloge.put("nous", stats.horloge[nous]);
+		horloge.put("eux", stats.horloge[eux]);
+		// Erreurs hors coupures.
+		erreurs.put("nous", Math.max(0, stats.erreurs[nous] - stats.coupures[nous] - stats.horloge[nous]));
+		erreurs.put("eux", Math.max(0, stats.erreurs[eux] - stats.coupures[eux] - stats.horloge[eux]));
+		tourMax.put("nous", stats.tourMaxNs[nous] / 1_000_000);
+		tourMax.put("eux", stats.tourMaxNs[eux] / 1_000_000);
 		if (o.exception != null) r.put("exception", couper(o.exception.getClass().getSimpleName() + " : " + o.exception.getMessage()));
 		if (o.fight != null) {
 			ObjectNode f = o.fight.toJSON();
@@ -219,12 +251,11 @@ public final class Sonde {
 		return r;
 	}
 
-	/** Écrit les sources sous `racine` : chemins relatifs `.ts` seulement, sans `..` ni segment caché, plafonds de nombre et de taille. */
 	/**
 	 * Transpile toutes les sources avant le premier combat, sous la clé du cache du générateur (chemin relatif, vérifié le
 	 * 2026-12-11 : `TypeScriptTranspiler.isCached` après un combat). Mesure la transpilation à froid et la retire du premier
-	 * combat, où le chien de garde de 5 s par fichier du transpileur peut la faire échouer sous charge. Un échec n'est pas mis
-	 * en cache : le combat retentera, comme sans cette étape.
+	 * combat, sous le chien de garde du transpileur (5 s par fichier en production, 60 s ici par `entree.sh`). Un échec n'est
+	 * pas mis en cache : le combat retentera, comme sans cette étape.
 	 */
 	static void transpiler(JsonNode sources, ObjectNode sortie) {
 		long t0 = System.nanoTime();
@@ -242,6 +273,7 @@ public final class Sonde {
 		sortie.put("transpilationEchecs", echecs);
 	}
 
+	/** Écrit les sources sous `racine` : chemins relatifs `.ts` seulement, sans `..` ni segment caché, plafonds de nombre et de taille. */
 	static void ecrireSources(JsonNode sources, Path racine) throws IOException {
 		if (sources == null || !sources.isObject() || sources.size() < 1 || sources.size() > MAX_FICHIERS) {
 			throw new IllegalArgumentException("sources : 1 à " + MAX_FICHIERS + " fichiers attendus");

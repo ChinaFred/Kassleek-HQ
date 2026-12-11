@@ -10,7 +10,7 @@ import '../deploiement/textes.dart';
 /// « Sonde du moteur » (administrateur, ADR-005, jalon M1) : lance 4 tâches × 10 combats du moteur officiel de Leek Wars sur
 /// Google Cloud (job Cloud Run `kassleek-moteur`) au commit en ligne d'un poireau, puis affiche les mesures que
 /// `followEngineProbe` range dans `engineProbes/{id}` : combats rendus, durées, transpilation, mémoire, démarrage, vCPU-secondes,
-/// coupures au temps et même graine rejouée. Invisible pour un membre.
+/// coupures (au budget d'opérations, à l'horloge) et même graine rejouée. Invisible pour un membre.
 class SondeMoteur extends StatelessWidget {
   const SondeMoteur({super.key});
 
@@ -228,6 +228,9 @@ class _Resultat extends StatelessWidget {
     };
     final graine = m['memeGraine'] as Map? ?? const {};
     final bilan = m['bilan'] as Map? ?? const {};
+    // Sondes d'avant le correctif de l'horloge (ADR-005) : coupures non distinguées, erreurs coupures comprises.
+    final horloge = m['coupuresHorloge'] as num?;
+    final garde = m['horlogeTourMs'] as num?;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -294,14 +297,36 @@ class _Resultat extends StatelessWidget {
             'vCPU-secondes (estimées : durée × 2 vCPU)',
             '${m['vcpuSecondes'] ?? '—'}',
           ),
+          if (horloge == null)
+            _ligne(
+              context,
+              'Coupures too_much_ops (opérations et horloge non distinguées)',
+              '${m['coupures'] ?? 0} (dans ${m['combatsCoupes'] ?? 0} combat(s))',
+            )
+          else ...[
+            _ligne(
+              context,
+              'Coupures au budget d\'opérations (comme sur le site)',
+              '${m['coupures'] ?? 0} (dans ${m['combatsCoupes'] ?? 0} combat(s))',
+            ),
+            _ligne(
+              context,
+              'Coupures à l\'horloge (banc trop lent ou IA bloquée : combat non fidèle)',
+              '$horloge (dans ${m['combatsCoupesHorloge'] ?? 0} combat(s))',
+              alerte: horloge > 0,
+            ),
+            _ligne(
+              context,
+              'Tour d\'IA le plus long',
+              '${m['tourMaxMs'] is num ? _s(m['tourMaxMs'] as num) : '—'}'
+                  '${garde != null ? ' (garde-fou : ${_s(garde)} par tour)' : ''}',
+            ),
+          ],
           _ligne(
             context,
-            'Coupures au temps (too_much_ops)',
-            '${m['coupures'] ?? 0} (dans ${m['combatsCoupes'] ?? 0} combat(s))',
-          ),
-          _ligne(
-            context,
-            'Erreurs des IA · échecs du moteur',
+            horloge == null
+                ? 'Erreurs des IA (coupures comprises) · échecs du moteur'
+                : 'Erreurs des IA (hors coupures) · échecs du moteur',
             '${m['erreursIA'] ?? 0} · ${m['echecsMoteur'] ?? 0}',
           ),
           _ligne(
@@ -321,24 +346,31 @@ class _Resultat extends StatelessWidget {
     );
   }
 
-  static Widget _ligne(BuildContext context, String label, String valeur) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(flex: 3, child: Text(label)),
-            const SizedBox(width: 8),
-            Expanded(
-              flex: 2,
-              child: Text(
-                valeur,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-              ),
+  static Widget _ligne(
+    BuildContext context,
+    String label,
+    String valeur, {
+    bool alerte = false,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 2),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(flex: 3, child: Text(label)),
+        const SizedBox(width: 8),
+        Expanded(
+          flex: 2,
+          child: Text(
+            valeur,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color: alerte ? LwColors.of(context).lossText : null,
             ),
-          ],
+          ),
         ),
-      );
+      ],
+    ),
+  );
 
   /// « médiane 12,3 s · max 40,1 s (n = 36) » d'une étendue en millisecondes rangée par le serveur.
   static String _etendue(Object? v) {

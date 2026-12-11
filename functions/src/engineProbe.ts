@@ -251,15 +251,26 @@ export const cancelConfirmed = (r: { recentes: number; aAnnuler: number; annulee
 /** Mise en file Cloud Tasks refusée parce que la tâche du même nom existe déjà (relevé rejoué) : c'est un succès. */
 export const taskAlreadyExists = (e: any): boolean => /task-already-exists/.test(String(e?.code ?? ""));
 
+/**
+ * Combat rendu par le lanceur. Coupures (too_much_ops) : `coupures`, budget d'opérations dépassé (comme sur le site) ;
+ * `coupuresHorloge`, coupure due au temps (chien de garde du moteur : banc trop lent, ou IA qui bloque sans compter
+ * d'opérations). Image antérieure au correctif de l'horloge : `coupuresHorloge` null, `coupures` mêle les deux et `erreurs`
+ * compte aussi les coupures (le moteur compte chaque coupure en erreur) ; depuis, `erreurs` les exclut.
+ */
 export type FightResult = {
   cle: string; adversaire: string | null; camp: number | null; jumeau: string | null; graine: number | null;
   vainqueur: "nous" | "eux" | "nul" | null; tours: number | null; ms: number | null;
-  ops: { nous: number | null; eux: number | null }; coupures: { nous: number; eux: number }; erreurs: { nous: number; eux: number };
+  ops: { nous: number | null; eux: number | null }; coupures: { nous: number; eux: number };
+  coupuresHorloge: { nous: number; eux: number } | null; erreurs: { nous: number; eux: number };
+  /** Tour d'IA le plus long de chaque camp (ms), null si absent. */
+  tourMaxMs: { nous: number | null; eux: number | null };
   exception: string | null; empreinte: string | null;
 };
 export type TaskResult = {
   tache: number; etat: "en_cours" | "fini" | "echec"; erreur: string | null; debutTacheMs: number | null; jvmPretMs: number | null;
   finMs: number | null; vcpu: number | null; memoire: { picRssMo: number | null; picConteneurMo: number | null };
+  /** Garde-fou d'horloge par tour posé dans le conteneur (ms) ; null : lanceur antérieur au correctif. */
+  horlogeTourMs: number | null;
   /** Transpilation de toutes les sources avant le premier combat (lanceur) ; null : lanceur sans cette étape. */
   transpilation: { ms: number | null; fichiers: number | null; echecs: number | null }; combats: FightResult[];
 };
@@ -288,13 +299,16 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
     if (!c || !cle || !keys.has(cle) || seen.has(cle)) continue;
     seen.add(cle);
     const side = (x: unknown, max: number) => ({ nous: int(obj(x)?.nous, 0, max), eux: int(obj(x)?.eux, 0, max) });
-    const coupures = side(c.coupures, 64), erreurs = side(c.erreurs, 10_000);
+    const coupures = side(c.coupures, 64), erreurs = side(c.erreurs, 10_000), tourMax = side(c.tourMaxMs, 24 * 3600_000);
+    const horloge = obj(c.coupuresHorloge) ? side(c.coupuresHorloge, 64) : null;
     const empreinte = typeof c.empreinte === "string" && /^[0-9a-f]{64}$/.test(c.empreinte) ? c.empreinte : null;
     combats.push({
       cle, adversaire: cutText(c.adversaire, SHORT), camp: int(c.camp, 1, 2), jumeau: cutText(c.jumeau, 4), graine: int(c.graine, 0, 2 ** 31),
       vainqueur: typeof c.vainqueur === "string" && VAINQUEURS.has(c.vainqueur) ? (c.vainqueur as FightResult["vainqueur"]) : null,
       tours: int(c.tours, 0, 200), ms: int(c.ms, 0, 24 * 3600_000), ops: side(c.ops, 1e12),
-      coupures: { nous: coupures.nous ?? 0, eux: coupures.eux ?? 0 }, erreurs: { nous: erreurs.nous ?? 0, eux: erreurs.eux ?? 0 },
+      coupures: { nous: coupures.nous ?? 0, eux: coupures.eux ?? 0 },
+      coupuresHorloge: horloge && { nous: horloge.nous ?? 0, eux: horloge.eux ?? 0 },
+      erreurs: { nous: erreurs.nous ?? 0, eux: erreurs.eux ?? 0 }, tourMaxMs: tourMax,
       exception: cutText(c.exception, TEXT), empreinte,
     });
   }
@@ -303,6 +317,7 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
     result: {
       tache, etat, erreur: cutText(o.erreur, TEXT), debutTacheMs: TIME(o.debutTacheMs), jvmPretMs: TIME(o.jvmPretMs), finMs: TIME(o.finMs),
       vcpu: int(o.vcpu, 1, 64), memoire: { picRssMo: int(m?.picRssMo, 0, 1_000_000), picConteneurMo: int(m?.picConteneurMo, 0, 1_000_000) },
+      horlogeTourMs: int(o.horlogeTourMs, 1, 24 * 3600_000),
       transpilation: { ms: int(o.transpilationMs, 0, 24 * 3600_000), fichiers: int(o.transpilationFichiers, 0, 100_000), echecs: int(o.transpilationEchecs, 0, 100_000) },
       combats,
     },
@@ -329,7 +344,9 @@ export const rendered = (c: FightResult) => c.vainqueur !== null && c.exception 
  *   médiane des suivants de la même tâche (estimation, faussée par un premier combat plus long que les autres) ; échecs ;
  * - mémoire max (pic du processus ou du conteneur), démarrage d'une tâche (lancement → script d'entrée) et de la JVM ;
  * - vCPU-secondes estimées : durée de chaque tâche (script d'entrée → fin ou dernier résultat) × `VCPU_PER_TASK` ;
- * - coupures au temps (too_much_ops), erreurs des IA, échecs du moteur ;
+ * - coupures (too_much_ops) : au budget d'opérations (`coupures`) et à l'horloge (`coupuresHorloge`, null si un résultat ne
+ *   les distingue pas : `coupures` mêle alors les deux) ; tour d'IA le plus long et garde-fou d'horloge par tour ; erreurs
+ *   des IA (hors coupures quand elles sont distinguées), échecs du moteur ;
  * - même graine : jumeaux comparés (vainqueur, tours, empreinte des actions) ; verdict false dès qu'une paire diffère,
  *   null tant qu'une paire manque sans différence, true quand toutes les paires sont identiques.
  */
@@ -366,6 +383,10 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
     if (a.vainqueur === b.vainqueur && a.tours === b.tours && a.empreinte !== null && a.empreinte === b.empreinte) same++;
   }
   const pairs = Math.min(2, TASKS >> 1);
+  const distinct = all.length > 0 && all.every((c) => c.coupuresHorloge !== null);
+  const clock = (c: FightResult) => (c.coupuresHorloge?.nous ?? 0) + (c.coupuresHorloge?.eux ?? 0);
+  const turns = all.flatMap((c) => [c.tourMaxMs.nous, c.tourMaxMs.eux]).filter((x): x is number => x !== null);
+  const guards = tasks.map((t) => t?.horlogeTourMs ?? null).filter((x): x is number => x !== null);
   return {
     attendus: TASKS * FIGHTS_PER_TASK,
     rendus: ok.length,
@@ -379,6 +400,10 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
     vcpuSecondes: Math.round(vcpuSeconds),
     coupures: all.reduce((s, c) => s + c.coupures.nous + c.coupures.eux, 0),
     combatsCoupes: all.filter((c) => c.coupures.nous + c.coupures.eux > 0).length,
+    coupuresHorloge: distinct ? all.reduce((s, c) => s + clock(c), 0) : null,
+    combatsCoupesHorloge: distinct ? all.filter((c) => clock(c) > 0).length : null,
+    tourMaxMs: turns.length ? Math.max(...turns) : null,
+    horlogeTourMs: guards.length ? Math.min(...guards) : null,
     erreursIA: all.reduce((s, c) => s + c.erreurs.nous + c.erreurs.eux, 0),
     echecsMoteur: all.filter((c) => c.exception !== null).length,
     // « non » dès qu'une paire diffère (définitif) ; « oui » seulement quand toutes les paires sont comparées.
@@ -390,7 +415,8 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
 export const fightRows = (tasks: (TaskResult | null)[]) =>
   tasks.flatMap((t) => t?.combats ?? []).map((c) => ({
     cle: c.cle, adversaire: c.adversaire, camp: c.camp, jumeau: c.jumeau, vainqueur: c.vainqueur, tours: c.tours, ms: c.ms,
-    coupures: c.coupures.nous + c.coupures.eux, exception: c.exception,
+    coupures: c.coupures.nous + c.coupures.eux,
+    coupuresHorloge: c.coupuresHorloge === null ? null : c.coupuresHorloge.nous + c.coupuresHorloge.eux, exception: c.exception,
   }));
 
 // ---------------------------------------------------------------------------------------------------------------------

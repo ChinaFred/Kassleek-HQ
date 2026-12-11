@@ -1,6 +1,6 @@
 # Image du moteur de combat de Kass'leek HQ (programme séparé, ADR-005) : générateur officiel de Leek Wars
 # (leek-wars/leek-wars-generator, licence MIT) cloné au commit épinglé, plus le lanceur de la sonde (lanceur/) et son script
-# d'entrée. Aucun secret au build ni dans l'image. Construite par le job « moteur » de .github/workflows/firebase-deploy.yml :
+# d'entrée. Aucun secret au build ni dans l'image. Construite par le workflow « Moteur de combat » (.github/workflows/moteur.yml) :
 #   docker build -t kassleek-moteur moteur/
 # Le fat jar embarque une bibliothèque native linux-amd64/glibc (isolat GraalJS) : base glibc, image amd64 (le workflow
 # construit avec --platform linux/amd64, la seule plateforme de Cloud Run).
@@ -37,6 +37,11 @@ RUN curl -fsSL -o /tmp/gradle.zip "https://services.gradle.org/distributions/gra
  && rm /tmp/gradle.zip
 # Isolat GraalJS : téléchargé et vérifié (sha256) par le script du générateur, d'après libs/isolate-image.txt.
 RUN sh libs/fetch-isolate.sh
+# Correctif de l'horloge (écart assumé avec la production, ADR-005) : le build échoue s'il ne s'applique plus au commit épinglé.
+COPY generateur-horloge.patch /tmp/generateur-horloge.patch
+RUN git apply --check /tmp/generateur-horloge.patch \
+ && git apply /tmp/generateur-horloge.patch \
+ && grep -q 'POLYGLOT_TURN_WALL_CLOCK_MS' src/main/java/com/leekwars/generator/polyglot/PolyglotEntityAI.java
 RUN /opt/gradle-${GRADLE_VERSION}/bin/gradle --no-daemon -q jar \
  && test -f generator.jar
 COPY lanceur/src /lanceur/src

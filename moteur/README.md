@@ -5,16 +5,22 @@ Image Docker du générateur officiel de combats [leek-wars/leek-wars-generator]
 Cloud Run `kassleek-moteur`, lancé par la Function `runEngineProbe`. Décision : `docs/decisions/ADR-005-moteur-cloud-run.md`.
 
 Ce dossier est un **programme séparé** de l'app : rien sous `lib/` ni `functions/` ne l'importe. Le générateur n'est pas
-copié : le `Dockerfile` le clone au commit épinglé.
+copié : le `Dockerfile` le clone au commit épinglé et lui applique un seul correctif, sur l'horloge (ci-dessous).
 
 ## Contenu
 
-- `Dockerfile` : clone le générateur (commit et sous-module `leekscript` épinglés), construit `generator.jar`, compile le
-  lanceur ; image finale sans secret, utilisateur sans droits.
+- `Dockerfile` : clone le générateur (commit et sous-module `leekscript` épinglés), applique `generateur-horloge.patch`
+  (le build échoue s'il ne s'applique plus), construit `generator.jar`, compile le lanceur ; image finale sans secret,
+  utilisateur sans droits.
+- `generateur-horloge.patch` : écart assumé avec la production, limité à l'horloge. Les échéances de temps réel du moteur
+  (chien de garde du tour, budget d'attente et de calcul natif du combat, transpilation) se lisent dans l'environnement,
+  défauts de production ; les coupures dues au temps sont comptées à part. Sur le site, seul le budget d'opérations borne
+  un tour : une machine plus lente ne doit pas couper un tour que le site aurait joué.
 - `lanceur/src/com/kassleek/moteur/Sonde.java` : une tâche = une JVM. Lit l'entrée `moteur-sonde/1` (`ENTREE`, adresse
   signée), écrit les sources des IA, les transpile toutes avant le premier combat (mesure à froid, cache du générateur),
-  joue les combats de sa tâche (`CLOUD_RUN_TASK_INDEX`) et réécrit son résultat `moteur-sonde-resultat/1` après chaque combat.
-- `entree.sh` : point d'entrée du conteneur (heure de début, mémoire de la JVM).
+  joue les combats de sa tâche (`CLOUD_RUN_TASK_INDEX`) et réécrit son résultat `moteur-sonde-resultat/1` après chaque combat :
+  coupures au budget d'opérations et à l'horloge séparées, erreurs hors coupures, tour d'IA le plus long.
+- `entree.sh` : point d'entrée du conteneur (heure de début, horloge relâchée : 60 s par tour, mémoire de la JVM).
 
 Formats : `functions/src/engineProbe.ts` (`probeInput`, `checkTaskResult`) ; exemples dans `functions/test/fixtures/moteur-*.json`.
 

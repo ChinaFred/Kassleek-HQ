@@ -1,4 +1,5 @@
-# Contexte du build : le script d'entrée et les sources du lanceur seulement.
+# Contexte du build : le script d'entrée, le correctif du générateur et les sources du lanceur seulement.
 *
 !entree.sh
+!generateur-horloge.patch
 !lanceur/src/**

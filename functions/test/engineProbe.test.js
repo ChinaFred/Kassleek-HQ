@@ -3,7 +3,9 @@
  * Cloud Run, validation des résultats des tâches et mesures. Fixtures : `moteur-entree.json` (entrée au format exact produite
  * par `probeInput`, petites IA écrites pour le test, build réel de Kassbi) ; `moteur-resultat-essai-0.json` (sortie réelle du
  * lanceur `moteur/` sur la tâche 0 de cette entrée) ; `moteur-resultat-kassbi-0.json` et `-2.json` (sorties réelles des tâches
- * 0 et 2 d'une entrée au code de Kassbi publié, commit 5060ce5, jouées hors Docker le 11 décembre 2026, 2 cœurs par tâche).
+ * 0 et 2 d'une entrée au code de Kassbi publié, commit 5060ce5, jouées hors Docker le 11 décembre 2026, 2 cœurs par tâche) ;
+ * `moteur-resultat-horloge-avant.json` et `-apres.json` (lanceur et générateur corrigés, 3 combats de l'entrée de Kassbi,
+ * 3 JVM sur 2 cœurs : horloge de production, puis relâchée par `entree.sh`).
  */
 const test = require("node:test");
 const assert = require("node:assert");
@@ -18,6 +20,8 @@ const entree = require("./fixtures/moteur-entree.json");
 const essai0 = require("./fixtures/moteur-resultat-essai-0.json");
 const kassbi0 = require("./fixtures/moteur-resultat-kassbi-0.json");
 const kassbi2 = require("./fixtures/moteur-resultat-kassbi-2.json");
+const horlogeAvant = require("./fixtures/moteur-resultat-horloge-avant.json");
+const horlogeApres = require("./fixtures/moteur-resultat-horloge-apres.json");
 
 const keysOf = (t) => entree.taches[t].map((c) => c.cle);
 
@@ -223,14 +227,18 @@ test("median : impair, pair, vide", () => {
 });
 
 /** Tâche de test : `ms` par combat (le premier porte la transpilation), jumeau facultatif sur le premier. */
-function task(t, ms, { jumeau = null, empreinte = "a".repeat(64), coupures = 0, debut = 10_000, fin = 70_000, transpilation = null } = {}) {
+function task(t, ms, { jumeau = null, empreinte = "a".repeat(64), coupures = 0, horloge = null, debut = 10_000, fin = 70_000, transpilation = null } = {}) {
   return {
     transpilation: { ms: transpilation, fichiers: transpilation === null ? null : 136, echecs: transpilation === null ? null : 0 },
+    horlogeTourMs: horloge === null ? null : 60_000,
     tache: t, etat: "fini", erreur: null, debutTacheMs: 1_800_000_000_000 + debut, jvmPretMs: 1_800_000_000_000 + debut + 2000,
     finMs: fin === null ? null : 1_800_000_000_000 + fin, vcpu: 2, memoire: { picRssMo: 1000 + t, picConteneurMo: t === 3 ? 3500 : null },
     combats: ms.map((x, j) => ({
       cle: `t${t}-c${j}`, adversaire: "miroir", camp: 1, jumeau: j === 0 ? jumeau : null, graine: 1, vainqueur: j % 3 === 2 ? "eux" : "nous",
       tours: 10, ms: x, ops: { nous: 1, eux: 1 }, coupures: { nous: j === 1 ? coupures : 0, eux: 0 }, erreurs: { nous: 0, eux: 0 },
+      // horloge null : image antérieure au correctif de l'horloge (coupures non distinguées).
+      coupuresHorloge: horloge === null ? null : { nous: 0, eux: j === 0 ? horloge : 0 },
+      tourMaxMs: { nous: horloge === null ? null : 1000 * (j + 1), eux: null },
       exception: null, empreinte: j === 0 ? empreinte : "b".repeat(64),
     })),
   };
@@ -256,6 +264,10 @@ test("probeMeasures : rendus, durées hors premier combat, transpilation, mémoi
   assert.strictEqual(m.vcpuSecondes, 3 * 60 * 2);
   assert.strictEqual(m.coupures, 2);
   assert.strictEqual(m.combatsCoupes, 1);
+  // Tâches d'avant le correctif : coupures à l'horloge non distinguées.
+  assert.strictEqual(m.coupuresHorloge, null);
+  assert.strictEqual(m.combatsCoupesHorloge, null);
+  assert.strictEqual(m.tourMaxMs, null);
   // Jumeau B sans sa paire (tâche 3 absente) : verdict en attente.
   assert.deepStrictEqual(m.memeGraine, { paires: 2, comparees: 1, identiques: 1, verdict: null });
 
@@ -280,6 +292,38 @@ test("probeMeasures : rendus, durées hors premier combat, transpilation, mémoi
 // Fait observé le 2026-12-11 (deux JVM en parallèle, 2 cœurs chacune) : le jumeau A rejoué par la tâche 2 a subi une
 // coupure (too_much_ops) absente de la tâche 0 ; 64 tours et nul au lieu de 11 tours et victoire. Le chien de garde au
 // temps du moteur rend la même graine non reproductible sous charge : la sonde doit le montrer, pas le masquer.
+test("probeMeasures : coupures au budget d'opérations et à l'horloge comptées à part ; tour le plus long, garde-fou", () => {
+  const launched = 1_800_000_000_000;
+  const tasks = [task(0, [40_000, 10_000], { coupures: 1, horloge: 0 }), task(1, [30_000, 10_000, 9_000], { horloge: 2 }), null, null];
+  const m = probeMeasures(tasks, launched, launched);
+  assert.strictEqual(m.coupures, 1);
+  assert.strictEqual(m.combatsCoupes, 1);
+  assert.strictEqual(m.coupuresHorloge, 2);
+  assert.strictEqual(m.combatsCoupesHorloge, 1);
+  assert.strictEqual(m.tourMaxMs, 3000);
+  assert.strictEqual(m.horlogeTourMs, 60_000);
+  assert.deepStrictEqual(fightRows(tasks).map((r) => [r.coupures, r.coupuresHorloge]), [[0, 0], [1, 0], [0, 2], [0, 0], [0, 0]]);
+  // Une tâche d'une image antérieure suffit à ne plus distinguer : pas de zéro trompeur.
+  const mixed = probeMeasures([tasks[0], task(1, [30_000])], launched, launched);
+  assert.strictEqual(mixed.coupuresHorloge, null);
+  assert.strictEqual(fightRows([task(1, [30_000])])[0].coupuresHorloge, null);
+});
+
+test("checkTaskResult : coupures à l'horloge, tour le plus long et garde-fou lus et bornés ; absents → null", () => {
+  const c0 = essai0.combats[0];
+  const raw = {
+    ...essai0, horlogeTourMs: 60_000,
+    combats: [{ ...c0, coupuresHorloge: { nous: 1, eux: 0 }, tourMaxMs: { nous: 4200, eux: -5 } }, { ...c0, cle: "t0-c1", coupuresHorloge: "beaucoup" }],
+  };
+  const r = checkTaskResult(raw, 0, keysOf(0)).result;
+  assert.strictEqual(r.horlogeTourMs, 60_000);
+  assert.deepStrictEqual(r.combats[0].coupuresHorloge, { nous: 1, eux: 0 });
+  assert.deepStrictEqual(r.combats[0].tourMaxMs, { nous: 4200, eux: null });
+  assert.strictEqual(r.combats[1].coupuresHorloge, null);
+  assert.deepStrictEqual(r.combats[1].tourMaxMs, { nous: null, eux: null });
+  assert.strictEqual(checkTaskResult(essai0, 0, keysOf(0)).result.horlogeTourMs, null);
+});
+
 test("probeMeasures sur les sorties réelles : jumeau A divergent après une coupure → « non »", () => {
   const t0 = checkTaskResult(kassbi0, 0, keysOf(0)).result;
   const t2 = checkTaskResult(kassbi2, 2, keysOf(2)).result;
@@ -291,6 +335,26 @@ test("probeMeasures sur les sorties réelles : jumeau A divergent après une cou
   assert.ok(m.transpilationMs.n === 2 && m.transpilationMs.mediane > 0);
   assert.strictEqual(fightRows([t0]).length, 10);
   assert.ok(fightRows([t0]).every((r) => !("empreinte" in r) && !("graine" in r)));
+});
+
+// Fait observé le 2026-12-11 (3 JVM sur 2 cœurs, mêmes 3 combats) : à l'horloge de production (5 s par tour), chaque combat
+// est coupé à l'horloge, jamais au budget d'opérations, et diverge ; horloge relâchée (60 s), aucune coupure et les combats
+// rendent exactement ceux de la tâche 0 jouée sans charge (empreinte des actions et opérations).
+test("sorties réelles du correctif de l'horloge : coupures à l'horloge distinguées, puis supprimées ; combats reproduits", () => {
+  const keys = ["t0-c0", "t0-c6", "t2-c2"];
+  const avant = checkTaskResult(horlogeAvant, 0, keys).result;
+  const apres = checkTaskResult(horlogeApres, 0, keys).result;
+  const ma = probeMeasures([avant, null, null, null], avant.debutTacheMs, avant.finMs);
+  assert.deepStrictEqual([ma.coupures, ma.coupuresHorloge, ma.combatsCoupesHorloge, ma.erreursIA, ma.horlogeTourMs], [0, 17, 3, 0, 5000]);
+  const mp = probeMeasures([apres, null, null, null], apres.debutTacheMs, apres.finMs);
+  assert.deepStrictEqual([mp.coupures, mp.coupuresHorloge, mp.combatsCoupesHorloge, mp.erreursIA, mp.horlogeTourMs], [0, 0, 0, 0, 60_000]);
+  assert.ok(mp.tourMaxMs > 5000 && mp.tourMaxMs < 60_000);
+  const ref = checkTaskResult(kassbi0, 0, keysOf(0)).result.combats;
+  for (const cle of ["t0-c0", "t0-c6"]) {
+    const [a, b, r] = [avant, apres].map((t) => t.combats.find((c) => c.cle === cle)).concat(ref.find((c) => c.cle === cle));
+    assert.notStrictEqual(a.empreinte, r.empreinte);
+    assert.deepStrictEqual([b.empreinte, b.tours, b.vainqueur, b.ops], [r.empreinte, r.tours, r.vainqueur, r.ops]);
+  }
 });
 
 test("format de sortie attendu par le serveur", () => {

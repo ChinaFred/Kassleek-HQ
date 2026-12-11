@@ -1,0 +1,107 @@
+Correctif de Kass'leek HQ (ADR-005) sur le générateur officiel au commit épinglé par moteur/Dockerfile : appliqué au build de
+l'image par `git apply` (le build échoue s'il ne s'applique plus). Écart assumé avec la production, limité à l'horloge :
+- les échéances de temps réel (chien de garde du tour, budget d'attente et de calcul natif inexpliqué du combat, transpilation
+  TypeScript) se lisent dans l'environnement, avec les valeurs de production pour défaut (5 s, 15 s, 5 s) ; moteur/entree.sh les
+  relâche (60 s par tour, 1 h par combat, 60 s par fichier) ;
+- le terme d'opérations synthétique (repli sans compteur d'instructions) garde l'échéance de production (5 s) ;
+- les coupures dues au temps sont comptées (PolyglotEntityAI.clockCuts) pour que le lanceur les distingue des dépassements du
+  budget d'opérations, que le moteur rapporte sous la même erreur (too_much_ops).
+Budget d'opérations, règles du jeu, plafonds de mémoire et de pile : inchangés.
+
+diff --git a/src/main/java/com/leekwars/generator/polyglot/PolyglotEntityAI.java b/src/main/java/com/leekwars/generator/polyglot/PolyglotEntityAI.java
+index 2dbe9eb..a453501 100644
+--- a/src/main/java/com/leekwars/generator/polyglot/PolyglotEntityAI.java
++++ b/src/main/java/com/leekwars/generator/polyglot/PolyglotEntityAI.java
+@@ -91,7 +91,19 @@ public class PolyglotEntityAI extends EntityAI {
+ 	 * la reproductibilite tient pour tous les combats non abusifs ; seul un tour pathologique (deja en
+ 	 * train de saturer le worker) peut etre coupe a un instant dependant de la charge.
+ 	 */
+-	private static final long DEFAULT_TURN_WALL_CLOCK_LIMIT_MS = 5_000;
++	private static final long DEFAULT_TURN_WALL_CLOCK_LIMIT_MS = PolyglotSandbox.envMillis("POLYGLOT_TURN_WALL_CLOCK_MS", 5_000);
++	/** Echeance de production dont derive le terme d'ops synthetique (repli sans compteur), quel que soit le watchdog. */
++	private static final long OPS_TIME_BUDGET_WALL_CLOCK_MS = 5_000;
++	/**
++	 * Coupures dues au temps (watchdog wall-clock, attente ou calcul natif inexplique au-dela du budget), depuis le
++	 * demarrage de la JVM : un harnais qui joue ses combats l'un apres l'autre les distingue ainsi des depassements
++	 * du budget d'operations, que le moteur rapporte sous la meme erreur.
++	 */
++	private static final AtomicLong CLOCK_CUTS = new AtomicLong();
++
++	public static long clockCuts() {
++		return CLOCK_CUTS.get();
++	}
+ 	/**
+ 	 * Au-dela de ce nombre de depassements wall-clock sur le combat, l'IA est neutralisee : sinon une
+ 	 * IA malveillante paierait la limite a CHAQUE tour (x64). Une IA legitime ne depasse jamais (bornee
+@@ -134,7 +146,7 @@ public class PolyglotEntityAI extends EntityAI {
+ 	 * et le GC de l'isolate partagé (cf gcWaitNanos) sont retirés de la mesure, pas ses autres arrêts
+ 	 * (safepoints) que provoquent les autres combats. Coupure NON déterministe, comme le backstop wall-clock.
+ 	 */
+-	private static final long IDLE_FIGHT_BUDGET_NANOS = PolyglotEntityAI.DEFAULT_UNEXPLAINED_FIGHT_BUDGET_NANOS;
++	private static final long IDLE_FIGHT_BUDGET_NANOS = PolyglotSandbox.envMillis("POLYGLOT_TIME_FIGHT_BUDGET_MS", 15_000) * 1_000_000L;
+ 	/** Statistiques d'ordonnancement du thread courant (Linux) : temps sur CPU, temps d'attente d'un CPU, en ns. */
+ 	private static final Path SCHEDSTAT = Path.of("/proc/thread-self/schedstat");
+ 	/**
+@@ -171,7 +183,7 @@ public class PolyglotEntityAI extends EntityAI {
+ 	 * peut bruler en calcul compte (64 tours d'un budget d'ops entier a CPU_NANOS_PER_OP, plusieurs
+ 	 * minutes) : il borne l'abus sans couper une recherche qui s'appuie sur ces natifs.
+ 	 */
+-	private static final long DEFAULT_UNEXPLAINED_FIGHT_BUDGET_NANOS = 15_000_000_000L;
++	private static final long DEFAULT_UNEXPLAINED_FIGHT_BUDGET_NANOS = PolyglotSandbox.envMillis("POLYGLOT_TIME_FIGHT_BUDGET_MS", 15_000) * 1_000_000L;
+ 	/**
+ 	 * Un tour coupe par le watchdog dont au moins ce temps est du calcul inexplique neutralise l'IA aussitot,
+ 	 * quel que soit le budget du combat : il a brule l'echeance en natif et recommencerait a chaque tour.
+@@ -229,7 +241,7 @@ public class PolyglotEntityAI extends EntityAI {
+ 	private long turnStartCpuNanos = -1L;      // temps CPU du thread au debut du tour (base du terme synthetique)
+ 	// Budget temps (ns) au bout duquel le compteur synthetique atteint getMaxOperations(). Derive de
+ 	// turnWallClockLimitMs (recalcule dans le setter) ; pre-calcule car getOperations() est sur le hot path.
+-	private long opsBudgetNanos = (long) (DEFAULT_TURN_WALL_CLOCK_LIMIT_MS * 1_000_000L * OPS_TIME_BUDGET_FRACTION);
++	private long opsBudgetNanos = (long) (OPS_TIME_BUDGET_WALL_CLOCK_MS * 1_000_000L * OPS_TIME_BUDGET_FRACTION);
+ 	// Compteur d'operations guest DETERMINISTE : executable publie par l'instrument StatementCounter
+ 	// de l'image isolate custom dans les polyglot bindings du contexte (commandes : cf StatementCounter).
+ 	// Refetche a chaque (re)construction de contexte par ensureContext ; null si l'image ne l'embarque
+@@ -2117,6 +2129,7 @@ public class PolyglotEntityAI extends EntityAI {
+ 			throw onWallClockTimeout(execution, unexplained);
+ 		}
+ 		if (idleExhausted || nativeExhausted) {
++			CLOCK_CUTS.incrementAndGet();
+ 			closeContext();
+ 			throw new LeekRunException(Error.TOO_MUCH_OPERATIONS);
+ 		}
+@@ -2144,6 +2157,7 @@ public class PolyglotEntityAI extends EntityAI {
+ 	private LeekRunException onWallClockTimeout(Execution execution, long unexplained) {
+ 		// Avant la fermeture du contexte, qui prend son temps : seul compte le retard du tour sur le tir.
+ 		long overshootMs = (System.nanoTime() - execution.firedNanos().get()) / 1_000_000;
++		CLOCK_CUTS.incrementAndGet();
+ 		closeContext();
+ 		if (overshootMs > NATIVE_OVERSHOOT_MS) {
+ 			disable("apres un tour fini " + overshootMs + " ms apres l'interruption : travail natif qu'elle ne coupe pas");
+diff --git a/src/main/java/com/leekwars/generator/polyglot/PolyglotSandbox.java b/src/main/java/com/leekwars/generator/polyglot/PolyglotSandbox.java
+index df8973b..a561914 100644
+--- a/src/main/java/com/leekwars/generator/polyglot/PolyglotSandbox.java
++++ b/src/main/java/com/leekwars/generator/polyglot/PolyglotSandbox.java
+@@ -99,6 +99,11 @@ public class PolyglotSandbox implements AutoCloseable {
+ 		return Long.parseLong(System.getenv().getOrDefault(variable, String.valueOf(defaultMb))) * 1_000_000L;
+ 	}
+ 
++	/** Lit une duree en ms depuis l'environnement, defaut de production sinon (banc hors production : echeances relachees). */
++	public static long envMillis(String variable, long defaultMs) {
++		return Long.parseLong(System.getenv().getOrDefault(variable, String.valueOf(defaultMs)));
++	}
++
+ 	/** Cap RAM par defaut par contexte (par poireau) si non fourni (probes de validation), en octets. */
+ 	private static final long DEFAULT_MAX_HEAP_MEMORY = 100_000_000L;
+ 
+diff --git a/src/main/java/com/leekwars/generator/polyglot/TypeScriptTranspiler.java b/src/main/java/com/leekwars/generator/polyglot/TypeScriptTranspiler.java
+index 7541bc9..0f325eb 100644
+--- a/src/main/java/com/leekwars/generator/polyglot/TypeScriptTranspiler.java
++++ b/src/main/java/com/leekwars/generator/polyglot/TypeScriptTranspiler.java
+@@ -125,7 +125,7 @@ public final class TypeScriptTranspiler {
+ 	}
+ 
+ 	/** Budget wall-clock d'une transpilation : borne le compilateur face a un source joueur pathologique. */
+-	private static final long TRANSPILE_TIMEOUT_MS = 5_000;
++	private static final long TRANSPILE_TIMEOUT_MS = PolyglotSandbox.envMillis("POLYGLOT_TS_TRANSPILE_TIMEOUT_MS", 5_000);
+ 
+ 	/**
+ 	 * Transpile un source TypeScript. {@code fileName} sert au nommage des diagnostics et de la sourcemap.

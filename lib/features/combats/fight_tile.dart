@@ -89,7 +89,15 @@ class FightTile extends StatelessWidget {
                               '${coupures.jeu} coupure${coupures.jeu > 1 ? 's' : ''}',
                               color: coupures.jeu > 0 ? scheme.error : null,
                             ),
-                          if (coupures != null && coupures.ecourtees > 0)
+                          // Toujours affichées, même à 0 : coupures, cartes de danger partielles, recherches écourtées.
+                          if (coupures?.danger case final danger?)
+                            Tooltip(
+                              message: 'Tours où la carte de danger n\'a pas pu être calculée en entier (garde-fou des opérations).',
+                              child: Pastille(
+                                '$danger carte${danger > 1 ? 's' : ''} de danger partielle${danger > 1 ? 's' : ''}',
+                              ),
+                            ),
+                          if (coupures != null)
                             Pastille(
                               '${coupures.ecourtees} recherche${coupures.ecourtees > 1 ? 's' : ''} '
                               'écourtée${coupures.ecourtees > 1 ? 's' : ''}',
@@ -155,14 +163,19 @@ void ouvrirAnalyseCombat(BuildContext context, Map f) =>
 /// Coupures d'un combat, lues dans son rapport : coupures du jeu (`gameCuts`, un tour perdu chacune, en rouge) et
 /// recherches écourtées (`searchCuts`, l'IA tient son budget, normal). Null sans rapport qui distingue les deux (combat
 /// non analysé, ou rapport d'avant la distinction).
-({int jeu, int ecourtees})? coupuresCombat(Map f) {
+/// `danger` : tours à carte de danger partielle (`threatPartial`), null pour un rapport d'avant ce relevé.
+({int jeu, int ecourtees, int? danger})? coupuresCombat(Map f) {
   final r = f['fightReport'];
   if (r is! Map || r['gameCuts'] is! List) return null;
-  final ecourtees = ((r['searchCuts'] as List?) ?? const []).fold<int>(
+  int total(Object? list) => ((list as List?) ?? const []).fold<int>(
     0,
     (n, e) => n + (((e is Map ? e['count'] : null) as num?)?.toInt() ?? 1),
   );
-  return (jeu: (r['gameCuts'] as List).length, ecourtees: ecourtees);
+  return (
+    jeu: (r['gameCuts'] as List).length,
+    ecourtees: total(r['searchCuts']),
+    danger: r['threatPartial'] is List ? total(r['threatPartial']) : null,
+  );
 }
 
 /// Le lecteur sait lire ce combat : terminé et identifié (`fightForPlayer` lit aussi les combats de test, `test: true`).

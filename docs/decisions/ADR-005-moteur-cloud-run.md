@@ -17,11 +17,12 @@ du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 e
   sous `lib/` ni `functions/` ne l'importe. Le générateur n'est pas copié : le Dockerfile le clone au commit épinglé
   (`789c534`, sous-module `leekscript` `7fc9c72` vérifié), Gradle et l'isolat GraalJS sont vérifiés par sha256, l'image de
   base est épinglée par empreinte.
-- Le job `moteur` du workflow « Déploiement Firebase » construit l'image **avant** toute connexion à Google (code tiers sans
-  secret), la pousse dans Artifact Registry (`us-central1-docker.pkg.dev/leekwars-ais-prod/moteur/moteur`, 2 images gardées),
-  met à jour le job, puis déploie `storage.rules`. Il ne tourne que si `moteur/` ou `storage.rules` change, ou à la main ;
-  aucun autre job n'en dépend : son échec ne bloque ni l'app, ni les Functions, ni le lecteur (une exécution suivante du
-  workflow attend toutefois sa fin, groupe de concurrence commun).
+- Workflow à part, « Moteur de combat » (`.github/workflows/moteur.yml`, groupe de concurrence `moteur`), sur `main` quand
+  `moteur/**`, `storage.rules` ou lui-même change, ou à la main : « Déploiement Firebase » ne sait rien du moteur. Job `image` :
+  construit l'image **avant** toute connexion à Google (code tiers sans secret), la pousse dans Artifact Registry
+  (`us-central1-docker.pkg.dev/leekwars-ais-prod/moteur/moteur`, 2 images gardées), met à jour le job, puis accorde au compte
+  des Functions « Développeur Cloud Run » **sur ce job seulement**. Job `regles-storage` : déploie `storage.rules` à chacun
+  de ses changements (`firebase-tools` épinglé).
 
 ## Chaîne
 
@@ -30,21 +31,40 @@ du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 e
    ses blobs avec le jeton GitHub déjà chiffré (`src/**/*.ts` hors `_oldLeekScript`, plus `DEPLOYED.ts`), le build du poireau
    dans son dernier combat solo rangé (`fightRaw`), et prépare l'entrée `moteur-sonde/1`.
 2. Entrée rangée dans Cloud Storage (`moteur/sondes/{id}/entree.json.gz`) ; adresses signées v4 propres à la sonde, 90 min :
-   lecture de l'entrée, écriture d'un résultat par tâche. Exécution lancée par l'API Cloud Run v2 (`jobs.run`, surcharges :
-   `ENTREE`, 4 tâches, 3600 s), jeton du compte de service des Functions (aucune dépendance npm ajoutée).
+   lecture de l'entrée, écriture d'un résultat par tâche, bornée par l'en-tête signé `x-goog-content-length-range: 0,200000`
+   (envoyé par le lanceur). Exécution lancée par l'API Cloud Run v2 (`jobs.run`, surcharges : `ENTREE`, 4 tâches, 3600 s),
+   jeton du compte de service des Functions (aucune dépendance npm ajoutée).
+   - Refus net (4xx) : sonde en échec, place du jour rendue, verrou levé.
+   - Lancement incertain (délai de 20 s dépassé, réseau, 5xx) : place gardée, verrou laissé (il expire seul, 85 min) ; les
+     exécutions du job créées depuis le lancement sont cherchées (`executions.list`) et annulées, sinon un suivi les cherche
+     pendant 15 min.
+   - Échec après le lancement (nom d'exécution refusé, document non écrit, suivi non mis en file) : exécution annulée ; le
+     verrou n'est levé que si l'annulation est confirmée, sinon l'exécution est cherchée comme ci-dessus.
 3. Chaque tâche (une JVM, 2 vCPU, 4 Gio, aucun nouvel essai) joue ses 10 combats et réécrit son résultat après chaque combat.
 4. `followEngineProbe` (Cloud Tasks, toutes les 30 s) lit l'exécution et les résultats, les valide (`checkTaskResult`) et les
-   agrège dans `engineProbes/{id}` ; à la fin, l'entrée (code des IA) est supprimée. Au-delà de 75 min : exécution annulée.
+   agrège dans `engineProbes/{id}` (lecture bornée à 200 000 octets). L'entrée (code des IA) est supprimée à la fin, et à tout
+   échec. Au-delà de 75 min : exécution annulée (verrou gardé tant que l'annulation n'est pas confirmée). Une tâche Cloud
+   Tasks déjà en file (relevé rejoué) compte comme mise en file.
+5. Règle de cycle de vie du bucket : objets sous `moteur/sondes/` supprimés après 2 jours (résultats compris ; les mesures
+   restent dans Firestore). Posée dans la console : la poser par le workflow remplacerait toute la configuration de cycle de
+   vie du bucket et demanderait un rôle d'administration du stockage.
 
 Plafonds écrits dans le code, jamais lus de l'appelant : 4 tâches, 10 combats par tâche, 60 min par tâche, 5 sondes par jour.
 
 ## Sécurité
 
-- Le code d'IA est une entrée non fiable : il tourne dans le bac à sable du générateur (isolat GraalJS, limite d'opérations,
-  chien de garde de 5 s par tour), dans un conteneur sans secret, sous un utilisateur sans droits.
-- Compte de service d'exécution `moteur-job` **sans aucun rôle** : une IA qui sortirait du bac à sable ne pourrait lire que
-  l'entrée de sa sonde et écrire que ses résultats (adresses signées). Réseau sortant non bloqué (rien à exfiltrer en M1 : code
-  de l'administrateur seul) ; sortie VPC sans NAT avant d'ouvrir aux membres (M5).
+- Le code d'IA est une entrée non fiable. Constaté dans le générateur au commit épinglé : un fichier `.ts` ne passe pas par
+  la compilation Java de LeekScript (`EntityAI.build` : branche choisie par l'extension) ; il est transpilé en JavaScript
+  (`TypeScriptTranspiler`, contextes sans accès à l'hôte) puis exécuté dans un contexte GraalJS de politique
+  `SandboxPolicy.ISOLATED` (`PolyglotSandbox`) : moteur dans un isolat natif (tas séparé, **même processus** que le lanceur ;
+  processus à part seulement en repli), sans accès natif, sans fils ni processus, fichiers en lecture seule limités aux sources
+  du joueur, sans accès à l'hôte hors l'API de jeu exposée, plafonds de tas, d'instructions et de temps (5 s de temps réel
+  par tour). Le `javac` du Dockerfile compile le lanceur ; le lanceur n'écrit que des fichiers `.ts`.
+- Ce qui sépare une IA des adresses signées tenues par le lanceur (variable `ENTREE`, entrée lue dans le tas de la JVM avec les
+  4 adresses d'écriture) : seulement ce bac à sable GraalVM. Une évasion donnerait le processus, donc ces adresses et le réseau
+  sortant, qui n'est pas filtré. Conteneur sans secret, utilisateur sans droits, compte d'exécution `moteur-job` **sans aucun
+  rôle** : au pire, lecture de l'entrée de la sonde et écriture de ses 4 résultats pendant 90 min. Acceptable en M1 (code de
+  l'administrateur seul) ; avant d'ouvrir aux membres (M5) : une entrée et une adresse par tâche, sortie réseau fermée.
 - Les résultats sont des entrées non fiables pour le serveur : format, tâche, clés prévues, types et longueurs vérifiés.
 - `engineProbes` : lisible par l'administrateur propriétaire seulement, écrit par les Functions seules. Cloud Storage : aucun
   accès client (`storage.rules`).
@@ -66,15 +86,24 @@ charge, le chien de garde au temps du moteur rend un combat non reproductible, e
 
 ## Actions de l'éleveur (console Google, projet `leekwars-ais-prod`)
 
-1. IAM, compte de service du workflow (celui de la clé `FIREBASE_SERVICE_ACCOUNT`) : rôles « Administrateur Artifact
-   Registry » et « Administrateur Cloud Run ».
-2. IAM › Comptes de service : créer `moteur-job` (`moteur-job@leekwars-ais-prod.iam.gserviceaccount.com`), **sans rôle**.
-3. Compte de service des Functions (compte par défaut de Compute Engine, `<numéro du projet>-compute@developer.gserviceaccount.com`) :
-   rôle « Développeur Cloud Run » sur le projet ; sur `moteur-job`, « Utilisateur du compte de service » ; sur lui-même,
-   « Créateur de jetons du compte de service » (signature des adresses).
-4. Firebase › Storage : activer le bucket par défaut (`leekwars-ais-prod.firebasestorage.app`) s'il ne l'est pas.
-5. Relancer le workflow « Déploiement Firebase » à la main. Facultatif : budget « moteur » (Cloud Run, Artifact Registry),
-   alertes 50/90/100 %.
+1. API et services › Bibliothèque : activer « Cloud Run Admin API », « Artifact Registry API » et « IAM Service Account
+   Credentials API » (le workflow essaie, mais son compte n'en a peut-être pas le droit).
+2. IAM, compte de service du workflow (celui de la clé `FIREBASE_SERVICE_ACCOUNT`) : rôles « Administrateur Artifact
+   Registry » et « Administrateur Cloud Run » (ce dernier lui permet de poser le droit des Functions sur le job).
+3. IAM › Comptes de service : créer `moteur-job` (`moteur-job@leekwars-ais-prod.iam.gserviceaccount.com`), **sans rôle**.
+4. Compte de service des Functions (compte par défaut de Compute Engine, `<numéro du projet>-compute@developer.gserviceaccount.com`),
+   sur lui-même : « Créateur de jetons du compte de service » (signature des adresses). Rien sur le projet : « Développeur
+   Cloud Run » est posé par le workflow sur le job seul.
+5. Firebase › Storage : activer le bucket par défaut (`leekwars-ais-prod.firebasestorage.app`) **en mode production** (jamais
+   en mode test : il ouvrirait le bucket à tous pendant 30 jours).
+6. Cloud Storage › bucket `leekwars-ais-prod.firebasestorage.app` › Cycle de vie : règle « Supprimer l'objet », âge 2 jours,
+   préfixe `moteur/sondes/`.
+7. Lancer à la main le workflow « Moteur de combat ». Facultatif : budget « moteur » (Cloud Run, Artifact Registry), alertes
+   50/90/100 %.
+
+Compte de service dédié aux deux Functions de la sonde (option `serviceAccount`) : écarté en M1, il demanderait plus d'actions
+dans la console (création, accès à Firestore, aux deux secrets, à Cloud Tasks et au bucket, droit du workflow à s'en servir)
+qu'il n'en évite. À reprendre en M5, avec l'ouverture aux membres.
 
 ## Licences
 

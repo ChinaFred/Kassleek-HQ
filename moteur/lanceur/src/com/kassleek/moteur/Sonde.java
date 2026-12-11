@@ -52,6 +52,12 @@ public final class Sonde {
 	static final int MAX_FICHIERS = 2000;
 	static final long MAX_ENTREE_OCTETS = 20_000_000L;
 	static final long MAX_SOURCES_OCTETS = 40_000_000L;
+	/**
+	 * Plage de taille signée dans l'adresse d'écriture (en-tête `x-goog-content-length-range`, `RESULT_RANGE` de
+	 * `functions/src/engineProbe.ts`) : Cloud Storage refuse un résultat plus grand, et une adresse signée avec cet en-tête
+	 * exige qu'il soit envoyé tel quel.
+	 */
+	static final String PLAGE_SORTIE = "0,200000";
 	static final int TEXTE = 300;
 
 	static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
@@ -300,7 +306,8 @@ public final class Sonde {
 		for (int essai = 1; essai <= 3; essai++) {
 			try {
 				HttpResponse<String> res = HTTP.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
-						.header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofByteArray(octets)).build(),
+						.header("Content-Type", "application/json").header("x-goog-content-length-range", PLAGE_SORTIE)
+						.PUT(HttpRequest.BodyPublishers.ofByteArray(octets)).build(),
 						HttpResponse.BodyHandlers.ofString());
 				if (res.statusCode() / 100 == 2) return;
 				derniere = new IOException("écriture du résultat refusée (" + res.statusCode() + ")");

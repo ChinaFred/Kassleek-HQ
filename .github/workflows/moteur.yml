@@ -1,0 +1,174 @@
+name: Moteur de combat
+
+# Moteur de combat (dossier moteur/, programme séparé, ADR-005) et règles Cloud Storage de la sonde. Workflow à part du
+# « Déploiement Firebase » : ni son échec ni sa durée ne touchent l'app, les Functions ou le lecteur. Tant que les rôles Google
+# manquent, ses jobs échouent avec un message qui dit lesquels (ADR-005, actions de l'éleveur).
+on:
+  push:
+    branches: [main]
+    paths: ['moteur/**', 'storage.rules', '.github/workflows/moteur.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: moteur
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    # Image construite, poussée dans Artifact Registry, puis job Cloud Run « kassleek-moteur » créé ou mis à jour. L'image (code
+    # tiers : générateur cloné, dépendances Maven) est construite AVANT toute connexion à Google : aucun secret pendant le build.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    env:
+      PROJECT_ID: leekwars-ais-prod
+      REGION: us-central1
+      AR_REPO: moteur
+      JOB: kassleek-moteur
+      JOB_SA_NAME: moteur-job
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Le moteur a-t-il changé ?
+        id: change
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+            && git diff --quiet "$BEFORE" HEAD -- moteur .github/workflows/moteur.yml; then
+            build=false
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+          echo "Moteur à construire : $build"
+
+      - name: Construire l'image (sans secret)
+        if: steps.change.outputs.build == 'true'
+        run: |
+          set -euo pipefail
+          docker build --platform linux/amd64 --pull -t "moteur:$GITHUB_SHA" moteur
+          size=$(docker image inspect "moteur:$GITHUB_SHA" --format '{{.Size}}')
+          echo "Image construite : $((size / 1000000)) Mo."
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        if: steps.change.outputs.build == 'true'
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@e427ad8a34f8676edf47cf7d7925499adf3eb74f # v2
+        if: steps.change.outputs.build == 'true'
+
+      - name: Vérifier les droits Google, créer le dépôt d'images
+        if: steps.change.outputs.build == 'true'
+        run: |
+          set -uo pipefail
+          P=(--project "$PROJECT_ID" --quiet)
+          fail() { echo "::error::$1 Voir docs/decisions/ADR-005-moteur-cloud-run.md (actions dans la console Google)."; exit 1; }
+          sa=$(gcloud config get-value account 2>/dev/null)
+          out=$(gcloud services enable run.googleapis.com artifactregistry.googleapis.com iamcredentials.googleapis.com "${P[@]}" 2>&1) \
+            || fail "Activation des API Cloud Run, Artifact Registry et IAM Credentials refusée pour $sa : active-les dans la console. $(tail -1 <<<"$out")"
+          out=$(gcloud iam service-accounts describe "$JOB_SA_NAME@$PROJECT_ID.iam.gserviceaccount.com" "${P[@]}" 2>&1) \
+            || fail "Compte de service $JOB_SA_NAME@$PROJECT_ID.iam.gserviceaccount.com introuvable : crée-le, sans aucun rôle. $(tail -1 <<<"$out")"
+          if ! out=$(gcloud artifacts repositories describe "$AR_REPO" --location "$REGION" "${P[@]}" 2>&1); then
+            grep -q NOT_FOUND <<<"$out" || fail "Lecture du dépôt d'images $AR_REPO refusée pour $sa : rôle « Administrateur Artifact Registry » manquant. $(tail -1 <<<"$out")"
+            out=$(gcloud artifacts repositories create "$AR_REPO" --repository-format docker --location "$REGION" \
+              --description "Images du moteur de combat de Kass'leek HQ (ADR-005)" "${P[@]}" 2>&1) \
+              || fail "Création du dépôt d'images $AR_REPO refusée pour $sa : rôle « Administrateur Artifact Registry » manquant. $(tail -1 <<<"$out")"
+            echo "Dépôt d'images $AR_REPO créé."
+          fi
+          # Nettoyage : les 2 images les plus récentes sont gardées, les autres supprimées (passage quotidien d'Artifact Registry).
+          printf '%s' '[{"name":"garder-2","action":{"type":"Keep"},"mostRecentVersions":{"keepCount":2}},{"name":"supprimer-le-reste","action":{"type":"Delete"},"condition":{"tagState":"ANY"}}]' > "$RUNNER_TEMP/nettoyage.json"
+          out=$(gcloud artifacts repositories set-cleanup-policies "$AR_REPO" --location "$REGION" --policy "$RUNNER_TEMP/nettoyage.json" --no-dry-run "${P[@]}" 2>&1) \
+            || fail "Règle de nettoyage du dépôt d'images refusée pour $sa. $(tail -1 <<<"$out")"
+
+      - name: Pousser l'image et mettre à jour le job Cloud Run
+        if: steps.change.outputs.build == 'true'
+        run: |
+          set -uo pipefail
+          P=(--project "$PROJECT_ID" --quiet)
+          fail() { echo "::error::$1 Voir docs/decisions/ADR-005-moteur-cloud-run.md."; exit 1; }
+          image="$REGION-docker.pkg.dev/$PROJECT_ID/$AR_REPO/moteur"
+          gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet >/dev/null 2>&1 || fail "Connexion de Docker à Artifact Registry impossible."
+          docker tag "moteur:$GITHUB_SHA" "$image:$GITHUB_SHA"
+          docker push -q "$image:$GITHUB_SHA" >/dev/null 2>"$RUNNER_TEMP/push.log" || fail "Envoi de l'image refusé : $(tail -1 "$RUNNER_TEMP/push.log")"
+          ref=$(docker image inspect "$image:$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          [ -n "$ref" ] || fail "Empreinte de l'image poussée introuvable."
+          # Job : 4 tâches en parallèle, 2 vCPU et 4 Gio chacune, 60 min au plus, aucun nouvel essai ; compte de service sans
+          # aucun rôle, aucune variable ni secret (l'entrée arrive par une adresse signée, posée à chaque exécution).
+          out=$(gcloud run jobs deploy "$JOB" --image "$ref" --region "$REGION" \
+            --service-account "$JOB_SA_NAME@$PROJECT_ID.iam.gserviceaccount.com" \
+            --cpu 2 --memory 4Gi --tasks 4 --parallelism 4 --max-retries 0 --task-timeout 3600s \
+            --labels app=kassleek-hq,role=moteur "${P[@]}" 2>&1) \
+            || fail "Création ou mise à jour du job $JOB refusée : rôles « Administrateur Cloud Run » et « Utilisateur du compte de service » (sur $JOB_SA_NAME) nécessaires au compte du workflow. $(tail -2 <<<"$out" | tr '\n' ' ')"
+          echo "Job $JOB à jour : $ref"
+
+      - name: Droit des Functions sur ce job seulement
+        if: steps.change.outputs.build == 'true'
+        run: |
+          set -uo pipefail
+          P=(--project "$PROJECT_ID" --quiet)
+          fail() { echo "::error::$1 Voir docs/decisions/ADR-005-moteur-cloud-run.md."; exit 1; }
+          # Compte d'exécution des Functions (2e génération, aucun compte choisi) : compte Compute Engine par défaut.
+          num=$(gcloud projects describe "$PROJECT_ID" --format 'value(projectNumber)' 2>"$RUNNER_TEMP/num.log") && [ -n "$num" ] \
+            || fail "Numéro du projet illisible : accorde « Développeur Cloud Run » sur le job $JOB au compte <numéro>-compute@developer.gserviceaccount.com dans la console. $(tail -1 "$RUNNER_TEMP/num.log")"
+          sa="$num-compute@developer.gserviceaccount.com"
+          # « Développeur Cloud Run » posé sur la ressource du job, pas sur le projet : lancer, lire et annuler ses exécutions.
+          out=$(gcloud run jobs add-iam-policy-binding "$JOB" --region "$REGION" --member "serviceAccount:$sa" \
+            --role roles/run.developer "${P[@]}" 2>&1) \
+            || fail "Rôle « Développeur Cloud Run » sur le job $JOB non accordé à $sa. $(tail -1 <<<"$out")"
+          echo "« Développeur Cloud Run » sur $JOB : $sa."
+
+  regles-storage:
+    # Règles Cloud Storage (aucun accès client), déployées à chaque changement de storage.rules : job à part de l'image, pour
+    # qu'un échec de l'un n'empêche pas l'autre.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      PROJECT_ID: leekwars-ais-prod
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Les règles ont-elles changé ?
+        id: change
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          deploy=true
+          if [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null \
+            && git diff --quiet "$BEFORE" HEAD -- storage.rules .github/workflows/moteur.yml; then
+            deploy=false
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
+          echo "Règles à déployer : $deploy"
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        if: steps.change.outputs.deploy == 'true'
+        with:
+          node-version: 22
+
+      - uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2
+        if: steps.change.outputs.deploy == 'true'
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
+      - name: Déployer les règles Cloud Storage
+        if: steps.change.outputs.deploy == 'true'
+        run: |
+          npx --yes firebase-tools@14.27.0 deploy --only storage --project "$PROJECT_ID" --non-interactive --force \
+            || { echo "::error::Règles Cloud Storage non déployées : active Storage en mode production dans la console Firebase (bucket par défaut), puis relance ce workflow à la main."; exit 1; }

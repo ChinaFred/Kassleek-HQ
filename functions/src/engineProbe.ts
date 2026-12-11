@@ -19,7 +19,7 @@ import { cutText } from "./turnReplay";
  * Sonde du moteur (jalon M1 du banc de combats, ADR-005) : prouve la chaîne HQ → Cloud Run → moteur officiel → Firestore.
  * - `runEngineProbe` (administrateur) : lit le code d'IA du commit en ligne du poireau dans son dépôt (jeton chiffré existant),
  *   le build du poireau dans son dernier combat solo rangé, prépare 4 tâches × 10 combats (miroir et contre 2 IA `Test_*`),
- *   range l'entrée dans Cloud Storage, crée des adresses signées propres à la sonde (1 h) et lance une exécution du job
+ *   range l'entrée dans Cloud Storage, crée des adresses signées propres à la sonde (90 min) et lance une exécution du job
  *   Cloud Run `kassleek-moteur` (image `moteur/`). Plafonds écrits ici, jamais lus de l'appelant.
  * - `followEngineProbe` (Cloud Tasks, toutes les 30 s) : lit l'état de l'exécution et les résultats des tâches, les valide et
  *   les agrège dans `engineProbes/{id}`, que l'app suit (`StreamBuilder`). Une seule sonde à la fois pour tout HQ.
@@ -47,8 +47,13 @@ export const REGION = "us-central1";
 export const JOB = "kassleek-moteur";
 /** IA de test du dépôt d'IA jouées contre le poireau (profils contrastés de son livre). */
 export const TEST_OPPONENTS = ["Test_Offensif", "Test_Tank"];
-/** Taille maximale lue d'un résultat de tâche. */
+/** Taille maximale d'un résultat de tâche : imposée à l'écriture (en-tête signé) et à la lecture (téléchargement borné). */
 export const MAX_RESULT_BYTES = 200_000;
+/** En-tête signé dans les adresses d'écriture ; le lanceur l'envoie tel quel (`moteur/lanceur`, `Sonde.PLAGE_SORTIE`). */
+export const RESULT_RANGE_HEADER = "x-goog-content-length-range";
+export const RESULT_RANGE = `0,${MAX_RESULT_BYTES}`;
+/** Recherche des exécutions d'une sonde abandonnée : au plus 15 min après son lancement. */
+export const SEARCH_MS = 15 * 60_000;
 const FOLLOW_EVERY_S = 30;
 const QUEUE = "followEngineProbe";
 const LOCK = "usage/engineProbeLock";
@@ -56,11 +61,11 @@ const BUCKET_PREFIX = "moteur/sondes";
 const TEXT = 300, SHORT = 80;
 
 const NO_JOB =
-  "Le job Cloud Run « kassleek-moteur » n'existe pas encore : le workflow « Déploiement Firebase » le crée quand les rôles " +
+  "Le job Cloud Run « kassleek-moteur » n'existe pas encore : le workflow « Moteur de combat » le crée quand les rôles " +
   "Google du compte de service du workflow sont accordés (voir docs/decisions/ADR-005-moteur-cloud-run.md), puis relance la sonde.";
 const NO_RIGHTS =
-  "Les Functions n'ont pas le droit de lancer le job Cloud Run « kassleek-moteur » : accorde à leur compte de service les rôles " +
-  "« Développeur Cloud Run » et « Utilisateur du compte de service » sur moteur-job (voir ADR-005).";
+  "Les Functions n'ont pas le droit de lancer le job Cloud Run « kassleek-moteur » : relance le workflow « Moteur de combat », " +
+  "qui accorde à leur compte de service le rôle « Développeur Cloud Run » sur ce job (voir ADR-005).";
 const NO_SIGN =
   "Adresses signées impossibles : accorde au compte de service des Functions le rôle « Créateur de jetons du compte de " +
   "service » sur lui-même et active Cloud Storage (voir ADR-005).";
@@ -201,6 +206,50 @@ export function executionState(e: any) {
     reussies: n(e?.succeededCount), echouees: n(e?.failedCount), annulees: n(e?.cancelledCount), enCours: n(e?.runningCount),
   };
 }
+
+/**
+ * Appel `jobs.run` en erreur : « refuse » si Cloud Run a répondu 4xx (aucune exécution créée), « incertain » sinon (délai
+ * dépassé, réseau : statut 0 ; erreur du serveur : 5xx) : une exécution a pu être créée.
+ */
+export function launchFailure(status: number): "refuse" | "incertain" {
+  return status >= 400 && status < 500 ? "refuse" : "incertain";
+}
+
+/** Où en était la sonde à l'échec : rien lancé (ou refus net), lancement au résultat incertain, exécution lancée. */
+export type ProbePhase = "avant" | "incertain" | "lancee";
+
+/**
+ * Suite d'un échec de `runEngineProbe`, selon la phase et l'annulation confirmée des exécutions qu'elle a pu créer :
+ * - avant : place du jour rendue, verrou levé ;
+ * - incertain : place gardée, verrou laissé (il expire seul) ; recherche des exécutions en file si l'annulation n'est pas confirmée ;
+ * - lancée : place gardée ; verrou levé seulement si l'annulation est confirmée, recherche en file sinon.
+ */
+export function failurePlan(phase: ProbePhase, cancelConfirmed: boolean) {
+  if (phase === "avant") return { rendrePlace: true, leverVerrou: true, chercher: false };
+  return { rendrePlace: false, leverVerrou: phase === "lancee" && cancelConfirmed, chercher: !cancelConfirmed };
+}
+
+/** Nom d'exécution rendu par Cloud Run, accepté seulement sous le job attendu (`jobPath`). */
+export function isOwnExecution(name: unknown, jobPath: string): name is string {
+  return typeof name === "string" && name.startsWith(`${jobPath}/executions/`) && /^[A-Za-z0-9-]+$/.test(name.slice(jobPath.length + 12));
+}
+
+/**
+ * Exécutions du job créées depuis `sinceMs` (marge de 60 s pour l'écart d'horloge), d'après `executions.list`. Le job ne sert
+ * qu'à la sonde et le verrou n'en laisse qu'une à la fois : toute exécution récente est celle de la sonde en cours.
+ */
+export function recentExecutions(list: unknown, sinceMs: number, jobPath: string): { name: string; finie: boolean }[] {
+  const items = Array.isArray(list) ? list : [];
+  return items
+    .filter((e: any) => isOwnExecution(e?.name, jobPath) && Date.parse(String(e?.createTime ?? "")) >= sinceMs - 60_000)
+    .map((e: any) => ({ name: e.name as string, finie: executionState(e).finie }));
+}
+
+/** Annulation confirmée : au moins une exécution récente trouvée, et chacune annulée ou déjà finie. */
+export const cancelConfirmed = (r: { recentes: number; aAnnuler: number; annulees: number }) => r.recentes > 0 && r.annulees === r.aAnnuler;
+
+/** Mise en file Cloud Tasks refusée parce que la tâche du même nom existe déjà (relevé rejoué) : c'est un succès. */
+export const taskAlreadyExists = (e: any): boolean => /task-already-exists/.test(String(e?.code ?? ""));
 
 export type FightResult = {
   cle: string; adversaire: string | null; camp: number | null; jumeau: string | null; graine: number | null;
@@ -361,7 +410,10 @@ class CloudRunError extends Error {
   }
 }
 
-/** Appel à l'API Cloud Run v2 (`path` après `https://run.googleapis.com/v2/`). Erreur : `CloudRunError` (statut, message). */
+/**
+ * Appel à l'API Cloud Run v2 (`path` après `https://run.googleapis.com/v2/`). Erreur : `CloudRunError` (statut HTTP, ou 0 si la
+ * requête n'a pas abouti : réseau, délai de 20 s dépassé).
+ */
 async function cloudRun(path: string, init: { method?: string; body?: unknown } = {}): Promise<any> {
   credential ??= applicationDefault();
   const { access_token } = await credential.getAccessToken();
@@ -389,6 +441,7 @@ const jobPath = () => `projects/${projectId()}/locations/${REGION}/jobs/${JOB}`;
 const bucket = () => getStorage().bucket();
 const objectPrefix = (id: string) => `${BUCKET_PREFIX}/${id}`;
 const resultObject = (id: string, t: number) => `${objectPrefix(id)}/resultat-${t}.json`;
+const inputObject = (id: string) => `${objectPrefix(id)}/entree.json.gz`;
 
 /** Graine d'un combat : entier de 1 à 2^31 − 1, tiré au hasard (crypto). */
 const seed = () => randomInt(1, 2 ** 31 - 1);
@@ -412,11 +465,63 @@ async function releaseLock(id: string) {
   }).catch((e) => console.error(`Sonde ${id} : verrou non levé`, e?.message ?? e));
 }
 
+/** Supprime l'entrée de la sonde (elle porte le code des IA) ; sans effet si elle n'existe pas. */
+async function deleteInput(id: string) {
+  await bucket().file(inputObject(id)).delete({ ignoreNotFound: true })
+    .catch((e: any) => console.error(`Sonde ${id} : entrée non supprimée`, e?.message ?? e));
+}
+
+/** Annule une exécution ; vrai si l'annulation est acceptée, ou si l'exécution est déjà finie ou n'existe pas. */
+async function cancelExecution(name: string): Promise<boolean> {
+  try {
+    await cloudRun(`${name}:cancel`, { method: "POST", body: {} });
+    return true;
+  } catch (e: any) {
+    console.error(`Exécution ${name} : annulation refusée`, e?.message ?? e);
+    try {
+      return executionState(await cloudRun(name)).finie;
+    } catch (w: any) {
+      return w instanceof CloudRunError && w.status === 404;
+    }
+  }
+}
+
+/** Cherche les exécutions du job créées depuis `sinceMs` et annule celles qui tournent encore. Erreur de liste : levée. */
+async function cancelRecentExecutions(sinceMs: number) {
+  const list = await cloudRun(`${jobPath()}/executions?pageSize=100`);
+  const recent = recentExecutions(list?.executions, sinceMs, jobPath());
+  const running = recent.filter((e) => !e.finie);
+  let annulees = 0;
+  for (const e of running) if (await cancelExecution(e.name)) annulees++;
+  return { recentes: recent.length, aAnnuler: running.length, annulees };
+}
+
+/** Met en file un relevé (ou une recherche d'exécutions) dans 30 s ; une tâche du même nom déjà en file compte comme réussie. */
+async function enqueueFollow(id: string, n: number, chercher: boolean) {
+  try {
+    await getFunctions().taskQueue(QUEUE).enqueue(
+      { probeId: id, n, ...(chercher ? { chercher: true } : {}) },
+      { scheduleDelaySeconds: FOLLOW_EVERY_S, id: `${id}-${chercher ? "chercher" : "suivi"}-${n}`, dispatchDeadlineSeconds: 120 },
+    );
+  } catch (e: any) {
+    if (!taskAlreadyExists(e)) throw e;
+  }
+}
+
+const UNCERTAIN =
+  "Lancement incertain (Cloud Run n'a pas répondu à temps ou était en erreur) : toute exécution créée est recherchée et " +
+  "annulée. La sonde du jour est comptée ; une nouvelle sonde sera possible dans au plus 85 min.";
+const NOT_CANCELLED =
+  "Exécution lancée puis abandonnée, annulation non confirmée : elle est recherchée et annulée. Une nouvelle sonde sera " +
+  "possible dans au plus 85 min.";
+
 /**
  * `runEngineProbe({leekId})` (administrateur) : lance la sonde du moteur sur un poireau de l'administrateur. Rend `{id}`
  * (`engineProbes/{id}`, suivi par l'app). Refus : pas administrateur, poireau inconnu, sonde déjà en cours (`details.id`),
  * plafond du jour, pas de version en ligne, livre ou IA de test absents du commit, pas de combat solo rangé, job absent ou
- * droits Google manquants (message : quoi faire). Rien n'est facturé avant le contrôle du verrou et du plafond.
+ * droits Google manquants (message : quoi faire). Rien n'est facturé avant le contrôle du verrou et du plafond. Une exécution
+ * créée n'est jamais laissée sans suivi : abandonnée, elle est annulée, et le verrou reste tant que l'annulation n'est pas
+ * confirmée (`failurePlan`).
  */
 export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300, memory: "1GiB" }, async (req) => {
   const started = Date.now();
@@ -445,17 +550,38 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     });
   });
 
-  // Vrai dès que Cloud Run a accepté l'exécution : seule une sonde lancée garde sa place du jour.
-  let launched = false;
+  let phase: ProbePhase = "avant";
+  let execution: string | null = null;
+  let launchedAt = 0;
   const fail = async (e: unknown): Promise<never> => {
-    const message = e instanceof HttpsError ? e.message : "Erreur inattendue du serveur.";
-    if (!(e instanceof HttpsError)) console.error(`Sonde ${ref.id} : échec de la préparation`, (e as any)?.message ?? e);
-    await ref.update({ status: "echec", error: message, endedAt: FieldValue.serverTimestamp() })
-      .catch((w: any) => console.error(`Sonde ${ref.id} : échec non rangé`, w?.message ?? w));
-    if (!launched) {
+    let confirmed = false;
+    if (phase === "lancee" && execution) {
+      confirmed = await cancelExecution(execution);
+    } else if (phase !== "avant") {
+      // Exécution inconnue (lancement incertain, ou nom refusé) : cherchée parmi les exécutions récentes du job.
+      confirmed = await cancelRecentExecutions(launchedAt).then(cancelConfirmed).catch((w: any) => {
+        console.error(`Sonde ${ref.id} : recherche des exécutions impossible`, w?.message ?? w);
+        return false;
+      });
+    }
+    const plan = failurePlan(phase, confirmed);
+    const message = phase === "incertain" ? UNCERTAIN
+      : phase === "lancee" && !confirmed ? NOT_CANCELLED
+      : e instanceof HttpsError ? e.message : "Erreur inattendue du serveur.";
+    if (!(e instanceof HttpsError)) console.error(`Sonde ${ref.id} : échec (${phase})`, (e as any)?.message ?? e);
+    await ref.update({
+      status: "echec", error: message, endedAt: FieldValue.serverTimestamp(),
+      ...(plan.chercher ? { chercherDepuis: Timestamp.fromMillis(launchedAt) } : {}),
+    }).catch((w: any) => console.error(`Sonde ${ref.id} : échec non rangé`, w?.message ?? w));
+    await deleteInput(ref.id);
+    if (plan.rendrePlace) {
       await quota.update({ count: FieldValue.increment(-1) }).catch((w: any) => console.error(`Sonde ${ref.id} : place du jour non rendue`, w?.message ?? w));
     }
-    await releaseLock(ref.id);
+    if (plan.chercher) {
+      await enqueueFollow(ref.id, 1, true).catch((w: any) => console.error(`Sonde ${ref.id} : recherche des exécutions non mise en file`, w?.message ?? w));
+    }
+    if (plan.leverVerrou) await releaseLock(ref.id);
+    if (phase !== "avant") throw new HttpsError("unavailable", message);
     throw e instanceof HttpsError ? e : new HttpsError("internal", message);
   };
 
@@ -480,19 +606,23 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     for (const p of [ai, ...tests.map((x) => x.ai)]) {
       if (!files.some((f) => f.path === p)) throw new HttpsError("failed-precondition", `src/${p} absent du commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
     }
-    const sources = await readBlobs(repo, files, started + 150_000);
+    // Build avant les blobs : un échec prévisible (pas de combat solo rangé) ne relit pas tout le dépôt.
     const { build, fightId } = await latestBuild(uid, leekName);
+    const sources = await readBlobs(repo, files, started + 150_000);
     const seeds = Array.from({ length: TASKS * FIGHTS_PER_TASK }, seed);
     const plan = probePlan({ id: leekId, name: leekName, farmerId, farmerName: String(leek.farmerName ?? "Kassleek"), ai, build }, tests, seeds);
 
-    // Entrée et adresses signées propres à la sonde (lecture de l'entrée, écriture d'un résultat par tâche), 1 h.
+    // Entrée et adresses signées propres à la sonde (lecture de l'entrée, écriture d'un résultat par tâche), 90 min. Écriture
+    // bornée par Cloud Storage : l'en-tête signé `x-goog-content-length-range` refuse plus de MAX_RESULT_BYTES octets.
     const b = bucket();
     const expires = Date.now() + URL_TTL_MS;
     let inputUrl: string, outputs: string[];
     try {
-      outputs = await Promise.all(plan.map((_, t) => b.file(resultObject(ref.id, t)).getSignedUrl({ version: "v4", action: "write", expires, contentType: "application/json" }).then(([u]) => u)));
+      outputs = await Promise.all(plan.map((_, t) => b.file(resultObject(ref.id, t)).getSignedUrl({
+        version: "v4", action: "write", expires, contentType: "application/json", extensionHeaders: { [RESULT_RANGE_HEADER]: RESULT_RANGE },
+      }).then(([u]) => u)));
       const input = gzipSync(Buffer.from(JSON.stringify(probeInput(ref.id, online.commit, sources, plan, outputs)), "utf8"));
-      const entree = b.file(`${objectPrefix(ref.id)}/entree.json.gz`);
+      const entree = b.file(inputObject(ref.id));
       await entree.save(input, { contentType: "application/gzip", resumable: false });
       [inputUrl] = await entree.getSignedUrl({ version: "v4", action: "read", expires });
     } catch (e: any) {
@@ -501,31 +631,28 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     }
 
     let op: any;
-    const launchedAt = Date.now();
+    launchedAt = Date.now();
     try {
       op = await cloudRun(`${jobPath()}:run`, { method: "POST", body: runBody(inputUrl) });
     } catch (e: any) {
-      if (e instanceof CloudRunError) throw new HttpsError("failed-precondition", runRefusal(e.status, e.message), { reason: e.status === 404 ? "no-job" : "cloud-run" });
-      throw e;
+      if (!(e instanceof CloudRunError)) throw e;
+      if (launchFailure(e.status) === "incertain") {
+        phase = "incertain";
+        throw e;
+      }
+      throw new HttpsError("failed-precondition", runRefusal(e.status, e.message), { reason: e.status === 404 ? "no-job" : "cloud-run" });
     }
-    launched = true;
-    const execution = String(op?.metadata?.name ?? "");
-    if (!/^projects\/[^/]+\/locations\/[^/]+\/jobs\/[^/]+\/executions\/[A-Za-z0-9-]+$/.test(execution)) {
-      throw new HttpsError("internal", "Cloud Run n'a pas rendu l'exécution lancée.");
-    }
+    phase = "lancee";
+    const name = op?.metadata?.name;
+    if (!isOwnExecution(name, jobPath())) throw new HttpsError("internal", "Cloud Run n'a pas rendu l'exécution lancée.");
+    execution = name;
     await ref.update({
       status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), repo: repo.name, combatSource: fightId, execution,
       launchedAt: Timestamp.fromMillis(launchedAt),
       plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau }) => ({ cle, tache, adversaire, camp, jumeau })),
     });
-    try {
-      await getFunctions().taskQueue(QUEUE).enqueue({ probeId: ref.id, n: 1 }, { scheduleDelaySeconds: FOLLOW_EVERY_S, id: `${ref.id}-1`, dispatchDeadlineSeconds: 120 });
-    } catch (e: any) {
-      // Sans suivi, personne ne relèverait l'exécution : elle est annulée plutôt que laissée tourner.
-      console.error(`Sonde ${ref.id} : mise en file du suivi impossible`, e?.message ?? e);
-      await cloudRun(`${execution}:cancel`, { method: "POST", body: {} }).catch((w) => console.error(`Sonde ${ref.id} : annulation impossible`, w?.message ?? w));
-      throw new HttpsError("unavailable", "Suivi de la sonde impossible (Cloud Tasks) : exécution annulée, réessaie plus tard.");
-    }
+    // Sans suivi, personne ne relèverait l'exécution : un échec ici passe par `fail`, qui l'annule.
+    await enqueueFollow(ref.id, 1, false);
     return { id: ref.id };
   } catch (e) {
     return fail(e);
@@ -537,9 +664,9 @@ async function readTask(id: string, t: number, expected: string[]) {
   const file = bucket().file(resultObject(id, t));
   const [exists] = await file.exists();
   if (!exists) return null;
-  const [meta] = await file.getMetadata();
-  if (Number(meta.size) > MAX_RESULT_BYTES) return { error: `Tâche ${t} : résultat de plus de ${MAX_RESULT_BYTES} octets.` };
-  const [bytes] = await file.download();
+  // Lecture bornée (MAX_RESULT_BYTES + 1 octets au plus) : un objet remplacé entre deux appels ne fait pas lire plus.
+  const [bytes] = await file.download({ start: 0, end: MAX_RESULT_BYTES });
+  if (bytes.length > MAX_RESULT_BYTES) return { error: `Tâche ${t} : résultat de plus de ${MAX_RESULT_BYTES} octets.` };
   let raw: unknown;
   try {
     raw = JSON.parse(bytes.toString("utf8"));
@@ -549,11 +676,14 @@ async function readTask(id: string, t: number, expected: string[]) {
   return checkTaskResult(raw, t, expected);
 }
 
-/** Relève l'exécution et les résultats d'une sonde ; rend vrai si elle est close (terminée, en échec ou hors délai). */
-async function followOnce(id: string): Promise<boolean> {
+/**
+ * Relève l'exécution et les résultats d'une sonde. `fini` : la sonde est close (terminée, ou hors délai) ; `leverVerrou` : aucune
+ * exécution ne tourne plus (finie, ou annulation confirmée).
+ */
+async function followOnce(id: string): Promise<{ fini: boolean; leverVerrou: boolean }> {
   const ref = getFirestore().doc(`engineProbes/${id}`);
   const s = (await ref.get()).data();
-  if (!s || s.status !== "en_cours") return true;
+  if (!s || s.status !== "en_cours") return { fini: true, leverVerrou: true };
   const launchedAt = s.launchedAt?.toMillis?.() ?? 0;
   const plan: { cle: string; tache: number }[] = Array.isArray(s.plan) ? s.plan : [];
   const tasks: (TaskResult | null)[] = [];
@@ -566,15 +696,15 @@ async function followOnce(id: string): Promise<boolean> {
   const state = executionState(await cloudRun(String(s.execution)));
   const late = Date.now() - launchedAt > FOLLOW_DEADLINE_MS;
   const done = state.finie || late;
-  if (late && !state.finie) {
-    await cloudRun(`${s.execution}:cancel`, { method: "POST", body: {} }).catch((e) => console.error(`Sonde ${id} : annulation impossible`, e?.message ?? e));
-  }
+  const stopped = state.finie || (late && (await cancelExecution(String(s.execution))));
   const failed = tasks.map((t, i) => (t?.etat === "echec" ? `Tâche ${i} : ${t.erreur ?? "échec"}` : null)).filter((x): x is string => x !== null);
   if (done) {
     if (state.echouees) failed.push(`${state.echouees} tâche(s) en échec selon Cloud Run : voir les journaux du job.`);
     tasks.forEach((t, i) => { if (!t) failed.push(`Tâche ${i} : aucun résultat.`); });
   }
-  const error = late && !state.finie ? "Délai dépassé : exécution annulée." : [...errors, ...failed].slice(0, 6).join(" ") || null;
+  const error = late && !state.finie
+    ? (stopped ? "Délai dépassé : exécution annulée." : "Délai dépassé, annulation non confirmée : exécution recherchée et annulée.")
+    : [...errors, ...failed].slice(0, 6).join(" ") || null;
   await ref.update({
     taches: tasks.map((t, i) => ({ tache: i, etat: t?.etat ?? null, combats: t?.combats.length ?? 0, erreur: t?.erreur ?? null })),
     execution_etat: state,
@@ -582,43 +712,63 @@ async function followOnce(id: string): Promise<boolean> {
     combats: fightRows(tasks),
     error,
     ...(done ? { status: "terminee", endedAt: FieldValue.serverTimestamp() } : {}),
+    ...(done && !stopped ? { chercherDepuis: Timestamp.fromMillis(launchedAt) } : {}),
   });
-  if (done) {
-    // L'entrée porte le code des IA : supprimée dès la fin (les résultats restent).
-    await bucket().file(`${objectPrefix(id)}/entree.json.gz`).delete({ ignoreNotFound: true })
-      .catch((e: any) => console.error(`Sonde ${id} : entrée non supprimée`, e?.message ?? e));
-  }
-  return done;
+  // L'entrée porte le code des IA : supprimée dès la fin (les résultats restent jusqu'à la règle de cycle de vie du bucket).
+  if (done) await deleteInput(id);
+  if (done && !stopped) await enqueueFollow(id, 1, true);
+  return { fini: done, leverVerrou: stopped };
 }
 
-/** Suivi d'une sonde (Cloud Tasks) : relevé, puis nouveau passage dans 30 s tant qu'elle n'est pas close. */
-export const followEngineProbe = onTaskDispatched<{ probeId: string; n: number }>(
+/**
+ * Recherche des exécutions d'une sonde abandonnée (lancement incertain, annulation non confirmée) : annule celles qui tournent.
+ * Close dès qu'une annulation est confirmée, ou après `SEARCH_MS`. Le verrou n'est jamais levé ici : il expire seul.
+ */
+async function searchOnce(id: string): Promise<boolean> {
+  const ref = getFirestore().doc(`engineProbes/${id}`);
+  const since = (await ref.get()).get("chercherDepuis")?.toMillis?.();
+  if (typeof since !== "number") return true;
+  const r = await cancelRecentExecutions(since);
+  const confirmed = cancelConfirmed(r);
+  await ref.update({ recherche: { ...r, confirmee: confirmed, le: FieldValue.serverTimestamp() } });
+  return confirmed || Date.now() - since > SEARCH_MS;
+}
+
+/** Suivi d'une sonde (Cloud Tasks) : relevé (ou recherche d'exécutions), puis nouveau passage dans 30 s tant qu'il le faut. */
+export const followEngineProbe = onTaskDispatched<{ probeId: string; n: number; chercher?: boolean }>(
   { timeoutSeconds: 120, memory: "512MiB", retryConfig: { maxAttempts: 3, minBackoffSeconds: 30 }, rateLimits: { maxConcurrentDispatches: 2 } },
   async (req) => {
     const id = String(req.data?.probeId ?? "");
     const n = int(req.data?.n, 1, 10_000) ?? 1;
+    const search = req.data?.chercher === true;
     if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return;
-    let done: boolean;
     try {
       // Relevé idempotent : un nouvel essai après un échec de la mise en file le refait sans dommage.
-      done = await followOnce(id);
-      if (!done) {
-        await getFunctions().taskQueue(QUEUE).enqueue({ probeId: id, n: n + 1 }, { scheduleDelaySeconds: FOLLOW_EVERY_S, id: `${id}-${n + 1}`, dispatchDeadlineSeconds: 120 });
+      if (search) {
+        if (!(await searchOnce(id))) await enqueueFollow(id, n + 1, true);
+        return;
       }
+      const r = await followOnce(id);
+      if (!r.fini) await enqueueFollow(id, n + 1, false);
+      if (r.fini && r.leverVerrou) await releaseLock(id);
     } catch (e: any) {
-      console.error(`Sonde ${id} : relevé ${n} en échec`, e?.message ?? e);
+      console.error(`Sonde ${id} : ${search ? "recherche" : "relevé"} ${n} en échec`, e?.message ?? e);
       if (req.retryCount + 1 < 3) throw e;
-      // Dernier essai : la sonde est close en erreur plutôt que laissée « en cours », et son exécution annulée.
-      const execution = (await getFirestore().doc(`engineProbes/${id}`).get()).get("execution");
-      if (typeof execution === "string" && execution) {
-        await cloudRun(`${execution}:cancel`, { method: "POST", body: {} }).catch((w) => console.error(`Sonde ${id} : annulation impossible`, w?.message ?? w));
-      }
-      await getFirestore().doc(`engineProbes/${id}`).update({
+      if (search) return; // Verrou : expire seul.
+      // Dernier essai : la sonde est close en erreur plutôt que laissée « en cours », son entrée supprimée, son exécution annulée ;
+      // le verrou n'est levé que si l'annulation est confirmée, sinon l'exécution est recherchée.
+      const ref = getFirestore().doc(`engineProbes/${id}`);
+      const s = (await ref.get().catch(() => null))?.data();
+      const execution = s?.execution;
+      const stopped = typeof execution === "string" && execution !== "" && (await cancelExecution(execution));
+      await ref.update({
         status: "echec", error: e instanceof CloudRunError ? runRefusal(e.status, e.message) : "Suivi de la sonde impossible : voir les journaux des Functions.",
         endedAt: FieldValue.serverTimestamp(),
+        ...(!stopped && s?.launchedAt ? { chercherDepuis: s.launchedAt } : {}),
       }).catch((w: any) => console.error(`Sonde ${id} : échec non rangé`, w?.message ?? w));
-      done = true;
+      await deleteInput(id);
+      if (stopped) await releaseLock(id);
+      else await enqueueFollow(id, 1, true).catch((w: any) => console.error(`Sonde ${id} : recherche non mise en file`, w?.message ?? w));
     }
-    if (done) await releaseLock(id);
   },
 );

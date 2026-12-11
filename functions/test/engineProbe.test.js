@@ -11,6 +11,8 @@ const { HttpsError } = require("firebase-functions/v2/https");
 const {
   probeParams, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
   probeMeasures, fightRows, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
+  launchFailure, failurePlan, isOwnExecution, recentExecutions, cancelConfirmed, taskAlreadyExists, URL_TTL_MS, FOLLOW_DEADLINE_MS,
+  MAX_RESULT_BYTES, RESULT_RANGE_HEADER, RESULT_RANGE,
 } = require("../lib/engineProbe.js");
 const entree = require("./fixtures/moteur-entree.json");
 const essai0 = require("./fixtures/moteur-resultat-essai-0.json");
@@ -107,8 +109,71 @@ test("probeInput : la fixture d'entrée a le format exact lu par moteur/lanceur"
 
 test("runRefusal : job absent et droits manquants disent quoi faire", () => {
   assert.match(runRefusal(404, "Resource not found"), /n'existe pas encore.*rôles.*ADR-005/s);
-  assert.match(runRefusal(403, "Permission denied"), /Développeur Cloud Run/);
+  assert.match(runRefusal(403, "Permission denied"), /Développeur Cloud Run.*sur ce job/);
   assert.match(runRefusal(500, "boom"), /Cloud Run refuse \(500\) : boom/);
+});
+
+test("launchFailure : 4xx = refus net (rien créé) ; délai dépassé, réseau ou 5xx = lancement incertain", () => {
+  for (const st of [400, 401, 403, 404, 409, 429]) assert.strictEqual(launchFailure(st), "refuse", String(st));
+  for (const st of [0, 500, 502, 503, 504]) assert.strictEqual(launchFailure(st), "incertain", String(st));
+});
+
+test("failurePlan : place, verrou et recherche selon la phase et l'annulation confirmée", () => {
+  // Rien lancé : place rendue, verrou levé.
+  assert.deepStrictEqual(failurePlan("avant", false), { rendrePlace: true, leverVerrou: true, chercher: false });
+  // Lancement incertain : place gardée, verrou jamais levé (il expire seul) ; recherche tant que l'annulation n'est pas confirmée.
+  assert.deepStrictEqual(failurePlan("incertain", false), { rendrePlace: false, leverVerrou: false, chercher: true });
+  assert.deepStrictEqual(failurePlan("incertain", true), { rendrePlace: false, leverVerrou: false, chercher: false });
+  // Lancée puis abandonnée : verrou levé seulement si l'annulation est confirmée.
+  assert.deepStrictEqual(failurePlan("lancee", true), { rendrePlace: false, leverVerrou: true, chercher: false });
+  assert.deepStrictEqual(failurePlan("lancee", false), { rendrePlace: false, leverVerrou: false, chercher: true });
+});
+
+test("isOwnExecution et recentExecutions : seules les exécutions récentes du job, nom vérifié", () => {
+  const job = "projects/p/locations/us-central1/jobs/kassleek-moteur";
+  assert.ok(isOwnExecution(`${job}/executions/kassleek-moteur-abc12`, job));
+  for (const bad of [null, 42, "", `${job}/executions/`, `${job}/executions/a/b`, `${job}/executions/a:cancel`, "projects/p/locations/us-central1/jobs/autre/executions/x"]) {
+    assert.strictEqual(isOwnExecution(bad, job), false, String(bad));
+  }
+  const since = Date.parse("2026-12-11T12:00:00Z");
+  const list = [
+    { name: `${job}/executions/vieille`, createTime: "2026-12-11T11:00:00Z" },
+    { name: `${job}/executions/marge`, createTime: "2026-12-11T11:59:30Z" },
+    { name: `${job}/executions/finie`, createTime: "2026-12-11T12:00:05Z", completionTime: "2026-12-11T12:01:00Z" },
+    { name: `${job}/executions/encours`, createTime: "2026-12-11T12:00:06Z" },
+    { name: "projects/p/locations/us-central1/jobs/autre/executions/x", createTime: "2026-12-11T12:00:07Z" },
+    { name: `${job}/executions/sansdate` },
+  ];
+  assert.deepStrictEqual(recentExecutions(list, since, job), [
+    { name: `${job}/executions/marge`, finie: false },
+    { name: `${job}/executions/finie`, finie: true },
+    { name: `${job}/executions/encours`, finie: false },
+  ]);
+  assert.deepStrictEqual(recentExecutions(undefined, since, job), []);
+});
+
+test("cancelConfirmed : au moins une exécution trouvée, toutes annulées ou finies", () => {
+  assert.strictEqual(cancelConfirmed({ recentes: 0, aAnnuler: 0, annulees: 0 }), false);
+  assert.strictEqual(cancelConfirmed({ recentes: 1, aAnnuler: 0, annulees: 0 }), true);
+  assert.strictEqual(cancelConfirmed({ recentes: 2, aAnnuler: 2, annulees: 2 }), true);
+  assert.strictEqual(cancelConfirmed({ recentes: 2, aAnnuler: 2, annulees: 1 }), false);
+});
+
+test("taskAlreadyExists : tâche Cloud Tasks déjà en file (relevé rejoué) reconnue, autres erreurs non", () => {
+  assert.ok(taskAlreadyExists({ code: "functions/task-already-exists" }));
+  assert.ok(!taskAlreadyExists({ code: "functions/unavailable" }));
+  assert.ok(!taskAlreadyExists(null));
+});
+
+test("délais cohérents : adresses signées au-delà d'une tâche, verrou au-delà du suivi ; écriture bornée", () => {
+  assert.ok(URL_TTL_MS > TASK_TIMEOUT_S * 1000);
+  assert.ok(FOLLOW_DEADLINE_MS > TASK_TIMEOUT_S * 1000);
+  assert.strictEqual(RESULT_RANGE_HEADER, "x-goog-content-length-range");
+  assert.strictEqual(RESULT_RANGE, `0,${MAX_RESULT_BYTES}`);
+  // Le lanceur envoie la même plage (constante en dur dans Sonde.java).
+  const sonde = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../moteur/lanceur/src/com/kassleek/moteur/Sonde.java"), "utf8");
+  assert.match(sonde, new RegExp(`PLAGE_SORTIE = "${RESULT_RANGE}"`));
+  assert.ok(essai0.format && JSON.stringify(essai0).length < MAX_RESULT_BYTES);
 });
 
 test("executionState : terminée à completionTime, compteurs bornés", () => {

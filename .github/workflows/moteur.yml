@@ -103,11 +103,11 @@ jobs:
           # Empreinte de l'image dans Artifact Registry : l'image locale peut porter d'autres empreintes (miroir du runner).
           ref=$(docker image inspect "$image:$GITHUB_SHA" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F -m1 "$image@" || true)
           [ -n "$ref" ] || fail "Empreinte de l'image poussée introuvable."
-          # Job : 8 tâches en parallèle, 2 vCPU et 4 Gio chacune, 60 min au plus, aucun nouvel essai ; compte de service sans
+          # Job : 8 tâches en parallèle, 2 vCPU et 8 Gio chacune, 60 min au plus, aucun nouvel essai ; compte de service sans
           # aucun rôle, aucune variable ni secret (l'entrée arrive par une adresse signée, posée à chaque exécution).
           out=$(gcloud run jobs deploy "$JOB" --image "$ref" --region "$REGION" \
             --service-account "$JOB_SA_NAME@$PROJECT_ID.iam.gserviceaccount.com" \
-            --cpu 2 --memory 4Gi --tasks 8 --parallelism 8 --max-retries 0 --task-timeout 3600s --clear-env-vars \
+            --cpu 2 --memory 8Gi --tasks 8 --parallelism 8 --max-retries 0 --task-timeout 3600s --clear-env-vars \
             --labels app=kassleek-hq,role=moteur "${P[@]}" 2>&1) \
             || fail "Création ou mise à jour du job $JOB refusée : rôles « Administrateur Cloud Run » et « Utilisateur du compte de service » (sur $JOB_SA_NAME) nécessaires au compte du workflow. $(tail -2 <<<"$out" | tr '\n' ' ')"
           echo "Job $JOB à jour : $ref"

@@ -30,7 +30,7 @@ import { cutText } from "./turnReplay";
 export const PROBE_FORMAT = "moteur-sonde/1";
 export const RESULT_FORMAT = "moteur-sonde-resultat/1";
 /**
- * Plafonds durs de la sonde (M1) : 8 tâches de 5 combats, 2 vCPU et 4 Gio par tâche, 60 min par tâche au plus. Sonde du
+ * Plafonds durs de la sonde (M1) : 8 tâches de 5 combats, 2 vCPU et 8 Gio par tâche, 60 min par tâche au plus. Sonde du
  * 2026-12-11 sur Cloud Run (4 tâches de 10 combats) : délai atteint, 28 combats sur 40 (médiane 158 s, max 582 s par combat),
  * d'où 5 combats par tâche.
  */
@@ -268,6 +268,8 @@ export type FightResult = {
   /** Tour d'IA le plus long de chaque camp (ms), null si absent. */
   tourMaxMs: { nous: number | null; eux: number | null };
   /** PV restants et PV max de chaque camp à la fin du combat (poireaux seuls) ; null : lanceur antérieur, ou combat non joué. */
+  /** Mémoire résidente du lanceur après le combat (Mo) ; null : lanceur antérieur. */
+  rssMo: number | null;
   pv: { nous: number; eux: number } | null; pvMax: { nous: number; eux: number } | null;
   exception: string | null; empreinte: string | null;
 };
@@ -317,6 +319,7 @@ export function checkTaskResult(raw: unknown, tache: number, expected: string[])
       coupures: { nous: coupures.nous ?? 0, eux: coupures.eux ?? 0 },
       coupuresHorloge: horloge && { nous: horloge.nous ?? 0, eux: horloge.eux ?? 0 },
       erreurs: { nous: erreurs.nous ?? 0, eux: erreurs.eux ?? 0 }, tourMaxMs: tourMax,
+      rssMo: int(c.rssMo, 0, 1_000_000),
       pv: pv.nous !== null && pv.eux !== null ? { nous: pv.nous, eux: pv.eux } : null,
       pvMax: pvMax.nous !== null && pvMax.eux !== null ? { nous: pvMax.nous, eux: pvMax.eux } : null,
       exception: cutText(c.exception, TEXT), empreinte,
@@ -408,6 +411,12 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
   const distinct = all.length > 0 && all.every((c) => c.coupuresHorloge !== null);
   const clock = (c: FightResult) => (c.coupuresHorloge?.nous ?? 0) + (c.coupuresHorloge?.eux ?? 0);
   const turns = all.flatMap((c) => [c.tourMaxMs.nous, c.tourMaxMs.eux]).filter((x): x is number => x !== null);
+  // Mémoire gagnée par combat : (dernier − premier relevé) / combats entre les deux, par tâche ; une fuite la rend positive.
+  const growth = tasks.flatMap((t) => {
+    const rss = (t?.combats ?? []).map((c) => c.rssMo).filter((x): x is number => x !== null);
+    return rss.length > 1 ? [(rss[rss.length - 1] - rss[0]) / (rss.length - 1)] : [];
+  });
+  const growthMedian = median(growth);
   const margins = ok.map(pvMargin).filter((x): x is number => x !== null);
   const guards = tasks.map((t) => t?.horlogeTourMs ?? null).filter((x): x is number => x !== null);
   return {
@@ -429,6 +438,7 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
     horlogeTourMs: guards.length ? Math.min(...guards) : null,
     erreursIA: all.reduce((s, c) => s + c.erreurs.nous + c.erreurs.eux, 0),
     echecsMoteur: all.filter((c) => c.exception !== null).length,
+    memoireParCombatMo: growthMedian === null ? null : Math.round(growthMedian),
     nonJoues: tasks.reduce((s, t) => s + (t?.nonJoues ?? 0), 0),
     margePv: { mediane: median(margins), min: margins.length ? Math.min(...margins) : null, max: margins.length ? Math.max(...margins) : null, n: margins.length },
     // « non » dès qu'une paire diffère (définitif) ; « oui » seulement quand toutes les paires sont comparées.
@@ -442,7 +452,7 @@ export const fightRows = (tasks: (TaskResult | null)[]) =>
     cle: c.cle, adversaire: c.adversaire, camp: c.camp, jumeau: c.jumeau, vainqueur: c.vainqueur, tours: c.tours, ms: c.ms,
     coupures: c.coupures.nous + c.coupures.eux,
     coupuresHorloge: c.coupuresHorloge === null ? null : c.coupuresHorloge.nous + c.coupuresHorloge.eux, exception: c.exception,
-    margePv: pvMargin(c),
+    margePv: pvMargin(c), rssMo: c.rssMo,
   }));
 
 // ---------------------------------------------------------------------------------------------------------------------

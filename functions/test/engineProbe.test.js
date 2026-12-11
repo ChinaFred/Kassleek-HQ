@@ -381,3 +381,9 @@ test("PV finaux : lus et bornés, marge en points, combats non joués comptés",
     assert.strictEqual(bad.nonJoues, null);
   }
 });
+
+test("mémoire gagnée par combat : médiane des tâches, null sans deux relevés", () => {
+  const tache = (t, rss) => checkTaskResult({ format: RESULT_FORMAT, tache: t, etat: "fini", combats: rss.map((rssMo, j) => ({ cle: `t${t}-c${j}`, vainqueur: "nous", tours: 5, ms: 1000, rssMo })) }, t, rss.map((_, j) => `t${t}-c${j}`)).result;
+  assert.strictEqual(probeMeasures([tache(0, [1000, 1300, 1600]), tache(1, [900, 1000])], 1_800_000_000_000, 1_800_000_100_000).memoireParCombatMo, 200);
+  assert.strictEqual(probeMeasures([tache(0, [1000]), tache(1, ["x", -5])], 1_800_000_000_000, 1_800_000_100_000).memoireParCombatMo, null);
+});

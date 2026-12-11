@@ -260,6 +260,9 @@ public final class Sonde {
 		tourMax.put("nous", stats.tourMaxNs[nous] / 1_000_000);
 		tourMax.put("eux", stats.tourMaxNs[eux] / 1_000_000);
 		pvFinaux(r, combat[0], nous);
+		// Mémoire résidente après le combat : une croissance de combat en combat signale une fuite (tâche tuée faute de mémoire).
+		Long rss = statut("VmRSS:");
+		if (rss != null) r.put("rssMo", rss);
 		if (o.exception != null) r.put("exception", couper(o.exception.getClass().getSimpleName() + " : " + o.exception.getMessage()));
 		if (o.fight != null) {
 			ObjectNode f = o.fight.toJSON();
@@ -404,14 +407,7 @@ public final class Sonde {
 	/** Pic de mémoire résidente du processus (VmHWM) et, s'il est lisible, pic du conteneur (cgroup v2 memory.peak), en Mo. */
 	static void memoire(ObjectNode sortie) {
 		ObjectNode m = sortie.putObject("memoire");
-		Long hwm = null, cgroup = null;
-		try {
-			for (String l : Files.readAllLines(Path.of("/proc/self/status"))) {
-				if (l.startsWith("VmHWM:")) hwm = Long.parseLong(l.replaceAll("[^0-9]", "")) / 1024;
-			}
-		} catch (Exception e) {
-			System.err.println("Sonde : /proc/self/status illisible : " + e);
-		}
+		Long hwm = statut("VmHWM:"), cgroup = null;
 		try {
 			Path peak = Path.of("/sys/fs/cgroup/memory.peak");
 			if (Files.exists(peak)) cgroup = Long.parseLong(Files.readString(peak).trim()) / (1024 * 1024);
@@ -420,6 +416,18 @@ public final class Sonde {
 		}
 		if (hwm == null) m.putNull("picRssMo"); else m.put("picRssMo", hwm);
 		if (cgroup == null) m.putNull("picConteneurMo"); else m.put("picConteneurMo", cgroup);
+	}
+
+	/** Ligne de `/proc/self/status` (ex. `VmRSS:`, `VmHWM:`) en Mo, null si illisible. */
+	static Long statut(String cle) {
+		try {
+			for (String l : Files.readAllLines(Path.of("/proc/self/status"))) {
+				if (l.startsWith(cle)) return Long.parseLong(l.replaceAll("[^0-9]", "")) / 1024;
+			}
+		} catch (Exception e) {
+			System.err.println("Sonde : /proc/self/status illisible : " + e);
+		}
+		return null;
 	}
 
 	static byte[] gunzipSiBesoin(byte[] octets) throws IOException {

@@ -40,7 +40,7 @@ du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 e
      pendant 15 min.
    - Échec après le lancement (nom d'exécution refusé, document non écrit, suivi non mis en file) : exécution annulée ; le
      verrou n'est levé que si l'annulation est confirmée, sinon l'exécution est cherchée comme ci-dessus.
-3. Chaque tâche (une JVM, 2 vCPU, 4 Gio, aucun nouvel essai) joue ses 5 combats et réécrit son résultat après chaque combat (avec les PV finaux de chaque camp). Elle ne lance plus de combat quand le plus long déjà joué (10 min à défaut) ne tient plus dans son budget de 55 min : elle finit proprement et compte les combats non joués.
+3. Chaque tâche (une JVM, 2 vCPU, 8 Gio depuis la sonde du 2026-12-11 dont les 4 tâches de 4 Gio ont échoué vers 27 min à 3 566 Mo, aucun nouvel essai) joue ses 5 combats et réécrit son résultat après chaque combat (avec les PV finaux de chaque camp). Elle ne lance plus de combat quand le plus long déjà joué (10 min à défaut) ne tient plus dans son budget de 55 min : elle finit proprement et compte les combats non joués.
 4. `followEngineProbe` (Cloud Tasks, toutes les 30 s) lit l'exécution et les résultats, les valide (`checkTaskResult`) et les
    agrège dans `engineProbes/{id}` (lecture bornée à 200 000 octets). L'entrée (code des IA) est supprimée à la fin, et à tout
    échec. Au-delà de 75 min : exécution annulée (verrou gardé tant que l'annulation n'est pas confirmée). Une tâche Cloud

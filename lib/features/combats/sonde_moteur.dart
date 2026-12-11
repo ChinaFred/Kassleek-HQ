@@ -46,7 +46,7 @@ class _SondeState extends State<_Sonde> {
         title: const Text('Lancer la sonde du moteur ?'),
         content: Text(
           '40 combats de $nom (en miroir et contre Test_Offensif et Test_Tank) au commit en ligne, joués par le moteur '
-          'officiel sur Google Cloud : 8 tâches de 5 combats, 2 vCPU et 4 Gio chacune, 60 min au plus. '
+          'officiel sur Google Cloud : 8 tâches de 5 combats, 2 vCPU et 8 Gio chacune, 60 min au plus. '
           'Facturé sur le projet Google (moins de 1 \$ par sonde). Une seule sonde à la fois, 5 par jour.',
         ),
         actions: [
@@ -302,6 +302,12 @@ class _Resultat extends StatelessWidget {
             'Mémoire max d\'une tâche',
             m['memoireMaxMo'] == null ? '—' : '${m['memoireMaxMo']} Mo',
           ),
+          if (m['memoireParCombatMo'] is num)
+            _ligne(
+              context,
+              'Mémoire gagnée par combat joué (médiane des tâches)',
+              '${m['memoireParCombatMo']} Mo',
+            ),
           _ligne(
             context,
             'Démarrage d\'une tâche (lancement → conteneur)',

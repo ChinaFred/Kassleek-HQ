@@ -16,12 +16,19 @@ test("version d'un combat : ligne du journal, sinon publication du compte, sinon
   ];
   const logs = { 98: { 1: [[1, 1, "Version : 3 (ccccccc) — trois"]] } };
   assert.strictEqual(fightVersion(logs, pubs, "Kassbi", 150).number, 3); // le journal l'emporte
-  assert.deepStrictEqual(fightVersion(null, pubs, "Kassbi", 250), { commit: "aaaaaaa", number: 1, subject: "s1", version: "Un", publishedAt: 100, from: "publication" });
+  assert.deepStrictEqual(fightVersion(null, pubs, "Kassbi", 250), { commit: "aaaaaaa", number: 1, build: 0, subject: "s1", version: "Un", publishedAt: 100, from: "publication" });
   assert.strictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : locale"]] } }, pubs, "Inconnu", 250).number, 2);
   assert.strictEqual(fightVersion(null, pubs, "Kassbi", 50), null);
   // Version pas encore dans les publications : la ligne du journal fait foi (numéro, commit, titre).
   assert.deepStrictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : 9 (38834d2) — Soin allié"]] } }, pubs, "Kassbi", 350),
-    { commit: "38834d2", number: 9, subject: null, version: "Soin allié", publishedAt: null, from: "journal" });
+    { commit: "38834d2", number: 9, build: 0, subject: null, version: "Soin allié", publishedAt: null, from: "journal" });
+  // Build : « 46.1 » dans le journal ; une publication rangée (47 → 46.1) fait foi par son commit.
+  assert.deepStrictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : 46.1 (fa3187a) — Répliques"]] } }, [], "Kassbi", 0),
+    { commit: "fa3187a", number: 46, build: 1, subject: null, version: "Répliques", publishedAt: null, from: "journal" });
+  const renamed = [{ account: "Kassbi", id: "fa3187a", commit: "fa3187a9bc", number: 46, build: 1, former_number: 47, subject: "r", message: "", published_at: 400 }];
+  const v = fightVersion({ 98: { 1: [[1, 1, "Version : 47 (fa3187a) — Répliques"]] } }, renamed, "Kassbi", 500);
+  assert.strictEqual(v.number, 46);
+  assert.strictEqual(v.build, 1);
   // Ancienne forme sans numéro.
   assert.strictEqual(fightVersion({ 98: { 1: [[1, 1, "Version : de569fe — Armes"]] } }, pubs, "Kassbi", 350).commit, "de569fe");
 });

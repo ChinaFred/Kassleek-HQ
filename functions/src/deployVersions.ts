@@ -82,6 +82,9 @@ export function cleanEntry(p: any): Publication | null {
   if (typeof p.commit !== "string" || !SHORT_SHA.test(p.commit) || !count(p.published_at)) return null;
   const out: Record<string, unknown> = { account: p.account, id: p.id, commit: p.commit, published_at: p.published_at };
   if (positive(p.number)) out.number = p.number;
+  // Build (46.1 → 1) et numéro d'avant un rangement (47 → 46.1), bornés ; un « rangement » sur lui-même est ignoré.
+  if (count(p.build) && p.build <= 100_000) out.build = p.build;
+  if (positive(p.former_number) && p.former_number <= 1_000_000 && p.former_number !== p.number) out.former_number = p.former_number;
   if (typeof p.published_at_iso === "string" && ISO_DATE.test(p.published_at_iso)) out.published_at_iso = p.published_at_iso;
   if (typeof p.subject === "string") out.subject = p.subject.slice(0, 500);
   if (typeof p.message === "string") out.message = p.message.slice(0, 10_000);
@@ -337,6 +340,7 @@ export async function publicationsOf(uid: string): Promise<Publication[]> {
  */
 export async function importPublications(uid: string, entries: Publication[]): Promise<Publication[]> {
   const db = getFirestore();
+  await renumbered(uid, entries);
   const existing = await publicationsOf(uid);
   const todo = importPlan(entries, existing.map(importKey));
   if (!todo.length) return existing;
@@ -356,6 +360,36 @@ export async function importPublications(uid: string, entries: Publication[]): P
     await batch.commit();
   }
   return [...existing, ...added];
+}
+
+/** Champs de numérotation d'une publication, comparés pour reporter un rangement fait après coup (47 → 46.1). */
+const numbering = (p: any) => ({
+  number: positive(p?.number) ? p.number : null, build: count(p?.build) ? p.build : 0,
+  former_number: positive(p?.former_number) ? p.former_number : null,
+});
+
+/**
+ * Report dans Firestore d'un changement de numéro d'une publication déjà rangée (même clé `importKey`) : `number`, `build`,
+ * `former_number` seuls. Documents de `uid` seulement (les siens, et les anciens sans propriétaire pour l'administrateur,
+ * comme `publicationsOf`). Rend le nombre de publications mises à jour.
+ */
+async function renumbered(uid: string, entries: Publication[]): Promise<number> {
+  const db = getFirestore();
+  const wanted = new Map(entries.map((p) => [importKey(p), numbering(p)]));
+  const adminUid = (await db.doc("config/admin").get()).get("uid");
+  const own = (await db.collection("publications").where("ownerUid", "==", uid).get()).docs;
+  const legacy = uid === adminUid ? (await db.collection("publications").where("ownerUid", "==", null).get()).docs : [];
+  const changes = [...own, ...legacy].flatMap((d) => {
+    const w = wanted.get(importKey(d.data()));
+    const cur = numbering(d.data());
+    return w && JSON.stringify(w) !== JSON.stringify(cur) ? [{ ref: d.ref, w }] : [];
+  });
+  for (let i = 0; i < changes.length; i += 400) {
+    const batch = db.batch();
+    for (const c of changes.slice(i, i + 400)) batch.update(c.ref, c.w);
+    await batch.commit();
+  }
+  return changes.length;
 }
 
 /** Vrai si l'erreur dit que le fichier n'existe pas (404 de GitHub aux deux emplacements). */

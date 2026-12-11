@@ -24,8 +24,12 @@ const CHALLENGE_CONTEXT = 1;
 /** Type Leek Wars de chaque sorte (inverse de `kindOf`), pour filtrer dans la requête. */
 const KIND_TYPE: Record<FightKind, number> = { solo: 0, farmer: 1, team: 2 };
 
-/** Clé de version d'IA d'un combat : le commit publié, ou « inconnue ». Le numéro de version n'est qu'un libellé. */
-export const versionKey = (v: any): string => (typeof v?.commit === "string" ? v.commit : "inconnue");
+/**
+ * Clé de version d'IA d'un combat : le numéro de logique (`v46` : 46, 46.1, 46.2… ensemble, un build ne change que profils ou
+ * répliques), sinon le commit publié (avant la numérotation), ou « inconnue ».
+ */
+export const versionKey = (v: any): string =>
+  Number.isInteger(v?.number) ? `v${v.number}` : typeof v?.commit === "string" ? v.commit : "inconnue";
 
 export type FightFilter = {
   /** Combats d'un poireau (`usNames`), ou à défaut d'un compte (`farmerId`). */

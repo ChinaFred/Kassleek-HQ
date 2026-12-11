@@ -78,6 +78,22 @@ export const setClaudeKey = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   return { hint };
 });
 
+const NO_KEY = "Aucune clé Claude : ajoute la tienne (menu ⋮ › Ma clé API Claude).";
+const CAP_REACHED = `Plafond de ${DAILY_CAP} appels à Claude par jour atteint.`;
+const today = () => new Date().toISOString().slice(0, 10);
+const counterRef = (uid: string, day: string) => getFirestore().doc(`usage/claude-${uid}-${day}`);
+
+/**
+ * Vérifie, sans rien compter, qu'un appel de `uid` passerait : clé enregistrée et plafond du jour pas atteint. À faire
+ * avant des lectures coûteuses ; `callClaude` refait les deux vérifications (le plafond en transaction, avec l'incrément).
+ */
+export async function checkClaudeReady(uid: string): Promise<void> {
+  const db = getFirestore();
+  const [secret, counter] = await Promise.all([db.doc(`userSecrets/${uid}`).get(), counterRef(uid, today()).get()]);
+  if (!secret.get("claudeKey")) throw new HttpsError("failed-precondition", NO_KEY);
+  if (((counter.get("calls") as number | undefined) ?? 0) >= DAILY_CAP) throw new HttpsError("resource-exhausted", CAP_REACHED);
+}
+
 export const usageOf = (msg: Anthropic.Beta.BetaMessage) => ({
   input: msg.usage.input_tokens, output: msg.usage.output_tokens,
   cacheRead: msg.usage.cache_read_input_tokens ?? 0, cacheWrite: msg.usage.cache_creation_input_tokens ?? 0,
@@ -104,14 +120,14 @@ export async function callClaude(
   if (!messages.length) throw new HttpsError("internal", "Aucun message pour Claude.");
   const db = getFirestore();
   const secret = (await db.doc(`userSecrets/${uid}`).get()).get("claudeKey") as string | undefined;
-  if (!secret) throw new HttpsError("failed-precondition", "Aucune clé Claude : ajoute la tienne (menu ⋮ › Ma clé API Claude).");
+  if (!secret) throw new HttpsError("failed-precondition", NO_KEY);
   const key = decrypt(secret, aad(uid));
 
-  const day = new Date().toISOString().slice(0, 10);
-  const counter = db.doc(`usage/claude-${uid}-${day}`);
+  const day = today();
+  const counter = counterRef(uid, day);
   await db.runTransaction(async (t) => {
     const n = ((await t.get(counter)).get("calls") as number | undefined) ?? 0;
-    if (n >= DAILY_CAP) throw new HttpsError("resource-exhausted", `Plafond de ${DAILY_CAP} appels à Claude par jour atteint.`);
+    if (n >= DAILY_CAP) throw new HttpsError("resource-exhausted", CAP_REACHED);
     t.set(counter, { calls: n + 1, day, uid, byItem: { [p.costItem]: FieldValue.increment(1) } }, { merge: true });
     t.set(db.doc(`users/${uid}`), { claudeUsage: { day, calls: n + 1, cap: DAILY_CAP } }, { merge: true });
   });

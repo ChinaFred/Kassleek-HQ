@@ -28,11 +28,19 @@ const MAX_DIRTY = 200;
 const MAX_DOC_BYTES = 900_000;
 /** Jours forcés (`forcer`) recalculés par éleveur et par jour UTC : un relevé en force deux, un lot d'analyse quelques-uns. */
 const DAILY_FORCED = 300;
-/** Événement du déclencheur plus vieux que ce délai : abandonné (erreur déterministe rejouée par `retry`). */
+/**
+ * Événement du déclencheur plus vieux que ce délai : abandonné. Choix assumé : un événement encore rejoué après une heure
+ * échoue de façon déterministe, et `retry` le rejouerait jusqu'à 7 jours (coût, journal saturé). Le jour n'est alors pas
+ * marqué et ses totaux peuvent rester incomplets sans `totauxPartiels` ; l'abandon est journalisé, et le jour se rattrape
+ * par le prochain combat écrit ce jour-là, par un recalcul forcé (`forcer` : fin de relevé ou de lot d'analyse) ou par une
+ * reprise (changement de schéma).
+ */
 const MAX_EVENT_AGE_MS = 60 * 60_000;
 
 /** Erreur dont le message peut être rendu à l'app. */
 class DayError extends Error {}
+/** Reprise arrêtée sur un jour ni écrit ni marqué (`resume`). */
+class ResumeStopped extends Error {}
 
 const dayId = (uid: string, jour: string) => `${uid}_${jour}`;
 const markerRef = (uid: string, jour: string) => getFirestore().doc(`statsDirty/${dayId(uid, jour)}`);
@@ -76,6 +84,41 @@ export const markStatsDays = onDocumentWritten({ document: "fights/{id}", retry:
   const days = daysToMark(event.data?.before.data() ?? null, event.data?.after.data() ?? null);
   for (const d of days) await markDay(d.uid, d.jour);
 });
+
+/** Message rendu quand l'index des marqueurs est encore en construction (quelques minutes après son déploiement). */
+export const DIRTY_INDEX_BUILDING =
+  "Index des jours à recalculer en construction après une mise à jour du serveur : réessaie dans quelques minutes.";
+
+/**
+ * Requête des marqueurs `statsDirty` de `uid`, du jour le plus récent au plus ancien, à partir de `debut` (null : tous),
+ * `limit` au plus. Index `statsDirty (ownerUid, jour DESC)`. Sans tri, Firestore rendrait les identifiants `{uid}_{jour}`
+ * croissants : les jours les plus anciens, et la limite couperait les récents.
+ */
+export function dirtyQuery(
+  col: FirebaseFirestore.Query, uid: string, debut: string | null, limit: number,
+): FirebaseFirestore.Query {
+  let q = col.where("ownerUid", "==", uid);
+  if (debut != null) q = q.where("jour", ">=", debut);
+  return q.orderBy("jour", "desc").limit(limit);
+}
+
+/**
+ * Marqueurs de `uid` (voir `dirtyQuery`), `limit` au plus ; `plus` : il en reste au-delà (un de plus est lu). Index en
+ * construction (FAILED_PRECONDITION) : erreur `unavailable` avec un message clair, jamais une liste vide silencieuse.
+ */
+export async function readDirty(uid: string, debut: string | null, limit: number) {
+  let snap: FirebaseFirestore.QuerySnapshot;
+  try {
+    snap = await dirtyQuery(getFirestore().collection("statsDirty"), uid, debut, limit + 1).get();
+  } catch (e: any) {
+    if (e?.code === 9) {
+      console.error(`Statistiques : marqueurs de ${uid} illisibles (index manquant ou en construction)`, e?.message ?? e);
+      throw new HttpsError("unavailable", DIRTY_INDEX_BUILDING);
+    }
+    throw e;
+  }
+  return { docs: snap.docs.slice(0, limit), plus: snap.size > limit };
+}
 
 /** Combats terminés d'un jour, champs utiles seulement, et l'heure de la lecture (`luA`). Index `fights (ownerUid, status, date DESC)`. */
 async function readDay(uid: string, jour: string) {
@@ -123,8 +166,9 @@ const resumedDays = (m: any): number => {
  * un jour est écrit dès que la lecture passe au jour d'avant. Curseur dans `statsMeta/{uid}.reprise` : borne exclusive
  * sur `date` (début du dernier jour écrit), le jour entamé est relu à l'appel suivant. Un seul appel à la fois : la
  * réservation de `refreshStats` (`appelJusqua`) court jusqu'au délai de la fonction, qui ne peut pas le dépasser.
- * Finie : `statsMeta.schema` = SCHEMA. Un jour en échec est marqué en échec (`noteFailure`) et la reprise continue ;
- * `enErreur` : arrêtée par une erreur de lecture.
+ * Finie : `statsMeta.schema` = SCHEMA. Un jour en échec est marqué en échec (`noteFailure`) et la reprise continue ; si
+ * le marqueur ne peut pas être posé non plus, la reprise s'arrête avant ce jour (curseur inchangé) : il est relu à
+ * l'appel suivant au lieu d'être perdu sous une reprise « faite ». `enErreur` : arrêtée par une erreur.
  */
 async function resume(uid: string, deadline: number, failures: Failure[], failed: Set<string>): Promise<Resume & { enErreur: boolean }> {
   const db = getFirestore();
@@ -143,7 +187,12 @@ async function resume(uid: string, deadline: number, failures: Failure[], failed
       console.error(`Statistiques : reprise, jour ${d.jour} non écrit`, e?.message ?? e);
       failures.push(failure(d.jour, e));
       failed.add(d.jour);
-      await noteFailure(uid, d.jour, null).catch((w: any) => console.error(`Statistiques : jour ${d.jour} non marqué`, w?.message ?? w));
+      try {
+        await noteFailure(uid, d.jour, null);
+      } catch (w: any) {
+        console.error(`Statistiques : reprise arrêtée, jour ${d.jour} ni écrit ni marqué`, w?.message ?? w);
+        throw new ResumeStopped();
+      }
     }
     jours++;
     curseur = dayBounds(d.jour).debut;
@@ -177,8 +226,11 @@ async function resume(uid: string, deadline: number, failures: Failure[], failed
       after = page.docs[page.size - 1];
     }
   } catch (e: any) {
-    console.error(`Statistiques : reprise de ${uid} interrompue`, e?.message ?? e);
-    failures.push(failure(null, e));
+    // ResumeStopped : déjà journalisé et rendu avec son jour.
+    if (!(e instanceof ResumeStopped)) {
+      console.error(`Statistiques : reprise de ${uid} interrompue`, e?.message ?? e);
+      failures.push(failure(null, e));
+    }
     enErreur = true;
   }
   await meta.set({
@@ -279,8 +331,9 @@ async function refresh(uid: string, forcer: string[], horsFenetre: string[], cou
     });
   };
 
-  const dirty = (await db.collection("statsDirty").where("ownerUid", "==", uid).limit(MAX_DIRTY).get()).docs
-    .sort((a, b) => String(b.get("jour")).localeCompare(String(a.get("jour"))));
+  // Les plus récents d'abord, triés par Firestore avant la limite : des marqueurs anciens (abandonnés, ou un import
+  // d'archives) ne retardent jamais les jours récents.
+  const { docs: dirty, plus } = await readDirty(uid, null, MAX_DIRTY);
   for (const d of dirty) {
     if (Date.now() >= deadline) break;
     const jour = String(d.get("jour"));
@@ -335,8 +388,10 @@ async function refresh(uid: string, forcer: string[], horsFenetre: string[], cou
 
   const r = Date.now() < deadline ? await resume(uid, deadline, erreurs, differes) : { ...(await resumeState(uid)), enErreur: false };
   const reste = await countDirty();
-  // MAX_DIRTY marqueurs lus, tous différés ou abandonnés : l'appel suivant relirait les mêmes, rappeler n'avancerait pas.
-  const bloque = dirty.length === MAX_DIRTY && dirty.every((d) => differes.has(String(d.get("jour"))));
+  // MAX_DIRTY marqueurs lus avec d'autres au-delà, tous différés ou abandonnés : l'appel suivant relirait les mêmes,
+  // rappeler n'avancerait pas. Reste possible : MAX_DIRTY jours récents abandonnés cachent des jours plus anciens prêts,
+  // jusqu'à un nouveau combat ou un recalcul forcé de ces jours récents.
+  const bloque = plus && dirty.every((d) => differes.has(String(d.get("jour"))));
   return {
     schema: SCHEMA, refaits, reste, differes: differes.size, reprise: { etat: r.etat, jours: r.jours }, erreurs,
     encore: encoreOf(bloque ? differes.size : reste, differes.size, r.etat, r.enErreur),

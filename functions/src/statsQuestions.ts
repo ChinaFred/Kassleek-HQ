@@ -3,7 +3,8 @@ import { getFirestore, FieldValue, QueryDocumentSnapshot } from "firebase-admin/
 import type Anthropic from "@anthropic-ai/sdk";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
-import { callClaude, usageOf } from "./claude";
+import { callClaude, checkClaudeReady, usageOf } from "./claude";
+import { readDirty } from "./statsDaysStore";
 import { withClaudeRun } from "./claudeRun";
 import { effectValue, itemValues, RULES } from "./gameRules";
 import { checkStatsInput } from "./statsInsights";
@@ -27,8 +28,13 @@ export const MAX_CONTEXT = 120_000;
 
 /** Sorte de combat d'un filtre de l'écran (« tous » : toutes). */
 const KIND_OF_TYPE: Record<string, FightKind | undefined> = { tous: undefined, solo: "solo", fermier: "farmer", "équipe": "team" };
-/** Version d'IA demandée : un commit, ou « inconnue » (combats sans version publiée). */
-const VERSION = /^([0-9a-f]{7,40}|inconnue)$/;
+/**
+ * Version d'IA demandée : un commit, ou « inconnue » (combats sans version publiée). Les combats rangent le commit sur 7
+ * caractères (`archive.ts`, `versionOf` et `fightVersion`) et l'app envoie la clé de groupe telle quelle ; 40 caractères
+ * restent admis au cas où d'anciens combats porteraient le commit complet. Une autre longueur ne désignerait aucun groupe
+ * (`addDay` compare exactement).
+ */
+const VERSION = /^([0-9a-f]{7}|[0-9a-f]{40}|inconnue)$/;
 const VERDICTS = ["oui", "non", "ca-depend", "donnees-insuffisantes"] as const;
 const SUITES = ["ticket-ia", "equipement", "analyse-combats"] as const;
 
@@ -102,17 +108,35 @@ export const emptyTotals = (): LeekTotals => ({
   rapports: { combats: 0, ecourtees: 0, jeu: 0, nonDistinguees: 0, tpTours: 0, tpPerdus: 0 },
 });
 
+const AGG_KEYS = Object.keys(emptyTotals().agg);
+const WASTE_KEYS = ["tours", "toursSous", "ecourtees", "jeu", "nonDistinguees"];
+const isFin = (v: unknown) => num(v) != null;
+const obj = (v: unknown): v is Record<string, any> => v != null && typeof v === "object";
+
+/** Document du jour au schéma courant dont tous les champs lus par `addDay` sont là : nombres finis, listes. */
+function wellFormed(doc: any): boolean {
+  if (!Array.isArray(doc.groupes)) return false;
+  return doc.groupes.every((g: any) => obj(g) && isFin(g.n) && obj(g.agg) && AGG_KEYS.every((k) => isFin(g.agg[k]))
+    && obj(g.gaspillage) && isFin(g.gaspillage.analyses) && Array.isArray(g.poireaux)
+    && g.poireaux.every((p: any) => obj(p) && typeof p.nom === "string"
+      && obj(p.usage) && isFin(p.usage.combats) && isFin(p.usage.tours) && Array.isArray(p.usage.items)
+      && p.usage.items.every((it: any) => obj(it) && typeof it.cle === "string" && isFin(it.u) && isFin(it.t))
+      && obj(p.gaspillage) && WASTE_KEYS.every((k) => isFin(p.gaspillage[k]))
+      && obj(p.rapports) && isFin(p.rapports.tpTours) && isFin(p.rapports.tpPerdus)));
+}
+
 /**
  * Ajoute un document du jour `statsJours` aux totaux `totals` (clé : nom du poireau), pour la sorte `kind` (null : toutes)
  * et la version `version` (commit ou « inconnue », null : toutes). Un groupe compte pour chaque poireau demandé de sa
- * composition : tous ses combats le contiennent. Rend false, sans rien ajouter, pour un document d'un autre schéma.
+ * composition : tous ses combats le contiennent. Rend false, sans rien ajouter, pour un document d'un autre schéma ou mal
+ * formé (`wellFormed`) : jamais de NaN dans les totaux, jamais d'erreur.
  */
 export function addDay(totals: Map<string, LeekTotals>, doc: any, kind: FightKind | null, version: string | null): boolean {
-  if (doc?.schema !== SCHEMA) return false;
-  for (const g of Array.isArray(doc.groupes) ? doc.groupes : []) {
+  if (doc?.schema !== SCHEMA || !wellFormed(doc)) return false;
+  for (const g of doc.groupes) {
     if ((kind != null && kindOf(g) !== kind) || (version != null && g?.version !== version)) continue;
-    for (const p of Array.isArray(g.poireaux) ? g.poireaux : []) {
-      const t = totals.get(p?.nom);
+    for (const p of g.poireaux) {
+      const t = totals.get(p.nom);
       if (!t) continue;
       t.n += g.n;
       for (const k of Object.keys(t.agg) as (keyof Agg)[]) t.agg[k] += g.agg[k];
@@ -361,26 +385,52 @@ export function leekEntry(
 /** Jours en attente de recalcul cités au plus dans le contexte. */
 const MAX_DIRTY_LISTED = 10;
 
+/** État de la reprise de l'historique au schéma courant, d'après `statsMeta/{uid}` : jamais commencée, en cours, faite. */
+export type Reprise = "jamais" | "en-cours" | "faite";
+
+export function repriseOf(meta: any): Reprise {
+  if (meta?.schema === SCHEMA && meta?.reprise?.etat === "faite") return "faite";
+  return meta?.reprise?.schema === SCHEMA ? "en-cours" : "jamais";
+}
+
+/**
+ * Refus avant tout appel facturé quand aucun total n'existe encore : reprise pas finie et aucun document du jour lu sur
+ * la période. Rend le message pour l'app, null si la question peut partir.
+ */
+export function noTotalsError(reprise: Reprise, lus: number): string | null {
+  if (reprise === "faite" || lus > 0) return null;
+  return reprise === "jamais"
+    ? "Totaux des statistiques pas encore calculés : ouvre l'écran Statistiques pour lancer leur calcul, puis repose la question."
+    : "Totaux des statistiques en cours de calcul : attends la fin de « Calcul des totaux en cours… » (écran Statistiques), puis repose la question.";
+}
+
+const listed = (days: string[]) => {
+  const j = [...days].sort().reverse();
+  return `${j.slice(0, MAX_DIRTY_LISTED).join(", ")}${j.length > MAX_DIRTY_LISTED ? "…" : ""}`;
+};
+
 /**
  * Avertissements sur les totaux lus, dits à Claude (`totauxPartiels`) : reprise de l'historique pas finie au schéma courant
- * (`repriseFaite`), documents d'un autre schéma ignorés (`ignores`), plafond de documents lus atteint (`plafond`), jours de
- * la période marqués à recalculer (`enAttente`, `enAttenteAuMoins` : liste lue jusqu'à sa limite). Vide : totaux complets.
+ * (`reprise` : jamais commencée ou en cours), documents d'un autre schéma ou mal formés ignorés (`ignores`), plafond de
+ * documents lus atteint (`plafond`), jours de la période marqués à recalculer (`enAttente`, `enAttenteAuMoins` : il y en a
+ * d'autres au-delà de la liste lue). Vide : totaux complets.
  */
 export function dataWarnings(o: {
-  repriseFaite: boolean; ignores: string[]; plafond: number | null; enAttente: string[]; enAttenteAuMoins: boolean;
+  reprise: Reprise; ignores: string[]; plafond: number | null; enAttente: string[]; enAttenteAuMoins: boolean;
 }): string[] {
   const w: string[] = [];
-  if (!o.repriseFaite) {
+  if (o.reprise === "jamais") {
+    w.push("Reprise de l'historique pas encore commencée sur le serveur : seuls les jours déjà recalculés sont comptés. Totaux partiels.");
+  } else if (o.reprise === "en-cours") {
     w.push("Reprise de l'historique en cours sur le serveur : des jours de la période ne sont peut-être pas encore comptés. Totaux partiels.");
   }
   if (o.ignores.length) {
-    const j = [...o.ignores].sort().reverse();
-    w.push(`${j.length} jour(s) ignoré(s), totaux d'un autre schéma : ${j.slice(0, MAX_DIRTY_LISTED).join(", ")}${j.length > MAX_DIRTY_LISTED ? "…" : ""}. Totaux partiels.`);
+    w.push(`${o.ignores.length} jour(s) ignoré(s), totaux d'un autre schéma ou mal formés : ${listed(o.ignores)}. Totaux partiels.`);
   }
   if (o.plafond != null) w.push(`Seuls les ${o.plafond} jours les plus récents sont lus. Totaux partiels.`);
-  if (o.enAttente.length) {
-    const j = [...o.enAttente].sort().reverse();
-    w.push(`${o.enAttenteAuMoins ? "Au moins " : ""}${j.length} jour(s) à recalculer (combats nouveaux ou modifiés pas encore comptés) : ${j.slice(0, MAX_DIRTY_LISTED).join(", ")}${j.length > MAX_DIRTY_LISTED ? "…" : ""}.`);
+  if (o.enAttente.length || o.enAttenteAuMoins) {
+    const n = o.enAttente.length ? `${o.enAttenteAuMoins ? "Plus de " : ""}${o.enAttente.length} jour(s)` : "Des jours";
+    w.push(`${n} à recalculer (combats nouveaux ou modifiés pas encore comptés)${o.enAttente.length ? ` : ${listed(o.enAttente)}` : ""}. Totaux partiels.`);
   }
   return w;
 }
@@ -395,9 +445,10 @@ const MAX_DIRTY = 100;
  * Contexte figé d'un nouveau fil : poireaux de l'appelant, leurs totaux sur la période de la sorte `kind` (null : toutes)
  * et de la version `version` (null : toutes), sommés à partir des documents du jour `statsJours` (même source et même
  * période que les cartes de l'app : aujourd'hui et les N jours civils pleins de Paris qui précèdent ; « tout » : tous les
- * jours), résumé des cartes. Lectures : poireaux, catalogue, `statsMeta/{uid}`, marqueurs `statsDirty` de l'appelant
- * (MAX_DIRTY au plus), documents du jour de la période (MAX_DAYS au plus). Les recalculs en attente ne sont pas faits ici
- * (l'app appelle `refreshStats`) : ils sont dits à Claude (`totauxPartiels`), comme une reprise pas finie.
+ * jours), résumé des cartes. Lectures : poireaux, catalogue, `statsMeta/{uid}`, marqueurs `statsDirty` de l'appelant sur
+ * la période (`readDirty`, MAX_DIRTY + 1 au plus), documents du jour de la période (MAX_DAYS au plus, un de plus pour
+ * savoir s'il en reste). Les recalculs en attente ne sont pas faits ici (l'app appelle `refreshStats`) : ils sont dits à
+ * Claude (`totauxPartiels`), comme une reprise pas finie. Aucun total encore (`noTotalsError`) : refus, rien de facturé.
  */
 async function buildContext(
   uid: string, names: string[], scope: string, filters: { type: string; periode: string }, input: string,
@@ -413,10 +464,10 @@ async function buildContext(
   const days = filters.periode === "tout" ? null : Number(filters.periode.split(" ")[0]);
   const debut = days == null ? null : firstDay(now, days);
 
-  const meta = (await db.doc(`statsMeta/${uid}`).get()).data() ?? {};
-  const repriseFaite = meta.schema === SCHEMA && meta.reprise?.etat === "faite";
-  const dirty = (await db.collection("statsDirty").where("ownerUid", "==", uid).select("jour").limit(MAX_DIRTY).get()).docs;
-  const enAttente = dirty.map((d) => String(d.get("jour"))).filter((j) => debut == null || j >= debut);
+  const reprise = repriseOf((await db.doc(`statsMeta/${uid}`).get()).data());
+  // Marqueurs de la période seulement, les plus récents d'abord (index en construction : erreur claire, rien de facturé).
+  const dirty = await readDirty(uid, debut, MAX_DIRTY);
+  const enAttente = dirty.docs.map((d) => String(d.get("jour")));
 
   const totals = new Map(names.map((n) => [n, emptyTotals()]));
   const ignores: string[] = [];
@@ -441,8 +492,12 @@ async function buildContext(
     }
     after = page.docs[page.size - 1];
   }
+  // Plafond atteint en pages pleines : un document de plus dit s'il en reste (sinon faux « plafond » à MAX_DAYS pile).
+  if (!complet && after) complet = (await q.startAfter(after).limit(1).select("jour").get()).empty;
+  const refus = noTotalsError(reprise, lus);
+  if (refus) throw new HttpsError("failed-precondition", refus);
   const warnings = dataWarnings({
-    repriseFaite, ignores, plafond: complet ? null : lus, enAttente, enAttenteAuMoins: dirty.length >= MAX_DIRTY,
+    reprise, ignores, plafond: complet ? null : lus, enAttente, enAttenteAuMoins: dirty.plus,
   });
 
   const poireaux = names.map((name) => leekEntry(name, leeks.find((l) => l.name === name)!, totals.get(name)!, catalog, labels));
@@ -503,6 +558,9 @@ export const askStatsQuestion = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
     truncated: msg.stop_reason === "max_tokens", createdAt: FieldValue.serverTimestamp(),
   });
   const questionDoc = (seq: number) => ({ seq, role: "me", kind: "question", text: c.question, createdAt: FieldValue.serverTimestamp() });
+  // Clé et plafond du jour vérifiés sans rien compter avant les lectures (jusqu'à ≈ 1 200 documents pour un nouveau fil) :
+  // `callClaude` les revérifie et compte l'appel.
+  await checkClaudeReady(uid);
 
   if (c.threadId == null) {
     // Premier appel d'un fil : un à la fois par utilisateur (marqueur `stats-new`, voir claudeRun.ts). Le marqueur porte

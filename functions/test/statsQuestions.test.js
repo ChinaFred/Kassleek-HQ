@@ -4,7 +4,9 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   maxUsesPerTurn, pctOfMax, damagePerTP, checkQuestionInput, cleanAnswer, fitContext, addDay, emptyTotals, leekEntry, dataWarnings,
+  repriseOf, noTotalsError,
 } = require("../lib/statsQuestions.js");
+const { dirtyQuery } = require("../lib/statsDaysStore.js");
 const { counts, dayKey, firstDay, SCHEMA } = require("../lib/statsDays.js");
 const { kindOf, versionKey } = require("../lib/fightSet.js");
 const { cutCounts } = require("../lib/cuts.js");
@@ -88,6 +90,10 @@ test("entrée : nouveau fil, fil existant, refus", () => {
   assert.strictEqual(checkQuestionInput({ ...ok, version: "38834d2" }).version, "38834d2");
   assert.strictEqual(checkQuestionInput(ok).version, null);
   assert.strictEqual(checkQuestionInput({ ...ok, version: "pas un commit" }).ok, false);
+  // Les combats rangent le commit sur 7 caractères : une autre longueur (hors commit complet) ne désignerait aucun groupe.
+  assert.strictEqual(checkQuestionInput({ ...ok, version: "38834d2a" }).ok, false);
+  assert.strictEqual(checkQuestionInput({ ...ok, version: "a".repeat(40) }).ok, true);
+  assert.strictEqual(checkQuestionInput({ ...ok, version: "inconnue" }).ok, true);
   assert.deepStrictEqual(checkQuestionInput({ ...ok, leekNames: ["A", "A"] }).leekNames, ["A"]);
 });
 
@@ -248,13 +254,74 @@ test("document du jour d'un autre schéma : ignoré, rien d'ajouté", () => {
 });
 
 test("avertissements : rien si les totaux sont complets, sinon dits à Claude", () => {
-  const ok = { repriseFaite: true, ignores: [], plafond: null, enAttente: [], enAttenteAuMoins: false };
+  const ok = { reprise: "faite", ignores: [], plafond: null, enAttente: [], enAttenteAuMoins: false };
   assert.deepStrictEqual(dataWarnings(ok), []);
-  assert.match(dataWarnings({ ...ok, repriseFaite: false })[0], /Reprise .* Totaux partiels/);
+  assert.match(dataWarnings({ ...ok, reprise: "en-cours" })[0], /Reprise .* en cours.* Totaux partiels/);
+  assert.match(dataWarnings({ ...ok, reprise: "jamais" })[0], /pas encore commencée.* Totaux partiels/);
   assert.match(dataWarnings({ ...ok, ignores: ["2026-12-01", "2026-12-03"] })[0], /^2 jour\(s\) ignoré\(s\).*2026-12-03, 2026-12-01/);
   assert.match(dataWarnings({ ...ok, plafond: 1080 })[0], /1080 jours/);
   const days = Array.from({ length: 12 }, (_, i) => `2026-11-${String(10 + i).padStart(2, "0")}`);
   const w = dataWarnings({ ...ok, enAttente: days, enAttenteAuMoins: true })[0];
-  assert.match(w, /^Au moins 12 jour\(s\) à recalculer.*2026-11-21,.*…\.$/);
+  assert.match(w, /^Plus de 12 jour\(s\) à recalculer.*2026-11-21,.*…\. Totaux partiels\.$/);
   assert.ok(!w.includes("2026-11-11"), "10 jours cités au plus");
+});
+
+test("marqueurs à recalculer : limite atteinte sans jour listé, toujours averti (régression 31ed016)", () => {
+  const ok = { reprise: "faite", ignores: [], plafond: null, enAttente: [], enAttenteAuMoins: true };
+  assert.match(dataWarnings(ok)[0], /^Des jours à recalculer \(combats nouveaux ou modifiés pas encore comptés\)\. Totaux partiels\.$/);
+});
+
+test("marqueurs à recalculer : période, tri du plus récent puis limite (régression 31ed016), et leur index", () => {
+  const calls = [];
+  const fake = new Proxy({}, { get: (_, op) => (...args) => (calls.push([op, ...args]), fake) });
+  dirtyQuery(fake, "u1", "2026-12-03", 101);
+  assert.deepStrictEqual(calls, [
+    ["where", "ownerUid", "==", "u1"], ["where", "jour", ">=", "2026-12-03"], ["orderBy", "jour", "desc"], ["limit", 101],
+  ]);
+  calls.length = 0;
+  dirtyQuery(fake, "u1", null, 201);
+  assert.deepStrictEqual(calls, [["where", "ownerUid", "==", "u1"], ["orderBy", "jour", "desc"], ["limit", 201]]);
+  // Index composite exigé par ces requêtes (et par celles de statsJours).
+  const idx = JSON.parse(fs.readFileSync(path.join(__dirname, "../../firestore.indexes.json"), "utf8")).indexes;
+  for (const col of ["statsDirty", "statsJours"]) {
+    assert.ok(idx.some((i) => i.collectionGroup === col && i.queryScope === "COLLECTION"
+      && JSON.stringify(i.fields) === JSON.stringify([{ fieldPath: "ownerUid", order: "ASCENDING" }, { fieldPath: "jour", order: "DESCENDING" }])), col);
+  }
+});
+
+test("reprise : jamais commencée, en cours, faite ; refus sans aucun total", () => {
+  assert.strictEqual(repriseOf(undefined), "jamais");
+  assert.strictEqual(repriseOf({ appelJusqua: 0 }), "jamais");
+  assert.strictEqual(repriseOf({ reprise: { etat: "en-cours", schema: SCHEMA - 1 } }), "jamais");
+  assert.strictEqual(repriseOf({ reprise: { etat: "en-cours", schema: SCHEMA } }), "en-cours");
+  assert.strictEqual(repriseOf({ schema: SCHEMA - 1, reprise: { etat: "faite", schema: SCHEMA } }), "en-cours");
+  assert.strictEqual(repriseOf({ schema: SCHEMA, reprise: { etat: "faite", schema: SCHEMA } }), "faite");
+  assert.match(noTotalsError("jamais", 0), /pas encore calculés/);
+  assert.match(noTotalsError("en-cours", 0), /en cours de calcul/);
+  assert.strictEqual(noTotalsError("en-cours", 1), null);
+  assert.strictEqual(noTotalsError("faite", 0), null);
+});
+
+test("document du jour mal formé : ignoré, ni NaN ni erreur", () => {
+  const [jour, d] = Object.entries(daysFx.jours)[0];
+  const good = { ...d, jour, schema: SCHEMA };
+  const totals = new Map([["Pomme", emptyTotals()]]);
+  assert.strictEqual(addDay(totals, structuredClone(good), null, null), true, "la fixture est bien formée");
+  const clone = () => structuredClone(good);
+  const broken = [
+    (x) => { x.groupes[0].agg = { wins: 1 }; },
+    (x) => { x.groupes[0].n = Number.NaN; },
+    (x) => { x.groupes[0].poireaux[0].usage.items = { cle: "weapon_1" }; },
+    (x) => { delete x.groupes[0].poireaux[0].rapports; },
+    (x) => { x.groupes[0].poireaux[0].gaspillage.jeu = "3"; },
+    (x) => { x.groupes[0].gaspillage = null; },
+    (x) => { x.groupes = null; },
+  ];
+  for (const [i, f] of broken.entries()) {
+    const t = new Map([["Pomme", emptyTotals()]]);
+    const x = clone();
+    f(x);
+    assert.strictEqual(addDay(t, x, null, null), false, `cas ${i}`);
+    assert.deepStrictEqual(t.get("Pomme"), emptyTotals(), `cas ${i} : rien d'ajouté`);
+  }
 });

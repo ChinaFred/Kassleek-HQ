@@ -534,3 +534,8 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   (au lieu de 500 combats par poireau). `explainStats` dit la règle de période à Claude. `test/statsQuestions.test.js`
   compare ces totaux à l'ancien calcul sur la liste (`test/statsQuestionsReference.js`) : 4 périodes × 4 sortes × 4
   versions × 5 poireaux.
+- Correctifs après revue de sécurité (10 décembre) : marqueurs `statsDirty` lus sur la période, les plus récents d'abord
+  (`readDirty`, index `statsDirty (ownerUid, jour DESC)` ; index en construction : erreur `unavailable` claire, rien de
+  facturé), aussi dans `refreshStats` ; clé et plafond Claude vérifiés avant les lectures, refus sans appel quand aucun total
+  n'existe (reprise jamais commencée ou en cours), documents mal formés ignorés et signalés, version de 7 ou 40 caractères,
+  reprise arrêtée sur un jour ni écrit ni marqué.

@@ -28,15 +28,18 @@ const GENERATING = "already_has_fight_in_generation";
 /** Refus passager : le combat précédent est encore en génération, le lancement suivant passe après une courte attente. */
 export const stillGenerating = (e: any) => e instanceof LwError && fightCode(e.code) === GENERATING;
 
-/** Adversaire proposé puis refusé par Leek Wars (fréquent au niveau 1) : un autre adversaire peut passer. */
+/**
+ * Adversaire proposé puis refusé par Leek Wars. Relevé le 11 déc. 2026 sur un poireau de niveau 1 : environ 9 refus sur 10,
+ * sans lien avec l'adversaire (le même, refusé deux fois, passe à la troisième) ; rien dans sa fiche ne l'annonce.
+ */
 export const targetGone = (e: any) => e instanceof LwError && ["target_not_in_garden", "enemy_not_in_arena"].includes(fightCode(e.code));
 
-// Adversaires refusés tolérés pour un même combat avant d'arrêter le lot.
-const MAX_GONE = 15;
+// Refus « plus dans le potager » tolérés pour un même combat avant d'arrêter le lot.
+const MAX_REFUSED = 60;
 
 const LW_ERRORS: Record<string, string> = {
-  target_not_in_garden: "Leek Wars refuse cet adversaire (il n'est plus dans le potager) : recharge la liste.",
-  enemy_not_in_arena: "Leek Wars refuse cet adversaire (il n'est plus dans le potager) : recharge la liste.",
+  target_not_in_garden: "Leek Wars refuse ses propres adversaires (« plus dans le potager ») malgré plusieurs essais : relance, les combats restants partiront.",
+  enemy_not_in_arena: "Leek Wars refuse ses propres adversaires (« plus dans le potager ») malgré plusieurs essais : relance, les combats restants partiront.",
   [GENERATING]: "Le combat précédent est encore en génération sur Leek Wars : relance dans un instant.",
   not_enough_fights: "Plus de combats disponibles aujourd'hui sur ce compte.",
   enemy_not_valid_ai: "L'IA de cet adversaire n'est pas valide.",
@@ -51,9 +54,9 @@ const LW_ERRORS: Record<string, string> = {
 };
 
 // Attente entre deux essais quand le combat précédent est encore en génération, et durée totale laissée au lot
-// (sous le délai de 120 s de la fonction).
+// (sous le délai d'appel de l'app, 70 s dans `lib/core/server.dart`).
 const GENERATING_WAIT_MS = 2000;
-const BATCH_BUDGET_MS = 100_000;
+const BATCH_BUDGET_MS = 55_000;
 
 const leekOf = (leekId: number, uid: string) => ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
 
@@ -133,7 +136,7 @@ export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =>
  * Lance `count` combats (1 à 20) en solo, fermier ou équipe. Avec `targetId`, contre cet adversaire (count = 1) ;
  * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés. S'arrête au premier refus, sauf « combat
  * en génération » (refus passager de Leek Wars entre deux lancements rapprochés) : nouvel essai après une courte attente,
- * et sauf adversaire tiré au hasard que Leek Wars refuse (« plus dans le potager ») : un autre adversaire est tiré.
+ * et sauf adversaire que Leek Wars refuse (« plus dans le potager », refus aléatoire) : nouvel essai, 60 au plus par combat.
  */
 export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
@@ -153,18 +156,13 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   const deadline = Date.now() + BATCH_BUDGET_MS;
   for (let i = 0; i < count; i++) {
     try {
-      // Adversaires déjà refusés pour ce combat : Leek Wars propose parfois des adversaires qu'il refuse ensuite.
-      const gone = new Set<number>();
+      // Adversaires proposés, relus une fois par combat. Refus « plus dans le potager » : Leek Wars retire une poignée
+      // d'adversaires au hasard à chaque lancement, donc un adversaire refusé peut passer à l'essai suivant.
+      const opponents = targetId == null ? await opponentsOf(t) : [];
+      if (targetId == null && !opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé.");
       let res: any;
-      for (;;) {
-        let target = targetId;
-        if (target == null) {
-          const opponents = await opponentsOf(t);
-          if (!opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé.");
-          const fresh = opponents.filter((o) => !gone.has(o.id));
-          const pool = fresh.length ? fresh : opponents;
-          target = pool[Math.floor(Math.random() * pool.length)].id as number;
-        }
+      for (let refused = 0; ; ) {
+        const target = targetId ?? (opponents[Math.floor(Math.random() * opponents.length)].id as number);
         const [path, body] = t.kind === "solo" ? ["garden/start-solo-fight", { leek_id: t.leek.id, target_id: target }]
           : t.kind === "farmer" ? ["garden/start-farmer-fight", { target_id: target }]
           : ["garden/start-team-fight", { composition_id: t.compositionId, target_id: target }];
@@ -172,11 +170,10 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
           res = await lwAuth(t.farmerId, "POST", path, body);
           break;
         } catch (e) {
-          if (Date.now() + GENERATING_WAIT_MS > deadline) throw e;
-          if (stillGenerating(e)) {
+          if (stillGenerating(e) && Date.now() + GENERATING_WAIT_MS < deadline) {
             await new Promise((r) => setTimeout(r, GENERATING_WAIT_MS));
-          } else if (targetId == null && targetGone(e) && gone.size < MAX_GONE) {
-            gone.add(target);
+          } else if (targetGone(e) && ++refused < MAX_REFUSED && Date.now() < deadline) {
+            continue;
           } else {
             throw e;
           }

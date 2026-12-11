@@ -1,0 +1,234 @@
+/*
+ * Sonde du moteur (`src/engineProbe.ts`, ADR-005) : validation de l'entrée, plafonds, plan des combats, corps de l'appel à
+ * Cloud Run, validation des résultats des tâches et mesures. Fixtures : `moteur-entree.json` (entrée au format exact produite
+ * par `probeInput`, petites IA écrites pour le test, build réel de Kassbi) ; `moteur-resultat-essai-0.json` (sortie réelle du
+ * lanceur `moteur/` sur la tâche 0 de cette entrée) ; `moteur-resultat-kassbi-0.json` et `-2.json` (sorties réelles des tâches
+ * 0 et 2 d'une entrée au code de Kassbi publié, commit 5060ce5, jouées hors Docker le 11 décembre 2026, 2 cœurs par tâche).
+ */
+const test = require("node:test");
+const assert = require("node:assert");
+const { HttpsError } = require("firebase-functions/v2/https");
+const {
+  probeParams, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
+  probeMeasures, fightRows, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
+} = require("../lib/engineProbe.js");
+const entree = require("./fixtures/moteur-entree.json");
+const essai0 = require("./fixtures/moteur-resultat-essai-0.json");
+const kassbi0 = require("./fixtures/moteur-resultat-kassbi-0.json");
+const kassbi2 = require("./fixtures/moteur-resultat-kassbi-2.json");
+
+const keysOf = (t) => entree.taches[t].map((c) => c.cle);
+
+test("probeParams : leekId entier positif seulement ; taille et durée ne viennent jamais de l'appelant", () => {
+  assert.deepStrictEqual(probeParams({ leekId: 136654 }), { leekId: 136654 });
+  assert.deepStrictEqual(probeParams({ leekId: 5, taches: 100, combats: 1000, timeout: 99999 }), { leekId: 5 });
+  for (const bad of [null, undefined, {}, { leekId: "5" }, { leekId: 0 }, { leekId: -3 }, { leekId: 1.5 }, { leekId: 2 ** 60 }, [5]]) {
+    assert.throws(() => probeParams(bad), (e) => e instanceof HttpsError && e.code === "invalid-argument");
+  }
+});
+
+test("plafonds écrits dans le code : 4 tâches × 10 combats, 2 vCPU, 60 min", () => {
+  assert.strictEqual(TASKS, 4);
+  assert.strictEqual(FIGHTS_PER_TASK, 10);
+  assert.strictEqual(VCPU_PER_TASK, 2);
+  assert.strictEqual(TASK_TIMEOUT_S, 3600);
+  assert.deepStrictEqual(runBody("https://storage.googleapis.com/b/entree?sig=1"), {
+    overrides: { containerOverrides: [{ env: [{ name: "ENTREE", value: "https://storage.googleapis.com/b/entree?sig=1" }] }], taskCount: 4, timeout: "3600s" },
+  });
+});
+
+test("engineFiles : src/**/*.ts hors _oldLeekScript, DEPLOYED.ts gardé (le livre l'importe), liens et tailles refusés", () => {
+  const blob = (path, size = 10, mode = "100644") => ({ path, type: "blob", mode, sha: "a".repeat(40), size });
+  const files = engineFiles([
+    { path: "src", type: "tree" }, { path: "src/Main", type: "tree" }, blob("src/Main/Kassbi_Book.ts"), blob("src/DEPLOYED.ts"),
+    blob("src/_oldLeekScript/Vieux.ts"), blob("src/Brain/Notes.md"), blob("README.md"), blob("src/Tests/Test_Tank.ts"),
+  ]);
+  assert.deepStrictEqual(files.map((f) => f.path).sort(), ["DEPLOYED.ts", "Main/Kassbi_Book.ts", "Tests/Test_Tank.ts"]);
+  assert.throws(() => engineFiles([blob("src/Main/Lien.ts", 10, "120000")]), /Lien symbolique/);
+  assert.throws(() => engineFiles([blob("src/Main/Gros.ts", 2_000_000)]), /trop grande/);
+  assert.throws(() => engineFiles([blob("src/../x.ts")]), /Chemin d'IA invalide/);
+});
+
+test("buildOf : caractéristiques et équipement du poireau (hors invocations), null si absent ou illisible", () => {
+  const leek = {
+    name: "Kassbi", summon: false, level: 98, life: 1091, tp: 10, mp: 7, strength: 290, agility: 70, frequency: 150, wisdom: 80,
+    resistance: -20, science: 0, magic: 0, cores: 7, ram: 6, skin: 1,
+    equipment: { weapons: [60, 277], chips: [6, 8], components: [{ template: 297 }, { template: 321 }] },
+  };
+  const fight = { data: { leeks: [{ ...leek, name: "Kassbi", summon: true, life: 1 }, leek, { name: "Autre" }] } };
+  assert.deepStrictEqual(buildOf(fight, "Kassbi"), {
+    level: 98, life: 1091, tp: 10, mp: 7, strength: 290, agility: 70, frequency: 150, wisdom: 80, resistance: -20, science: 0,
+    magic: 0, cores: 7, ram: 6, weapons: [60, 277], chips: [6, 8], component_templates: [297, 321], skin: 1,
+  });
+  assert.strictEqual(buildOf(fight, "Absent"), null);
+  assert.strictEqual(buildOf({ data: { leeks: [{ ...leek, life: "1091" }] } }, "Kassbi"), null);
+  assert.strictEqual(buildOf({ data: { leeks: [{ ...leek, equipment: { weapons: [60], chips: ["x"] } }] } }, "Kassbi"), null);
+  assert.strictEqual(buildOf(null, "Kassbi"), null);
+});
+
+test("probePlan : 4 × 10 combats, adversaires en rotation, camps alternés, deux jumeaux à la même graine dans deux tâches", () => {
+  const build = buildOf({ data: { leeks: [{ name: "K", level: 1, life: 100, tp: 10, mp: 3, strength: 0, agility: 0, frequency: 0, wisdom: 0, resistance: 0, science: 0, magic: 0, cores: 1, ram: 1, equipment: { weapons: [], chips: [], components: [] } }] } }, "K");
+  const seeds = Array.from({ length: 40 }, (_, i) => i + 1);
+  const tests = TEST_OPPONENTS.map((name) => ({ name, ai: `Tests/${name}.ts` }));
+  const plan = probePlan({ id: 42, name: "K", farmerId: 7, farmerName: "F", ai: "Main/K_Book.ts", build }, tests, seeds);
+  assert.strictEqual(plan.length, TASKS);
+  assert.ok(plan.every((t) => t.length === FIGHTS_PER_TASK));
+  const all = plan.flat();
+  assert.strictEqual(new Set(all.map((c) => c.cle)).size, 40);
+  assert.deepStrictEqual(all.filter((c) => c.jumeau).map((c) => `${c.cle}:${c.jumeau}`), ["t0-c0:A", "t1-c0:B", "t2-c0:A", "t3-c0:B"]);
+  assert.deepStrictEqual(plan[2][0].scenario, plan[0][0].scenario);
+  assert.notStrictEqual(plan[2][0].scenario, plan[0][0].scenario);
+  assert.deepStrictEqual(plan[0].slice(0, 4).map((c) => [c.adversaire, c.camp]), [["miroir", 1], ["Test_Offensif", 2], ["Test_Tank", 1], ["miroir", 2]]);
+  for (const c of all) {
+    const s = c.scenario;
+    const us = s.entities[c.camp - 1][0], them = s.entities[2 - c.camp][0];
+    assert.strictEqual(us.id, 42);
+    assert.strictEqual(us.ai, "Main/K_Book.ts");
+    assert.strictEqual(them.ai, c.adversaire === "miroir" ? "Main/K_Book.ts" : `Tests/${c.adversaire}.ts`);
+    assert.strictEqual(us.team, c.camp);
+    assert.strictEqual(s.max_turns, 64);
+  }
+  // Graines : une par combat, prises dans l'ordre ; jumeaux mis à part, toutes différentes.
+  assert.strictEqual(plan[0][1].scenario.random_seed, 2);
+  assert.strictEqual(plan[2][0].scenario.random_seed, 1);
+  assert.throws(() => probePlan({ id: 42, name: "K", farmerId: 7, farmerName: "F", ai: "a", build }, tests, seeds.slice(1)), /graines/);
+  assert.throws(() => probePlan({ id: 42, name: "K", farmerId: 7, farmerName: "F", ai: "a", build }, tests, [0, ...seeds.slice(1)]), /graines/);
+});
+
+test("probeInput : la fixture d'entrée a le format exact lu par moteur/lanceur", () => {
+  assert.strictEqual(entree.format, PROBE_FORMAT);
+  assert.strictEqual(entree.taches.length, TASKS);
+  assert.strictEqual(entree.sorties.length, TASKS);
+  assert.ok(entree.taches.every((t) => t.length === FIGHTS_PER_TASK));
+  assert.deepStrictEqual(Object.keys(entree.taches[0][0]).sort(), ["adversaire", "camp", "cle", "jumeau", "scenario"]);
+  assert.ok(Object.keys(entree.sources).every((p) => /^[A-Za-z0-9_][\w./-]*\.ts$/.test(p) && !p.includes("..")));
+  assert.throws(() => probeInput("x", "c", {}, [[]], []), /une adresse de sortie par tâche/);
+});
+
+test("runRefusal : job absent et droits manquants disent quoi faire", () => {
+  assert.match(runRefusal(404, "Resource not found"), /n'existe pas encore.*rôles.*ADR-005/s);
+  assert.match(runRefusal(403, "Permission denied"), /Développeur Cloud Run/);
+  assert.match(runRefusal(500, "boom"), /Cloud Run refuse \(500\) : boom/);
+});
+
+test("executionState : terminée à completionTime, compteurs bornés", () => {
+  assert.deepStrictEqual(executionState({ runningCount: 3, succeededCount: 1 }), { finie: false, reussies: 1, echouees: 0, annulees: 0, enCours: 3 });
+  assert.deepStrictEqual(executionState({ completionTime: "2026-12-11T12:00:00Z", succeededCount: 3, failedCount: 1, runningCount: -2 }),
+    { finie: true, reussies: 3, echouees: 1, annulees: 0, enCours: 0 });
+  assert.strictEqual(executionState(null).finie, false);
+});
+
+test("checkTaskResult : sorties réelles du lanceur acceptées, champs bornés", () => {
+  for (const [raw, t, keys] of [[essai0, 0, keysOf(0)], [kassbi0, 0, keysOf(0)], [kassbi2, 2, keysOf(2)]]) {
+    const r = checkTaskResult(raw, t, keys);
+    assert.ok("result" in r, JSON.stringify(r));
+    assert.strictEqual(r.result.etat, "fini");
+    assert.strictEqual(r.result.combats.length, FIGHTS_PER_TASK);
+    assert.ok(r.result.combats.every((c) => ["nous", "eux", "nul"].includes(c.vainqueur) && c.exception === null && /^[0-9a-f]{64}$/.test(c.empreinte)));
+    assert.ok(r.result.memoire.picRssMo > 0);
+  }
+  // Sortie du lanceur avec transpilation préalable (fixture d'essai) ; sorties réelles produites avant cette étape : null.
+  assert.deepStrictEqual(checkTaskResult(essai0, 0, keysOf(0)).result.transpilation, { ms: essai0.transpilationMs, fichiers: 5, echecs: 0 });
+  assert.deepStrictEqual(checkTaskResult(kassbi0, 0, keysOf(0)).result.transpilation, { ms: null, fichiers: null, echecs: null });
+});
+
+test("checkTaskResult : refuse un autre format ou une autre tâche ; écarte les combats imprévus et doublés ; coupe les textes", () => {
+  assert.match(checkTaskResult(null, 0, []).error, /illisible/);
+  assert.match(checkTaskResult({ ...essai0, format: "x" }, 0, keysOf(0)).error, /format/);
+  assert.match(checkTaskResult(essai0, 1, keysOf(1)).error, /autre tâche/);
+  assert.match(checkTaskResult({ ...essai0, etat: "piraté" }, 0, keysOf(0)).error, /état/);
+  const c0 = essai0.combats[0];
+  const raw = {
+    ...essai0, erreur: "x".repeat(5000),
+    combats: [c0, c0, { ...c0, cle: "t9-c9" }, { ...c0, cle: "t0-c1", vainqueur: "moi", exception: "\u0000boom", empreinte: "zz", tours: 1e9 }],
+  };
+  const r = checkTaskResult(raw, 0, keysOf(0)).result;
+  assert.deepStrictEqual(r.combats.map((c) => c.cle), ["t0-c0", "t0-c1"]);
+  assert.strictEqual(r.combats[1].vainqueur, null);
+  assert.strictEqual(r.combats[1].empreinte, null);
+  assert.strictEqual(r.combats[1].tours, null);
+  assert.strictEqual(r.combats[1].exception, "boom");
+  assert.strictEqual(r.erreur.length, 300);
+});
+
+test("median : impair, pair, vide", () => {
+  assert.strictEqual(median([3, 1, 2]), 2);
+  assert.strictEqual(median([4, 1, 3, 2]), 2.5);
+  assert.strictEqual(median([]), null);
+});
+
+/** Tâche de test : `ms` par combat (le premier porte la transpilation), jumeau facultatif sur le premier. */
+function task(t, ms, { jumeau = null, empreinte = "a".repeat(64), coupures = 0, debut = 10_000, fin = 70_000, transpilation = null } = {}) {
+  return {
+    transpilation: { ms: transpilation, fichiers: transpilation === null ? null : 136, echecs: transpilation === null ? null : 0 },
+    tache: t, etat: "fini", erreur: null, debutTacheMs: 1_800_000_000_000 + debut, jvmPretMs: 1_800_000_000_000 + debut + 2000,
+    finMs: fin === null ? null : 1_800_000_000_000 + fin, vcpu: 2, memoire: { picRssMo: 1000 + t, picConteneurMo: t === 3 ? 3500 : null },
+    combats: ms.map((x, j) => ({
+      cle: `t${t}-c${j}`, adversaire: "miroir", camp: 1, jumeau: j === 0 ? jumeau : null, graine: 1, vainqueur: j % 3 === 2 ? "eux" : "nous",
+      tours: 10, ms: x, ops: { nous: 1, eux: 1 }, coupures: { nous: j === 1 ? coupures : 0, eux: 0 }, erreurs: { nous: 0, eux: 0 },
+      exception: null, empreinte: j === 0 ? empreinte : "b".repeat(64),
+    })),
+  };
+}
+
+test("probeMeasures : rendus, durées hors premier combat, transpilation, mémoire, démarrage, vCPU-s, coupures, même graine", () => {
+  const launched = 1_800_000_000_000;
+  const tasks = [
+    task(0, [40_000, 10_000, 12_000, 14_000], { jumeau: "A" }),
+    task(1, [30_000, 10_000], { jumeau: "B", coupures: 2 }),
+    task(2, [41_000, 11_000, 13_000], { jumeau: "A" }),
+    null,
+  ];
+  const m = probeMeasures(tasks, launched, launched + 100_000);
+  assert.strictEqual(m.attendus, 40);
+  assert.strictEqual(m.rendus, 9);
+  assert.deepStrictEqual(m.bilan, { victoires: 7, defaites: 2, nuls: 0 });
+  assert.deepStrictEqual(m.dureeCombatMs, { mediane: 11_500, max: 14_000, n: 6 });
+  assert.deepStrictEqual(m.transpilationMs, { mediane: 28_000, max: 29_000, n: 3 });
+  assert.strictEqual(m.memoireMaxMo, 1002);
+  assert.deepStrictEqual(m.demarrageTacheMs, { mediane: 10_000, max: 10_000, n: 3 });
+  assert.deepStrictEqual(m.demarrageJvmMs, { mediane: 2000, max: 2000, n: 3 });
+  assert.strictEqual(m.vcpuSecondes, 3 * 60 * 2);
+  assert.strictEqual(m.coupures, 2);
+  assert.strictEqual(m.combatsCoupes, 1);
+  // Jumeau B sans sa paire (tâche 3 absente) : verdict en attente.
+  assert.deepStrictEqual(m.memeGraine, { paires: 2, comparees: 1, identiques: 1, verdict: null });
+
+  const full = [...tasks.slice(0, 3), task(3, [31_000, 9_000], { jumeau: "B", fin: null })];
+  const done = probeMeasures(full, launched, launched + 100_000);
+  assert.deepStrictEqual(done.memeGraine, { paires: 2, comparees: 2, identiques: 2, verdict: true });
+  assert.strictEqual(done.memoireMaxMo, 3500);
+  // Tâche sans fin : durée comptée jusqu'à maintenant.
+  assert.strictEqual(done.vcpuSecondes, 3 * 60 * 2 + 90 * 2);
+
+  // Transpilation mesurée par le lanceur : prise telle quelle, sans estimation.
+  const measured = probeMeasures([task(0, [40_000, 10_000], { transpilation: 6_000 }), task(1, [30_000, 10_000], { transpilation: 8_000 })], launched, launched);
+  assert.deepStrictEqual(measured.transpilationMs, { mediane: 7_000, max: 8_000, n: 2 });
+  assert.strictEqual(measured.echecsTranspilation, 0);
+
+  const differ = [...tasks.slice(0, 2), task(2, [41_000, 11_000], { jumeau: "A", empreinte: "c".repeat(64) }), task(3, [31_000, 9_000], { jumeau: "B" })];
+  assert.deepStrictEqual(probeMeasures(differ, launched, launched).memeGraine, { paires: 2, comparees: 2, identiques: 1, verdict: false });
+  // Une paire différente suffit : « non » est définitif, sans attendre la seconde paire.
+  assert.deepStrictEqual(probeMeasures([...differ.slice(0, 3), null], launched, launched).memeGraine, { paires: 2, comparees: 1, identiques: 0, verdict: false });
+});
+
+// Fait observé le 2026-12-11 (deux JVM en parallèle, 2 cœurs chacune) : le jumeau A rejoué par la tâche 2 a subi une
+// coupure (too_much_ops) absente de la tâche 0 ; 64 tours et nul au lieu de 11 tours et victoire. Le chien de garde au
+// temps du moteur rend la même graine non reproductible sous charge : la sonde doit le montrer, pas le masquer.
+test("probeMeasures sur les sorties réelles : jumeau A divergent après une coupure → « non »", () => {
+  const t0 = checkTaskResult(kassbi0, 0, keysOf(0)).result;
+  const t2 = checkTaskResult(kassbi2, 2, keysOf(2)).result;
+  const m = probeMeasures([t0, null, t2, null], t0.debutTacheMs, t0.finMs);
+  assert.strictEqual(m.rendus, 20);
+  assert.deepStrictEqual(m.memeGraine, { paires: 2, comparees: 1, identiques: 0, verdict: false });
+  assert.strictEqual(m.coupures, 1);
+  assert.strictEqual(m.combatsCoupes, 1);
+  assert.ok(m.transpilationMs.n === 2 && m.transpilationMs.mediane > 0);
+  assert.strictEqual(fightRows([t0]).length, 10);
+  assert.ok(fightRows([t0]).every((r) => !("empreinte" in r) && !("graine" in r)));
+});
+
+test("format de sortie attendu par le serveur", () => {
+  assert.strictEqual(RESULT_FORMAT, "moteur-sonde-resultat/1");
+  assert.strictEqual(essai0.format, RESULT_FORMAT);
+});

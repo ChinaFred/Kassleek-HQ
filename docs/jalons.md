@@ -560,3 +560,15 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   ne les ont pas depuis le détail rangé (`fightRaw`), sans appel à Leek Wars, et ne réécrit que ces champs (`withShields`) :
   la vue des statistiques ne change pas, aucun jour n'est marqué. Détail non rangé : champs à null (inconnus). Au plus les 50
   combats d'un appel, une fois par combat : ni rafale, ni planificateur.
+
+## Banc de combats : M1, sonde du moteur (2026-12-11, ADR-005)
+
+| # | Jalon | Critère de réussite vérifiable | Statut |
+|---|---|---|---|
+| M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de Déploiement) joue 4 tâches × 10 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
+
+- Lanceur et script d'entrée joués hors Docker et dans l'image construite en session (base locale : même empreinte, autorité du
+  proxy de la session ajoutée) ; appel réel à Cloud Run, IAM, adresses signées et Artifact Registry non vérifiés.
+- Essai local avec le code de Kassbi (ADR-005) : 20 combats sur 20, ~2,5 min par combat, 10 combats ≈ 30 min (plafond de
+  tâche porté à 60 min) ; un jumeau coupé à froid a divergé : « même graine » peut répondre « non » sous charge.
+- Hors M1 : écran Campagne, variantes de profil, pool d'adversaires réels (M3 et après), mesure à 1 vCPU.

@@ -1,0 +1,624 @@
+import { randomInt } from "node:crypto";
+import { gzipSync } from "node:zlib";
+import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onTaskDispatched } from "firebase-functions/v2/tasks";
+import { applicationDefault } from "firebase-admin/app";
+import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
+import { getFunctions } from "firebase-admin/functions";
+import { getStorage } from "firebase-admin/storage";
+import { requireAdmin } from "./access";
+import { ACCOUNTS_KEY } from "./crypto";
+import { LEEKWARS_GITHUB_TOKEN, enc, gh, requireRepo } from "./github";
+import { type TreeEntry, LIMITS, checkSizes, localSources, normalizeAiPath, readBlobs } from "./hqDeploy";
+import { accountsOf, latestByAccount, publicationsOf } from "./deployVersions";
+import { selectFights } from "./fightSet";
+import { loadRawFight } from "./rawStore";
+import { cutText } from "./turnReplay";
+
+/**
+ * Sonde du moteur (jalon M1 du banc de combats, ADR-005) : prouve la chaîne HQ → Cloud Run → moteur officiel → Firestore.
+ * - `runEngineProbe` (administrateur) : lit le code d'IA du commit en ligne du poireau dans son dépôt (jeton chiffré existant),
+ *   le build du poireau dans son dernier combat solo rangé, prépare 4 tâches × 10 combats (miroir et contre 2 IA `Test_*`),
+ *   range l'entrée dans Cloud Storage, crée des adresses signées propres à la sonde (1 h) et lance une exécution du job
+ *   Cloud Run `kassleek-moteur` (image `moteur/`). Plafonds écrits ici, jamais lus de l'appelant.
+ * - `followEngineProbe` (Cloud Tasks, toutes les 30 s) : lit l'état de l'exécution et les résultats des tâches, les valide et
+ *   les agrège dans `engineProbes/{id}`, que l'app suit (`StreamBuilder`). Une seule sonde à la fois pour tout HQ.
+ * Le conteneur ne détient aucun secret et son compte de service n'a aucun rôle : il ne lit que son entrée et n'écrit que ses
+ * résultats, par adresses signées. Fonctions pures testées par `test/engineProbe.test.js`.
+ */
+
+export const PROBE_FORMAT = "moteur-sonde/1";
+export const RESULT_FORMAT = "moteur-sonde-resultat/1";
+/**
+ * Plafonds durs de la sonde (M1) : 4 tâches de 10 combats, 2 vCPU et 4 Gio par tâche, 60 min par tâche au plus. Essai local du
+ * 2026-12-11 (code de Kassbi, 2 cœurs par tâche) : 10 combats en 1655 s et 1827 s, d'où 60 min plutôt que 30.
+ */
+export const TASKS = 4;
+export const FIGHTS_PER_TASK = 10;
+export const VCPU_PER_TASK = 2;
+export const TASK_TIMEOUT_S = 3600;
+/** Durée de vie des adresses signées : la tâche la plus lente doit encore pouvoir écrire à la fin de son délai. */
+export const URL_TTL_MS = (TASK_TIMEOUT_S + 30 * 60) * 1000;
+/** Au-delà, le suivi annule l'exécution et clôt la sonde (délai d'une tâche, démarrage compris, plus une marge). */
+export const FOLLOW_DEADLINE_MS = (TASK_TIMEOUT_S + 15 * 60) * 1000;
+/** Sondes lancées par jour (UTC), pour tout HQ. */
+export const DAILY_PROBES = 5;
+export const REGION = "us-central1";
+export const JOB = "kassleek-moteur";
+/** IA de test du dépôt d'IA jouées contre le poireau (profils contrastés de son livre). */
+export const TEST_OPPONENTS = ["Test_Offensif", "Test_Tank"];
+/** Taille maximale lue d'un résultat de tâche. */
+export const MAX_RESULT_BYTES = 200_000;
+const FOLLOW_EVERY_S = 30;
+const QUEUE = "followEngineProbe";
+const LOCK = "usage/engineProbeLock";
+const BUCKET_PREFIX = "moteur/sondes";
+const TEXT = 300, SHORT = 80;
+
+const NO_JOB =
+  "Le job Cloud Run « kassleek-moteur » n'existe pas encore : le workflow « Déploiement Firebase » le crée quand les rôles " +
+  "Google du compte de service du workflow sont accordés (voir docs/decisions/ADR-005-moteur-cloud-run.md), puis relance la sonde.";
+const NO_RIGHTS =
+  "Les Functions n'ont pas le droit de lancer le job Cloud Run « kassleek-moteur » : accorde à leur compte de service les rôles " +
+  "« Développeur Cloud Run » et « Utilisateur du compte de service » sur moteur-job (voir ADR-005).";
+const NO_SIGN =
+  "Adresses signées impossibles : accorde au compte de service des Functions le rôle « Créateur de jetons du compte de " +
+  "service » sur lui-même et active Cloud Storage (voir ADR-005).";
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Fonctions pures
+
+const int = (v: unknown, min: number, max: number): number | null =>
+  typeof v === "number" && Number.isSafeInteger(v) && v >= min && v <= max ? v : null;
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
+
+/** Entrée de `runEngineProbe` : `{leekId}`, entier positif. Tout autre champ est ignoré : taille et durée sont fixées ici. */
+export function probeParams(data: unknown): { leekId: number } {
+  const leekId = int(obj(data)?.leekId, 1, Number.MAX_SAFE_INTEGER);
+  if (leekId === null) throw new HttpsError("invalid-argument", "Poireau attendu (leekId entier).");
+  return { leekId };
+}
+
+/**
+ * Fichiers d'IA d'un commit pour le moteur : ceux du déploiement (`localSources` : `src/**\/*.ts` hors `_oldLeekScript`),
+ * plus `src/DEPLOYED.ts` qu'importe le livre, plafonds de `checkSizes`. Chemins relatifs à `src/`.
+ */
+export function engineFiles(entries: TreeEntry[]) {
+  const { files } = localSources(entries);
+  const release = entries.find((e) => e?.type === "blob" && e.path === "src/DEPLOYED.ts" && e.mode !== "120000");
+  if (release) files.push({ path: normalizeAiPath("DEPLOYED.ts"), src: release.path, blob: String(release.sha ?? ""), size: Number(release.size) });
+  checkSizes(files, LIMITS);
+  return files;
+}
+
+/** Caractéristiques et équipement d'un poireau pour le scénario du moteur (champs de `data.leeks` de `fight/get`). */
+export type Build = {
+  level: number; life: number; tp: number; mp: number; strength: number; agility: number; frequency: number; wisdom: number;
+  resistance: number; science: number; magic: number; cores: number; ram: number; weapons: number[]; chips: number[];
+  component_templates: number[]; skin: number;
+};
+
+/** Build de `leekName` (hors invocations) dans le détail d'un combat (`fight/get`), ou null s'il n'y est pas ou est illisible. */
+export function buildOf(fight: any, leekName: string): Build | null {
+  const leeks = Array.isArray(fight?.data?.leeks) ? fight.data.leeks : [];
+  const l = leeks.find((x: any) => x?.name === leekName && !x?.summon);
+  if (!l) return null;
+  const n = (k: string, min: number, max: number) => int(l[k], min, max);
+  const ids = (v: unknown) => (Array.isArray(v) ? v.map((x) => int(x, 1, 1_000_000)) : null);
+  const stats = {
+    level: n("level", 1, 301), life: n("life", 1, 100_000), tp: n("tp", 0, 100), mp: n("mp", 0, 100), strength: n("strength", -10_000, 10_000),
+    agility: n("agility", -10_000, 10_000), frequency: n("frequency", -10_000, 10_000), wisdom: n("wisdom", -10_000, 10_000),
+    resistance: n("resistance", -10_000, 10_000), science: n("science", -10_000, 10_000), magic: n("magic", -10_000, 10_000),
+    cores: n("cores", 0, 100), ram: n("ram", 0, 100),
+  };
+  const weapons = ids(l.equipment?.weapons), chips = ids(l.equipment?.chips);
+  const components = Array.isArray(l.equipment?.components) ? l.equipment.components.map((c: any) => int(c?.template, 1, 1_000_000)) : [];
+  if (Object.values(stats).some((v) => v === null) || !weapons || !chips || [...weapons, ...chips, ...components].some((v) => v === null)) return null;
+  return {
+    ...(stats as Record<keyof typeof stats, number>), weapons: weapons as number[], chips: chips as number[],
+    component_templates: components as number[], skin: int(l.skin, 0, 1000) ?? 1,
+  };
+}
+
+/** Combat prévu : clé, tâche, adversaire (« miroir » ou nom de l'IA de test), notre camp, jumeau (même graine rejouée) et scénario. */
+export type PlannedFight = { cle: string; tache: number; adversaire: string; camp: 1 | 2; jumeau: string | null; scenario: Record<string, unknown> };
+
+/**
+ * Plan de la sonde : `TASKS` tâches de `FIGHTS_PER_TASK` combats. Adversaires en rotation (miroir, puis chaque IA de test),
+ * camps alternés. Deux combats sont joués deux fois à la même graine dans deux tâches différentes (jumeaux A et B : le premier
+ * combat des tâches 0 et 2, puis des tâches 1 et 3) pour vérifier qu'une graine rend le même combat. `seeds` : une graine par
+ * combat (`TASKS × FIGHTS_PER_TASK`), tirée par l'appelant.
+ */
+export function probePlan(
+  ours: { id: number; name: string; farmerId: number; farmerName: string; ai: string; build: Build },
+  opponents: { name: string; ai: string }[], seeds: number[],
+): PlannedFight[][] {
+  if (seeds.length !== TASKS * FIGHTS_PER_TASK || seeds.some((s) => int(s, 1, 2 ** 31 - 1) === null)) throw new Error("graines invalides");
+  const rivals = [{ name: "miroir", ai: ours.ai }, ...opponents];
+  const make = (g: number): Omit<PlannedFight, "cle" | "tache" | "jumeau"> => {
+    const rival = rivals[g % rivals.length];
+    const camp: 1 | 2 = g % 2 === 0 ? 1 : 2;
+    const us = { id: ours.id, name: ours.name, type: 0, farmer: ours.farmerId, ai: ours.ai, ...ours.build };
+    const them = { id: 1, name: rival.name === "miroir" ? "Miroir" : rival.name, type: 0, farmer: 1, ai: rival.ai, ...ours.build };
+    const [t1, t2] = camp === 1 ? [us, them] : [them, us];
+    return {
+      adversaire: rival.name, camp,
+      scenario: {
+        farmers: [{ id: t1.farmer, name: t1.farmer === 1 ? "Sonde" : ours.farmerName, country: "fr" }, { id: t2.farmer, name: t2.farmer === 1 ? "Sonde" : ours.farmerName, country: "fr" }],
+        teams: [{ id: 1, name: t1.name }, { id: 2, name: t2.name }],
+        random_seed: seeds[g], max_turns: 64, type: 0, context: 2,
+        entities: [[{ ...t1, team: 1 }], [{ ...t2, team: 2 }]],
+      },
+    };
+  };
+  const plan: PlannedFight[][] = [];
+  for (let t = 0; t < TASKS; t++) {
+    plan.push([]);
+    for (let j = 0; j < FIGHTS_PER_TASK; j++) plan[t].push({ cle: `t${t}-c${j}`, tache: t, jumeau: null, ...make(t * FIGHTS_PER_TASK + j) });
+  }
+  // Jumeaux : le premier combat de la tâche t + 2 rejoue celui de la tâche t (même scénario, donc même graine).
+  for (const [from, to, name] of [[0, 2, "A"], [1, 3, "B"]] as const) {
+    if (to >= TASKS) continue;
+    plan[from][0].jumeau = name;
+    plan[to][0] = { ...plan[from][0], cle: `t${to}-c0`, tache: to, scenario: structuredClone(plan[from][0].scenario) };
+  }
+  return plan;
+}
+
+/** Entrée du conteneur (`moteur-sonde/1`), lue par `moteur/lanceur` : sources par chemin, combats et adresse de sortie par tâche. */
+export function probeInput(id: string, commit: string, sources: Record<string, string>, plan: PlannedFight[][], outputs: string[]) {
+  if (outputs.length !== plan.length) throw new Error("une adresse de sortie par tâche");
+  return {
+    format: PROBE_FORMAT, sonde: id, commit, sources,
+    taches: plan.map((fights) => fights.map(({ cle, adversaire, camp, jumeau, scenario }) => ({ cle, adversaire, camp, jumeau, scenario }))),
+    sorties: outputs,
+  };
+}
+
+/** Corps de `jobs.run` (API Cloud Run v2) : adresse de l'entrée, nombre de tâches et délai fixés ici. */
+export function runBody(inputUrl: string) {
+  return {
+    overrides: {
+      containerOverrides: [{ env: [{ name: "ENTREE", value: inputUrl }] }],
+      taskCount: TASKS,
+      timeout: `${TASK_TIMEOUT_S}s`,
+    },
+  };
+}
+
+/** Refus de Cloud Run traduit en message qui dit quoi faire : job absent (404), droits manquants (403, 401), autre. */
+export function runRefusal(status: number, message: string): string {
+  if (status === 404) return NO_JOB;
+  if (status === 403 || status === 401) return NO_RIGHTS;
+  return `Cloud Run refuse (${status}) : ${cutText(message, 200) ?? "erreur"}`;
+}
+
+/** État d'une exécution (API Cloud Run v2) : terminée (`completionTime`), compteurs de tâches. */
+export function executionState(e: any) {
+  const n = (v: unknown) => int(v, 0, 10_000) ?? 0;
+  return {
+    finie: typeof e?.completionTime === "string" && e.completionTime !== "",
+    reussies: n(e?.succeededCount), echouees: n(e?.failedCount), annulees: n(e?.cancelledCount), enCours: n(e?.runningCount),
+  };
+}
+
+export type FightResult = {
+  cle: string; adversaire: string | null; camp: number | null; jumeau: string | null; graine: number | null;
+  vainqueur: "nous" | "eux" | "nul" | null; tours: number | null; ms: number | null;
+  ops: { nous: number | null; eux: number | null }; coupures: { nous: number; eux: number }; erreurs: { nous: number; eux: number };
+  exception: string | null; empreinte: string | null;
+};
+export type TaskResult = {
+  tache: number; etat: "en_cours" | "fini" | "echec"; erreur: string | null; debutTacheMs: number | null; jvmPretMs: number | null;
+  finMs: number | null; vcpu: number | null; memoire: { picRssMo: number | null; picConteneurMo: number | null };
+  /** Transpilation de toutes les sources avant le premier combat (lanceur) ; null : lanceur sans cette étape. */
+  transpilation: { ms: number | null; fichiers: number | null; echecs: number | null }; combats: FightResult[];
+};
+
+const TIME = (v: unknown) => int(v, 1_600_000_000_000, 4_000_000_000_000);
+const ETATS = new Set(["en_cours", "fini", "echec"]);
+const VAINQUEURS = new Set(["nous", "eux", "nul"]);
+
+/**
+ * Résultat d'une tâche (sortie du conteneur : entrée non fiable), validé et borné : format, tâche attendue, types, textes
+ * coupés ; seuls les combats dont la clé est prévue pour cette tâche sont gardés, une fois chacun. `{error}` sinon.
+ */
+export function checkTaskResult(raw: unknown, tache: number, expected: string[]): { result: TaskResult } | { error: string } {
+  const o = obj(raw);
+  if (!o) return { error: `Tâche ${tache} : résultat illisible (objet JSON attendu).` };
+  if (o.format !== RESULT_FORMAT) return { error: `Tâche ${tache} : format inattendu.` };
+  if (o.tache !== tache) return { error: `Tâche ${tache} : le résultat porte sur une autre tâche.` };
+  const etat = typeof o.etat === "string" && ETATS.has(o.etat) ? (o.etat as TaskResult["etat"]) : null;
+  if (!etat) return { error: `Tâche ${tache} : état illisible.` };
+  const keys = new Set(expected);
+  const seen = new Set<string>();
+  const combats: FightResult[] = [];
+  for (const v of Array.isArray(o.combats) ? o.combats.slice(0, FIGHTS_PER_TASK) : []) {
+    const c = obj(v);
+    const cle = typeof c?.cle === "string" ? c.cle : null;
+    if (!c || !cle || !keys.has(cle) || seen.has(cle)) continue;
+    seen.add(cle);
+    const side = (x: unknown, max: number) => ({ nous: int(obj(x)?.nous, 0, max), eux: int(obj(x)?.eux, 0, max) });
+    const coupures = side(c.coupures, 64), erreurs = side(c.erreurs, 10_000);
+    const empreinte = typeof c.empreinte === "string" && /^[0-9a-f]{64}$/.test(c.empreinte) ? c.empreinte : null;
+    combats.push({
+      cle, adversaire: cutText(c.adversaire, SHORT), camp: int(c.camp, 1, 2), jumeau: cutText(c.jumeau, 4), graine: int(c.graine, 0, 2 ** 31),
+      vainqueur: typeof c.vainqueur === "string" && VAINQUEURS.has(c.vainqueur) ? (c.vainqueur as FightResult["vainqueur"]) : null,
+      tours: int(c.tours, 0, 200), ms: int(c.ms, 0, 24 * 3600_000), ops: side(c.ops, 1e12),
+      coupures: { nous: coupures.nous ?? 0, eux: coupures.eux ?? 0 }, erreurs: { nous: erreurs.nous ?? 0, eux: erreurs.eux ?? 0 },
+      exception: cutText(c.exception, TEXT), empreinte,
+    });
+  }
+  const m = obj(o.memoire);
+  return {
+    result: {
+      tache, etat, erreur: cutText(o.erreur, TEXT), debutTacheMs: TIME(o.debutTacheMs), jvmPretMs: TIME(o.jvmPretMs), finMs: TIME(o.finMs),
+      vcpu: int(o.vcpu, 1, 64), memoire: { picRssMo: int(m?.picRssMo, 0, 1_000_000), picConteneurMo: int(m?.picConteneurMo, 0, 1_000_000) },
+      transpilation: { ms: int(o.transpilationMs, 0, 24 * 3600_000), fichiers: int(o.transpilationFichiers, 0, 100_000), echecs: int(o.transpilationEchecs, 0, 100_000) },
+      combats,
+    },
+  };
+}
+
+/** Médiane (moyenne des deux du milieu pour un nombre pair), null sur une liste vide. */
+export function median(xs: number[]): number | null {
+  if (!xs.length) return null;
+  const s = [...xs].sort((a, b) => a - b);
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+const spread = (xs: number[]) => ({ mediane: median(xs), max: xs.length ? Math.max(...xs) : null, n: xs.length });
+/** Combat rendu : vainqueur connu, sans échec du moteur. */
+export const rendered = (c: FightResult) => c.vainqueur !== null && c.exception === null;
+
+/**
+ * Mesures de la sonde à partir des résultats validés des tâches (null : pas encore de résultat) :
+ * - combats rendus sur `TASKS × FIGHTS_PER_TASK`, bilan (nous) ;
+ * - durée d'un combat (médiane, max) hors premier combat de chaque tâche, qui porte la mise en route à froid ;
+ * - transpilation à froid par tâche : mesurée par le lanceur avant le premier combat ; à défaut, premier combat moins la
+ *   médiane des suivants de la même tâche (estimation, faussée par un premier combat plus long que les autres) ; échecs ;
+ * - mémoire max (pic du processus ou du conteneur), démarrage d'une tâche (lancement → script d'entrée) et de la JVM ;
+ * - vCPU-secondes estimées : durée de chaque tâche (script d'entrée → fin ou dernier résultat) × `VCPU_PER_TASK` ;
+ * - coupures au temps (too_much_ops), erreurs des IA, échecs du moteur ;
+ * - même graine : jumeaux comparés (vainqueur, tours, empreinte des actions) ; verdict false dès qu'une paire diffère,
+ *   null tant qu'une paire manque sans différence, true quand toutes les paires sont identiques.
+ */
+export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number, nowMs: number) {
+  const all = tasks.flatMap((t) => t?.combats ?? []);
+  const ok = all.filter(rendered);
+  const later: number[] = [], transpile: number[] = [], start: number[] = [], jvm: number[] = [], memory: number[] = [];
+  let vcpuSeconds = 0;
+  for (const t of tasks) {
+    if (!t) continue;
+    // Premier combat de la tâche dans l'ordre du plan (clé `tN-c0`), qu'il soit rendu ou non.
+    const first = t.combats.find((c) => c.cle.endsWith("-c0"));
+    const rest = t.combats.filter((c) => c !== first && rendered(c) && c.ms !== null).map((c) => c.ms as number);
+    later.push(...rest);
+    const restMedian = median(rest);
+    if (t.transpilation.ms !== null) transpile.push(t.transpilation.ms);
+    else if (first && rendered(first) && first.ms !== null && restMedian !== null) transpile.push(Math.max(0, first.ms - restMedian));
+    if (t.debutTacheMs !== null) start.push(Math.max(0, t.debutTacheMs - launchedAtMs));
+    if (t.debutTacheMs !== null && t.jvmPretMs !== null) jvm.push(Math.max(0, t.jvmPretMs - t.debutTacheMs));
+    const peak = Math.max(t.memoire.picRssMo ?? 0, t.memoire.picConteneurMo ?? 0);
+    if (peak > 0) memory.push(peak);
+    if (t.debutTacheMs !== null) {
+      const end = t.finMs ?? nowMs;
+      vcpuSeconds += Math.max(0, end - t.debutTacheMs) / 1000 * VCPU_PER_TASK;
+    }
+  }
+  const twins = new Map<string, FightResult[]>();
+  for (const c of all) if (c.jumeau) twins.set(c.jumeau, [...(twins.get(c.jumeau) ?? []), c]);
+  let compared = 0, same = 0;
+  for (const pair of twins.values()) {
+    if (pair.length !== 2 || !pair.every(rendered)) continue;
+    compared++;
+    const [a, b] = pair;
+    if (a.vainqueur === b.vainqueur && a.tours === b.tours && a.empreinte !== null && a.empreinte === b.empreinte) same++;
+  }
+  const pairs = Math.min(2, TASKS >> 1);
+  return {
+    attendus: TASKS * FIGHTS_PER_TASK,
+    rendus: ok.length,
+    bilan: { victoires: ok.filter((c) => c.vainqueur === "nous").length, defaites: ok.filter((c) => c.vainqueur === "eux").length, nuls: ok.filter((c) => c.vainqueur === "nul").length },
+    dureeCombatMs: spread(later),
+    transpilationMs: spread(transpile),
+    echecsTranspilation: tasks.reduce((s, t) => s + (t?.transpilation.echecs ?? 0), 0),
+    memoireMaxMo: memory.length ? Math.max(...memory) : null,
+    demarrageTacheMs: spread(start),
+    demarrageJvmMs: spread(jvm),
+    vcpuSecondes: Math.round(vcpuSeconds),
+    coupures: all.reduce((s, c) => s + c.coupures.nous + c.coupures.eux, 0),
+    combatsCoupes: all.filter((c) => c.coupures.nous + c.coupures.eux > 0).length,
+    erreursIA: all.reduce((s, c) => s + c.erreurs.nous + c.erreurs.eux, 0),
+    echecsMoteur: all.filter((c) => c.exception !== null).length,
+    // « non » dès qu'une paire diffère (définitif) ; « oui » seulement quand toutes les paires sont comparées.
+    memeGraine: { paires: pairs, comparees: compared, identiques: same, verdict: same < compared ? false : compared < pairs ? null : true },
+  };
+}
+
+/** Lignes de combat rangées dans le document (sans graine ni empreinte : inutiles à l'écran). */
+export const fightRows = (tasks: (TaskResult | null)[]) =>
+  tasks.flatMap((t) => t?.combats ?? []).map((c) => ({
+    cle: c.cle, adversaire: c.adversaire, camp: c.camp, jumeau: c.jumeau, vainqueur: c.vainqueur, tours: c.tours, ms: c.ms,
+    coupures: c.coupures.nous + c.coupures.eux, exception: c.exception,
+  }));
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Google Cloud (Cloud Run v2 par REST, jeton du compte de service des Functions ; Cloud Storage par le SDK Admin)
+
+let credential: ReturnType<typeof applicationDefault> | null = null;
+
+function projectId(): string {
+  const p = process.env.GCLOUD_PROJECT ?? process.env.GOOGLE_CLOUD_PROJECT;
+  if (!p) throw new HttpsError("internal", "Projet Google Cloud inconnu (GCLOUD_PROJECT absent).");
+  return p;
+}
+
+class CloudRunError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+/** Appel à l'API Cloud Run v2 (`path` après `https://run.googleapis.com/v2/`). Erreur : `CloudRunError` (statut, message). */
+async function cloudRun(path: string, init: { method?: string; body?: unknown } = {}): Promise<any> {
+  credential ??= applicationDefault();
+  const { access_token } = await credential.getAccessToken();
+  let res: Response;
+  try {
+    res = await fetch(`https://run.googleapis.com/v2/${path}`, {
+      method: init.method ?? "GET",
+      headers: { Authorization: `Bearer ${access_token}`, "Content-Type": "application/json" },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      signal: AbortSignal.timeout(20_000),
+    });
+  } catch (e: any) {
+    console.error(`Cloud Run ${path} : requête impossible`, e?.name ?? e);
+    throw new CloudRunError(0, "Cloud Run injoignable.");
+  }
+  const body: any = await res.json().catch(() => null);
+  if (!res.ok) {
+    console.error(`Cloud Run ${path} : ${res.status}`, body?.error?.message ?? "");
+    throw new CloudRunError(res.status, String(body?.error?.message ?? "erreur"));
+  }
+  return body;
+}
+
+const jobPath = () => `projects/${projectId()}/locations/${REGION}/jobs/${JOB}`;
+const bucket = () => getStorage().bucket();
+const objectPrefix = (id: string) => `${BUCKET_PREFIX}/${id}`;
+const resultObject = (id: string, t: number) => `${objectPrefix(id)}/resultat-${t}.json`;
+
+/** Graine d'un combat : entier de 1 à 2^31 − 1, tiré au hasard (crypto). */
+const seed = () => randomInt(1, 2 ** 31 - 1);
+
+/** Build du poireau dans son plus récent combat solo rangé (5 combats essayés). */
+async function latestBuild(uid: string, leekName: string): Promise<{ build: Build; fightId: number }> {
+  const { fights } = await selectFights(uid, { leekName, kind: "solo", limit: 5, scan: 50 });
+  for (const d of fights) {
+    const raw = await loadRawFight(Number(d.id));
+    const build = raw ? buildOf(raw, leekName) : null;
+    if (build) return { build, fightId: Number(d.id) };
+  }
+  throw new HttpsError("failed-precondition", `Aucun combat solo rangé de ${leekName} avec ses caractéristiques : lance un combat solo, puis relance la sonde.`);
+}
+
+/** Libère le verrou de la sonde `id` (s'il est encore à elle). */
+async function releaseLock(id: string) {
+  const db = getFirestore();
+  await db.runTransaction(async (t) => {
+    if ((await t.get(db.doc(LOCK))).get("id") === id) t.delete(db.doc(LOCK));
+  }).catch((e) => console.error(`Sonde ${id} : verrou non levé`, e?.message ?? e));
+}
+
+/**
+ * `runEngineProbe({leekId})` (administrateur) : lance la sonde du moteur sur un poireau de l'administrateur. Rend `{id}`
+ * (`engineProbes/{id}`, suivi par l'app). Refus : pas administrateur, poireau inconnu, sonde déjà en cours (`details.id`),
+ * plafond du jour, pas de version en ligne, livre ou IA de test absents du commit, pas de combat solo rangé, job absent ou
+ * droits Google manquants (message : quoi faire). Rien n'est facturé avant le contrôle du verrou et du plafond.
+ */
+export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300, memory: "1GiB" }, async (req) => {
+  const started = Date.now();
+  const uid = requireAdmin(req);
+  const { leekId } = probeParams(req.data);
+  const db = getFirestore();
+  const leek = (await db.doc(`leeks/${leekId}`).get()).data();
+  if (!leek || leek.ownerUid !== uid) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
+  const leekName = String(leek.name ?? "");
+  const farmerId = Number(leek.farmerId);
+
+  const ref = db.collection("engineProbes").doc();
+  const quota = db.doc(`usage/engineprobes-${new Date().toISOString().slice(0, 10)}`);
+  await db.runTransaction(async (t) => {
+    const [l, q] = await Promise.all([t.get(db.doc(LOCK)), t.get(quota)]);
+    if (Number(l.get("until") ?? 0) > Date.now()) {
+      throw new HttpsError("failed-precondition", "Une sonde du moteur tourne déjà : attends sa fin.", { id: l.get("id") ?? null });
+    }
+    const used = Number(q.get("count") ?? 0);
+    if (used >= DAILY_PROBES) throw new HttpsError("resource-exhausted", `Limite de ${DAILY_PROBES} sondes par jour atteinte.`);
+    t.set(quota, { count: used + 1, uid }, { merge: true });
+    t.set(db.doc(LOCK), { id: ref.id, uid, until: Date.now() + FOLLOW_DEADLINE_MS + 10 * 60_000 });
+    t.set(ref, {
+      ownerUid: uid, leekId, leekName, status: "preparation", error: null, createdAt: FieldValue.serverTimestamp(),
+      plafonds: { taches: TASKS, combatsParTache: FIGHTS_PER_TASK, vcpuParTache: VCPU_PER_TASK, delaiTacheS: TASK_TIMEOUT_S },
+    });
+  });
+
+  // Vrai dès que Cloud Run a accepté l'exécution : seule une sonde lancée garde sa place du jour.
+  let launched = false;
+  const fail = async (e: unknown): Promise<never> => {
+    const message = e instanceof HttpsError ? e.message : "Erreur inattendue du serveur.";
+    if (!(e instanceof HttpsError)) console.error(`Sonde ${ref.id} : échec de la préparation`, (e as any)?.message ?? e);
+    await ref.update({ status: "echec", error: message, endedAt: FieldValue.serverTimestamp() })
+      .catch((w: any) => console.error(`Sonde ${ref.id} : échec non rangé`, w?.message ?? w));
+    if (!launched) {
+      await quota.update({ count: FieldValue.increment(-1) }).catch((w: any) => console.error(`Sonde ${ref.id} : place du jour non rendue`, w?.message ?? w));
+    }
+    await releaseLock(ref.id);
+    throw e instanceof HttpsError ? e : new HttpsError("internal", message);
+  };
+
+  try {
+    // Code d'IA : commit en ligne du compte du poireau, dans le dépôt de l'administrateur (jeton déjà chiffré).
+    const online = latestByAccount(await accountsOf(uid), await publicationsOf(uid)).get(farmerId);
+    if (!online || !/^[0-9a-f]{40}$/.test(online.commit)) {
+      throw new HttpsError("failed-precondition", "Aucune version en ligne connue pour ce compte : ouvre « En ligne » (Déploiement) pour relire les publications, puis relance.");
+    }
+    const repo = await requireRepo(uid, true);
+    const commit = await gh(repo, `/commits/${enc(online.commit)}`);
+    const tree = await gh(repo, `/git/trees/${enc(String(commit?.commit?.tree?.sha ?? ""))}?recursive=1`);
+    if (tree?.truncated) throw new HttpsError("failed-precondition", "Arbre du dépôt trop grand pour une seule lecture GitHub.");
+    let files;
+    try {
+      files = engineFiles(tree?.tree ?? []);
+    } catch (e: any) {
+      throw new HttpsError("failed-precondition", String(e?.message ?? e));
+    }
+    const ai = `Main/${leekName}_Book.ts`;
+    const tests = TEST_OPPONENTS.map((name) => ({ name, ai: `Tests/${name}.ts` }));
+    for (const p of [ai, ...tests.map((x) => x.ai)]) {
+      if (!files.some((f) => f.path === p)) throw new HttpsError("failed-precondition", `src/${p} absent du commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
+    }
+    const sources = await readBlobs(repo, files, started + 150_000);
+    const { build, fightId } = await latestBuild(uid, leekName);
+    const seeds = Array.from({ length: TASKS * FIGHTS_PER_TASK }, seed);
+    const plan = probePlan({ id: leekId, name: leekName, farmerId, farmerName: String(leek.farmerName ?? "Kassleek"), ai, build }, tests, seeds);
+
+    // Entrée et adresses signées propres à la sonde (lecture de l'entrée, écriture d'un résultat par tâche), 1 h.
+    const b = bucket();
+    const expires = Date.now() + URL_TTL_MS;
+    let inputUrl: string, outputs: string[];
+    try {
+      outputs = await Promise.all(plan.map((_, t) => b.file(resultObject(ref.id, t)).getSignedUrl({ version: "v4", action: "write", expires, contentType: "application/json" }).then(([u]) => u)));
+      const input = gzipSync(Buffer.from(JSON.stringify(probeInput(ref.id, online.commit, sources, plan, outputs)), "utf8"));
+      const entree = b.file(`${objectPrefix(ref.id)}/entree.json.gz`);
+      await entree.save(input, { contentType: "application/gzip", resumable: false });
+      [inputUrl] = await entree.getSignedUrl({ version: "v4", action: "read", expires });
+    } catch (e: any) {
+      console.error(`Sonde ${ref.id} : Cloud Storage`, e?.message ?? e);
+      throw new HttpsError("failed-precondition", NO_SIGN);
+    }
+
+    let op: any;
+    const launchedAt = Date.now();
+    try {
+      op = await cloudRun(`${jobPath()}:run`, { method: "POST", body: runBody(inputUrl) });
+    } catch (e: any) {
+      if (e instanceof CloudRunError) throw new HttpsError("failed-precondition", runRefusal(e.status, e.message), { reason: e.status === 404 ? "no-job" : "cloud-run" });
+      throw e;
+    }
+    launched = true;
+    const execution = String(op?.metadata?.name ?? "");
+    if (!/^projects\/[^/]+\/locations\/[^/]+\/jobs\/[^/]+\/executions\/[A-Za-z0-9-]+$/.test(execution)) {
+      throw new HttpsError("internal", "Cloud Run n'a pas rendu l'exécution lancée.");
+    }
+    await ref.update({
+      status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), repo: repo.name, combatSource: fightId, execution,
+      launchedAt: Timestamp.fromMillis(launchedAt),
+      plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau }) => ({ cle, tache, adversaire, camp, jumeau })),
+    });
+    try {
+      await getFunctions().taskQueue(QUEUE).enqueue({ probeId: ref.id, n: 1 }, { scheduleDelaySeconds: FOLLOW_EVERY_S, id: `${ref.id}-1`, dispatchDeadlineSeconds: 120 });
+    } catch (e: any) {
+      // Sans suivi, personne ne relèverait l'exécution : elle est annulée plutôt que laissée tourner.
+      console.error(`Sonde ${ref.id} : mise en file du suivi impossible`, e?.message ?? e);
+      await cloudRun(`${execution}:cancel`, { method: "POST", body: {} }).catch((w) => console.error(`Sonde ${ref.id} : annulation impossible`, w?.message ?? w));
+      throw new HttpsError("unavailable", "Suivi de la sonde impossible (Cloud Tasks) : exécution annulée, réessaie plus tard.");
+    }
+    return { id: ref.id };
+  } catch (e) {
+    return fail(e);
+  }
+});
+
+/** Résultat rangé d'une tâche dans Cloud Storage, validé ; null s'il n'existe pas encore ; `{error}` s'il est refusé. */
+async function readTask(id: string, t: number, expected: string[]) {
+  const file = bucket().file(resultObject(id, t));
+  const [exists] = await file.exists();
+  if (!exists) return null;
+  const [meta] = await file.getMetadata();
+  if (Number(meta.size) > MAX_RESULT_BYTES) return { error: `Tâche ${t} : résultat de plus de ${MAX_RESULT_BYTES} octets.` };
+  const [bytes] = await file.download();
+  let raw: unknown;
+  try {
+    raw = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return { error: `Tâche ${t} : JSON invalide.` };
+  }
+  return checkTaskResult(raw, t, expected);
+}
+
+/** Relève l'exécution et les résultats d'une sonde ; rend vrai si elle est close (terminée, en échec ou hors délai). */
+async function followOnce(id: string): Promise<boolean> {
+  const ref = getFirestore().doc(`engineProbes/${id}`);
+  const s = (await ref.get()).data();
+  if (!s || s.status !== "en_cours") return true;
+  const launchedAt = s.launchedAt?.toMillis?.() ?? 0;
+  const plan: { cle: string; tache: number }[] = Array.isArray(s.plan) ? s.plan : [];
+  const tasks: (TaskResult | null)[] = [];
+  const errors: string[] = [];
+  for (let t = 0; t < TASKS; t++) {
+    const r = await readTask(id, t, plan.filter((p) => p.tache === t).map((p) => p.cle));
+    if (r && "error" in r) errors.push(r.error);
+    tasks.push(r && "result" in r ? r.result : null);
+  }
+  const state = executionState(await cloudRun(String(s.execution)));
+  const late = Date.now() - launchedAt > FOLLOW_DEADLINE_MS;
+  const done = state.finie || late;
+  if (late && !state.finie) {
+    await cloudRun(`${s.execution}:cancel`, { method: "POST", body: {} }).catch((e) => console.error(`Sonde ${id} : annulation impossible`, e?.message ?? e));
+  }
+  const failed = tasks.map((t, i) => (t?.etat === "echec" ? `Tâche ${i} : ${t.erreur ?? "échec"}` : null)).filter((x): x is string => x !== null);
+  if (done) {
+    if (state.echouees) failed.push(`${state.echouees} tâche(s) en échec selon Cloud Run : voir les journaux du job.`);
+    tasks.forEach((t, i) => { if (!t) failed.push(`Tâche ${i} : aucun résultat.`); });
+  }
+  const error = late && !state.finie ? "Délai dépassé : exécution annulée." : [...errors, ...failed].slice(0, 6).join(" ") || null;
+  await ref.update({
+    taches: tasks.map((t, i) => ({ tache: i, etat: t?.etat ?? null, combats: t?.combats.length ?? 0, erreur: t?.erreur ?? null })),
+    execution_etat: state,
+    mesures: probeMeasures(tasks, launchedAt, Date.now()),
+    combats: fightRows(tasks),
+    error,
+    ...(done ? { status: "terminee", endedAt: FieldValue.serverTimestamp() } : {}),
+  });
+  if (done) {
+    // L'entrée porte le code des IA : supprimée dès la fin (les résultats restent).
+    await bucket().file(`${objectPrefix(id)}/entree.json.gz`).delete({ ignoreNotFound: true })
+      .catch((e: any) => console.error(`Sonde ${id} : entrée non supprimée`, e?.message ?? e));
+  }
+  return done;
+}
+
+/** Suivi d'une sonde (Cloud Tasks) : relevé, puis nouveau passage dans 30 s tant qu'elle n'est pas close. */
+export const followEngineProbe = onTaskDispatched<{ probeId: string; n: number }>(
+  { timeoutSeconds: 120, memory: "512MiB", retryConfig: { maxAttempts: 3, minBackoffSeconds: 30 }, rateLimits: { maxConcurrentDispatches: 2 } },
+  async (req) => {
+    const id = String(req.data?.probeId ?? "");
+    const n = int(req.data?.n, 1, 10_000) ?? 1;
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return;
+    let done: boolean;
+    try {
+      // Relevé idempotent : un nouvel essai après un échec de la mise en file le refait sans dommage.
+      done = await followOnce(id);
+      if (!done) {
+        await getFunctions().taskQueue(QUEUE).enqueue({ probeId: id, n: n + 1 }, { scheduleDelaySeconds: FOLLOW_EVERY_S, id: `${id}-${n + 1}`, dispatchDeadlineSeconds: 120 });
+      }
+    } catch (e: any) {
+      console.error(`Sonde ${id} : relevé ${n} en échec`, e?.message ?? e);
+      if (req.retryCount + 1 < 3) throw e;
+      // Dernier essai : la sonde est close en erreur plutôt que laissée « en cours », et son exécution annulée.
+      const execution = (await getFirestore().doc(`engineProbes/${id}`).get()).get("execution");
+      if (typeof execution === "string" && execution) {
+        await cloudRun(`${execution}:cancel`, { method: "POST", body: {} }).catch((w) => console.error(`Sonde ${id} : annulation impossible`, w?.message ?? w));
+      }
+      await getFirestore().doc(`engineProbes/${id}`).update({
+        status: "echec", error: e instanceof CloudRunError ? runRefusal(e.status, e.message) : "Suivi de la sonde impossible : voir les journaux des Functions.",
+        endedAt: FieldValue.serverTimestamp(),
+      }).catch((w: any) => console.error(`Sonde ${id} : échec non rangé`, w?.message ?? w));
+      done = true;
+    }
+    if (done) await releaseLock(id);
+  },
+);

@@ -1,0 +1,381 @@
+package com.kassleek.moteur;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.time.Duration;
+import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.zip.GZIPInputStream;
+
+import com.leekwars.generator.Generator;
+import com.leekwars.generator.leek.RegisterManager;
+import com.leekwars.generator.outcome.Outcome;
+import com.leekwars.generator.polyglot.TypeScriptTranspiler;
+import com.leekwars.generator.scenario.Scenario;
+import com.leekwars.generator.state.Entity;
+import com.leekwars.generator.test.LocalTrophyManager;
+import com.leekwars.generator.util.Json;
+import leekscript.compiler.JavaCompiler;
+import leekscript.compiler.LeekScript;
+import leekscript.compiler.resolver.NativeFileSystem;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+/**
+ * Sonde du moteur (Kass'leek HQ, jalon M1) : une tâche du job Cloud Run joue sa part des combats dans une seule JVM
+ * (transpilation une fois), avec le générateur officiel de Leek Wars.
+ *
+ * Entrée : `ENTREE` (adresse signée en lecture, ou `file:` en essai local), JSON `moteur-sonde/1`, compressé gzip ou non :
+ * sources des IA par chemin, combats de chaque tâche, adresse de sortie de chaque tâche. `CLOUD_RUN_TASK_INDEX` choisit la
+ * tâche (0 par défaut). Sortie : JSON `moteur-sonde-resultat/1` à l'adresse de la tâche (ou `SORTIE`, essai local), réécrit
+ * après chaque combat (un arrêt brutal laisse les combats déjà joués). Le code des IA est une entrée non fiable : il ne tourne que dans le bac à sable du générateur, et ce
+ * processus ne détient aucun secret.
+ */
+public final class Sonde {
+	static final String FORMAT_ENTREE = "moteur-sonde/1";
+	static final String FORMAT_SORTIE = "moteur-sonde-resultat/1";
+	/** Plafonds durs, repris de la Function (`functions/src/engineProbe.ts`) : une entrée qui les dépasse est refusée. */
+	static final int MAX_TACHES = 4;
+	static final int MAX_COMBATS = 10;
+	static final int MAX_FICHIERS = 2000;
+	static final long MAX_ENTREE_OCTETS = 20_000_000L;
+	static final long MAX_SOURCES_OCTETS = 40_000_000L;
+	static final int TEXTE = 300;
+
+	static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
+
+	public static void main(String[] args) {
+		long debutTache = parseLong(System.getenv("DEBUT_TACHE_MS"), System.currentTimeMillis());
+		int tache = (int) parseLong(System.getenv("CLOUD_RUN_TASK_INDEX"), 0);
+		Path travail = Path.of(System.getenv().getOrDefault("MOTEUR_TRAVAIL", "/tmp/moteur")).toAbsolutePath().normalize();
+		ObjectNode sortie = Json.createObject();
+		sortie.put("format", FORMAT_SORTIE);
+		sortie.put("tache", tache);
+		sortie.put("etat", "en_cours");
+		sortie.putNull("erreur");
+		sortie.put("debutTacheMs", debutTache);
+		sortie.put("vcpu", Runtime.getRuntime().availableProcessors());
+		ArrayNode combats = sortie.putArray("combats");
+		String adresseSortie = null;
+		int code = 0;
+		try {
+			String entree = System.getenv("ENTREE");
+			if (entree == null || entree.isBlank()) throw new IllegalArgumentException("variable ENTREE absente");
+			JsonNode e = Json.getMapper().readTree(new String(gunzipSiBesoin(lire(entree, MAX_ENTREE_OCTETS)), StandardCharsets.UTF_8));
+			if (!FORMAT_ENTREE.equals(texte(e.get("format")))) throw new IllegalArgumentException("format d'entrée inattendu");
+			sortie.put("sonde", texte(e.get("sonde")));
+			JsonNode taches = e.get("taches"), sorties = e.get("sorties");
+			if (taches == null || !taches.isArray() || taches.size() < 1 || taches.size() > MAX_TACHES) throw new IllegalArgumentException("taches : 1 à " + MAX_TACHES + " attendues");
+			if (sorties == null || !sorties.isArray() || sorties.size() != taches.size()) throw new IllegalArgumentException("sorties : une par tâche attendue");
+			if (tache < 0 || tache >= taches.size()) throw new IllegalArgumentException("tâche " + tache + " hors de l'entrée");
+			// SORTIE : essai local seulement (fichier à la place de l'adresse signée) ; jamais posée sur Cloud Run.
+			String forcee = System.getenv("SORTIE");
+			adresseSortie = forcee != null && !forcee.isBlank() ? forcee : texte(sorties.get(tache));
+			if (adresseSortie == null) throw new IllegalArgumentException("adresse de sortie absente");
+			JsonNode plan = taches.get(tache);
+			if (!plan.isArray() || plan.size() < 1 || plan.size() > MAX_COMBATS) throw new IllegalArgumentException("combats : 1 à " + MAX_COMBATS + " par tâche");
+
+			Path racine = travail.resolve("ia");
+			ecrireSources(e.get("sources"), racine);
+
+			JavaCompiler.setCacheDirectory(JavaCompiler.userCacheDirectory("leekwars-generator"));
+			LeekScript.setFileSystem(new NativeFileSystem(racine.toString(), 0));
+			Generator generator = new Generator();
+			generator.setCache(true);
+			sortie.put("jvmPretMs", System.currentTimeMillis());
+			transpiler(e.get("sources"), sortie);
+			ecrire(adresseSortie, sortie);
+
+			for (int i = 0; i < plan.size(); i++) {
+				combats.add(jouer(generator, plan.get(i), travail.resolve("scenario-" + i + ".json")));
+				memoire(sortie);
+				ecrire(adresseSortie, sortie);
+			}
+			sortie.put("etat", "fini");
+		} catch (Throwable t) {
+			System.err.println("Sonde : échec de la tâche " + tache + " : " + t);
+			sortie.put("etat", "echec");
+			sortie.put("erreur", couper(t.getClass().getSimpleName() + " : " + t.getMessage()));
+			code = 1;
+		}
+		sortie.put("finMs", System.currentTimeMillis());
+		memoire(sortie);
+		if (adresseSortie != null) {
+			try {
+				ecrire(adresseSortie, sortie);
+			} catch (Exception w) {
+				System.err.println("Sonde : résultat non écrit : " + w);
+				code = 2;
+			}
+		}
+		System.out.println(sortie.toString());
+		// Les fils de l'isolat GraalJS gardent la JVM en vie : sortie explicite.
+		System.exit(code);
+	}
+
+	/** Statistiques du combat comptées par camp (0 ou 1) : coupures au temps (too_much_ops), erreurs de l'IA. */
+	static final class Compteurs extends LocalTrophyManager {
+		final int[] coupures = new int[2];
+		final int[] erreurs = new int[2];
+
+		private static int camp(Entity e) {
+			return e != null && e.getTeam() == 1 ? 1 : 0;
+		}
+
+		@Override
+		public void tooMuchOperations(Entity entity) {
+			super.tooMuchOperations(entity);
+			coupures[camp(entity)]++;
+		}
+
+		@Override
+		public void error(Entity entity) {
+			super.error(entity);
+			erreurs[camp(entity)]++;
+		}
+	}
+
+	/** Registres vides au départ de chaque combat : un combat n'hérite rien du précédent. */
+	static final class Registres implements RegisterManager {
+		private final Map<Integer, String> valeurs = new HashMap<>();
+
+		@Override
+		public String getRegisters(int leek) {
+			return valeurs.get(leek);
+		}
+
+		@Override
+		public void saveRegisters(int leek, String registers, boolean isNew) {
+			valeurs.put(leek, registers);
+		}
+	}
+
+	/** Joue un combat du plan et rend sa ligne de résultat ; un échec du moteur est rangé dans la ligne, pas levé. */
+	static ObjectNode jouer(Generator generator, JsonNode c, Path fichier) throws IOException {
+		ObjectNode r = Json.createObject();
+		r.put("cle", texte(c.get("cle")));
+		r.put("adversaire", texte(c.get("adversaire")));
+		int camp = c.path("camp").asInt(0);
+		r.put("camp", camp);
+		r.put("jumeau", texte(c.get("jumeau")));
+		JsonNode scenario = c.get("scenario");
+		if (camp != 1 && camp != 2 || scenario == null || !scenario.isObject()) {
+			r.put("exception", "combat illisible (camp ou scénario)");
+			return r;
+		}
+		r.put("graine", scenario.path("random_seed").asLong(0));
+		Files.writeString(fichier, scenario.toString());
+		Compteurs stats = new Compteurs();
+		long t0 = System.nanoTime();
+		Outcome o;
+		try {
+			o = generator.runScenario(Scenario.fromFile(fichier.toFile()), null, new Registres(), stats);
+		} catch (Throwable t) {
+			r.put("ms", (System.nanoTime() - t0) / 1_000_000);
+			r.put("exception", couper(t.getClass().getSimpleName() + " : " + t.getMessage()));
+			return r;
+		}
+		r.put("ms", (System.nanoTime() - t0) / 1_000_000);
+		int nous = camp - 1, eux = 1 - nous;
+		r.put("tours", o.duration);
+		// winner : index du camp gagnant (0 ou 1), -1 nul, -2 « tous vivants gagnent » (compté nul).
+		r.put("vainqueur", o.winner == nous ? "nous" : o.winner == eux ? "eux" : "nul");
+		ObjectNode ops = r.putObject("ops"), coupures = r.putObject("coupures"), erreurs = r.putObject("erreurs");
+		coupures.put("nous", stats.coupures[nous]);
+		coupures.put("eux", stats.coupures[eux]);
+		erreurs.put("nous", stats.erreurs[nous]);
+		erreurs.put("eux", stats.erreurs[eux]);
+		if (o.exception != null) r.put("exception", couper(o.exception.getClass().getSimpleName() + " : " + o.exception.getMessage()));
+		if (o.fight != null) {
+			ObjectNode f = o.fight.toJSON();
+			// Opérations par entité, clé = identifiant de l'entité dans le combat ; le camp se lit dans `leeks`.
+			long[] parCamp = new long[2];
+			for (JsonNode l : f.path("leeks")) {
+				int team = l.path("team").asInt(0) - 1;
+				if (team == 0 || team == 1) parCamp[team] += f.path("ops").path(String.valueOf(l.path("id").asInt(-1))).asLong(0);
+			}
+			ops.put("nous", parCamp[nous]);
+			ops.put("eux", parCamp[eux]);
+			r.put("empreinte", sha256(f.path("actions").toString()));
+		}
+		return r;
+	}
+
+	/** Écrit les sources sous `racine` : chemins relatifs `.ts` seulement, sans `..` ni segment caché, plafonds de nombre et de taille. */
+	/**
+	 * Transpile toutes les sources avant le premier combat, sous la clé du cache du générateur (chemin relatif, vérifié le
+	 * 2026-12-11 : `TypeScriptTranspiler.isCached` après un combat). Mesure la transpilation à froid et la retire du premier
+	 * combat, où le chien de garde de 5 s par fichier du transpileur peut la faire échouer sous charge. Un échec n'est pas mis
+	 * en cache : le combat retentera, comme sans cette étape.
+	 */
+	static void transpiler(JsonNode sources, ObjectNode sortie) {
+		long t0 = System.nanoTime();
+		int fichiers = 0, echecs = 0;
+		for (var champ : sources.properties()) {
+			fichiers++;
+			try {
+				if (!TypeScriptTranspiler.transpile(texte(champ.getValue()), champ.getKey()).ok()) echecs++;
+			} catch (Throwable t) {
+				echecs++;
+			}
+		}
+		sortie.put("transpilationMs", (System.nanoTime() - t0) / 1_000_000);
+		sortie.put("transpilationFichiers", fichiers);
+		sortie.put("transpilationEchecs", echecs);
+	}
+
+	static void ecrireSources(JsonNode sources, Path racine) throws IOException {
+		if (sources == null || !sources.isObject() || sources.size() < 1 || sources.size() > MAX_FICHIERS) {
+			throw new IllegalArgumentException("sources : 1 à " + MAX_FICHIERS + " fichiers attendus");
+		}
+		Files.createDirectories(racine);
+		long total = 0;
+		for (var champ : sources.properties()) {
+			String chemin = champ.getKey();
+			if (!cheminSur(chemin)) throw new IllegalArgumentException("chemin d'IA refusé : " + couper(chemin));
+			String code = texte(champ.getValue());
+			if (code == null) throw new IllegalArgumentException("source illisible : " + couper(chemin));
+			byte[] octets = code.getBytes(StandardCharsets.UTF_8);
+			total += octets.length;
+			if (total > MAX_SOURCES_OCTETS) throw new IllegalArgumentException("sources de plus de " + MAX_SOURCES_OCTETS + " octets");
+			Path cible = racine.resolve(chemin).normalize();
+			if (!cible.startsWith(racine)) throw new IllegalArgumentException("chemin d'IA hors de la racine : " + couper(chemin));
+			Files.createDirectories(cible.getParent());
+			Files.write(cible, octets);
+		}
+	}
+
+	/** Chemin relatif d'IA : segments de 1 à 100 caractères, ni vide, ni `.`/`..`, ni caché, ni caractère de contrôle, `\` ou `:`, fin en `.ts`. */
+	static boolean cheminSur(String chemin) {
+		if (chemin == null || chemin.isEmpty() || chemin.length() > 500 || !chemin.endsWith(".ts")) return false;
+		for (int i = 0; i < chemin.length(); i++) {
+			char ch = chemin.charAt(i);
+			if (ch < 0x20 || ch == 0x7f || ch == '\\' || ch == ':') return false;
+		}
+		for (String s : chemin.split("/", -1)) {
+			if (s.isEmpty() || s.length() > 100 || s.startsWith(".")) return false;
+		}
+		return true;
+	}
+
+	/** Lit une adresse `https:` (signée) ou `file:` (essai local), refusée au-delà de `max` octets. */
+	static byte[] lire(String adresse, long max) throws IOException, InterruptedException {
+		URI uri = URI.create(adresse);
+		if ("file".equals(uri.getScheme())) {
+			Path p = Path.of(uri);
+			if (Files.size(p) > max) throw new IOException("entrée de plus de " + max + " octets");
+			return Files.readAllBytes(p);
+		}
+		if (!"https".equals(uri.getScheme())) throw new IOException("adresse d'entrée : https ou file attendu");
+		HttpResponse<InputStream> res = HTTP.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(120)).GET().build(),
+				HttpResponse.BodyHandlers.ofInputStream());
+		try (InputStream in = res.body()) {
+			if (res.statusCode() != 200) throw new IOException("lecture de l'entrée refusée (" + res.statusCode() + ")");
+			return borne(in, max);
+		}
+	}
+
+	/** Écrit le résultat (JSON) : PUT sur l'adresse signée, trois essais ; ou fichier en essai local. */
+	static void ecrire(String adresse, ObjectNode sortie) throws IOException, InterruptedException {
+		byte[] octets = sortie.toString().getBytes(StandardCharsets.UTF_8);
+		URI uri = URI.create(adresse);
+		if ("file".equals(uri.getScheme())) {
+			Files.write(Path.of(uri), octets);
+			return;
+		}
+		if (!"https".equals(uri.getScheme())) throw new IOException("adresse de sortie : https ou file attendu");
+		IOException derniere = null;
+		for (int essai = 1; essai <= 3; essai++) {
+			try {
+				HttpResponse<String> res = HTTP.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(30))
+						.header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofByteArray(octets)).build(),
+						HttpResponse.BodyHandlers.ofString());
+				if (res.statusCode() / 100 == 2) return;
+				derniere = new IOException("écriture du résultat refusée (" + res.statusCode() + ")");
+				if (res.statusCode() / 100 == 4) break; // adresse expirée ou refusée : un nouvel essai n'y changera rien
+			} catch (IOException e) {
+				derniere = e;
+			}
+			Thread.sleep(2000L * essai);
+		}
+		throw derniere;
+	}
+
+	/** Pic de mémoire résidente du processus (VmHWM) et, s'il est lisible, pic du conteneur (cgroup v2 memory.peak), en Mo. */
+	static void memoire(ObjectNode sortie) {
+		ObjectNode m = sortie.putObject("memoire");
+		Long hwm = null, cgroup = null;
+		try {
+			for (String l : Files.readAllLines(Path.of("/proc/self/status"))) {
+				if (l.startsWith("VmHWM:")) hwm = Long.parseLong(l.replaceAll("[^0-9]", "")) / 1024;
+			}
+		} catch (Exception e) {
+			System.err.println("Sonde : /proc/self/status illisible : " + e);
+		}
+		try {
+			Path peak = Path.of("/sys/fs/cgroup/memory.peak");
+			if (Files.exists(peak)) cgroup = Long.parseLong(Files.readString(peak).trim()) / (1024 * 1024);
+		} catch (Exception e) {
+			System.err.println("Sonde : memory.peak illisible : " + e);
+		}
+		if (hwm == null) m.putNull("picRssMo"); else m.put("picRssMo", hwm);
+		if (cgroup == null) m.putNull("picConteneurMo"); else m.put("picConteneurMo", cgroup);
+	}
+
+	static byte[] gunzipSiBesoin(byte[] octets) throws IOException {
+		if (octets.length < 2 || (octets[0] & 0xff) != 0x1f || (octets[1] & 0xff) != 0x8b) return octets;
+		try (InputStream in = new GZIPInputStream(new ByteArrayInputStream(octets))) {
+			return borne(in, MAX_SOURCES_OCTETS + MAX_ENTREE_OCTETS);
+		}
+	}
+
+	static byte[] borne(InputStream in, long max) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		byte[] buf = new byte[65536];
+		long n = 0;
+		for (int k; (k = in.read(buf)) > 0;) {
+			n += k;
+			if (n > max) throw new IOException("contenu de plus de " + max + " octets");
+			out.write(buf, 0, k);
+		}
+		return out.toByteArray();
+	}
+
+	static String sha256(String s) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
+		} catch (Exception e) {
+			throw new IllegalStateException(e);
+		}
+	}
+
+	static String texte(JsonNode n) {
+		return n != null && n.isString() ? n.asString() : null;
+	}
+
+	static String couper(String s) {
+		if (s == null) return null;
+		String t = s.replaceAll("[\\u0000-\\u001f\\u007f]", " ");
+		return t.length() > TEXTE ? t.substring(0, TEXTE - 1) + "…" : t;
+	}
+
+	static long parseLong(String s, long defaut) {
+		try {
+			return s == null || s.isBlank() ? defaut : Long.parseLong(s.trim());
+		} catch (NumberFormatException e) {
+			return defaut;
+		}
+	}
+}

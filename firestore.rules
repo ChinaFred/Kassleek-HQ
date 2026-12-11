@@ -29,6 +29,8 @@ service cloud.firestore {
     match /testFights/{id} { allow read: if mine(); }
     // « Comparer avec la version actuelle » : rejeu d'un combat par le workflow du dépôt d'IA, résultat validé par le serveur.
     match /turnReplays/{id} { allow read: if mine(); }
+    // Sonde du moteur (ADR-005) : réservée à l'administrateur, qui ne lit que les siennes ; écrite par les Functions seules.
+    match /engineProbes/{id} { allow read: if isAdmin() && resource.data.ownerUid == request.auth.uid; }
     // Déploiements des IA par HQ (ADR-003) et versions publiées : écrits par les Functions seules.
     match /deployments/{id} { allow read: if mine(); }
     match /publications/{id} { allow read: if mine(); }

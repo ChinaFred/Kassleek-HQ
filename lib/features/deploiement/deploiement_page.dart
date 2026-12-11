@@ -12,13 +12,14 @@ import 'deployer_hq.dart';
 import 'en_ligne.dart';
 import 'journal.dart';
 import 'reglages_deploiement.dart';
+import 'sonde_moteur.dart';
 import 'textes.dart';
 import 'versions_publiees.dart';
 
 /// Déploiement des IA du dépôt d'IA de l'utilisateur, en cinq blocs : ce qui est en ligne sur chaque compte (toutes
 /// origines, quel que soit le mode), ce qui attend dans le dépôt, les versions publiées (redéploiement d'une version
 /// antérieure), les réglages (« Qui déploie » : `workflow` lance `deploy-leek.yml`, `hq` écrit par `startDeploy`,
-/// ADR-003) et le journal des derniers déploiements.
+/// ADR-003) et le journal des derniers déploiements ; pour l'administrateur, la sonde du moteur (ADR-005).
 class DeploiementPage extends StatefulWidget {
   const DeploiementPage({super.key});
 
@@ -250,6 +251,7 @@ class _DeploiementPageState extends State<DeploiementPage>
                   ),
                 ),
                 ReglagesDeploiement(hq: hq, onChanged: _load),
+                const SondeMoteur(),
                 ValueListenableBuilder(
                   valueListenable: _lance,
                   builder: (_, id, _) => JournalDeploiements(

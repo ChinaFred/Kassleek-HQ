@@ -12,7 +12,7 @@ const assert = require("node:assert");
 const { HttpsError } = require("firebase-functions/v2/https");
 const {
   probeParams, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
-  probeMeasures, fightRows, pvMargin, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
+  probeMeasures, fightRows, pvMargin, controlPlan, controlMeasures, weightLevels, profileOf, variantSource, offensiveVariant, CONTROL_BASE_FIGHTS, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
   launchFailure, failurePlan, isOwnExecution, recentExecutions, cancelConfirmed, taskAlreadyExists, URL_TTL_MS, FOLLOW_DEADLINE_MS,
   MAX_RESULT_BYTES, RESULT_RANGE_HEADER, RESULT_RANGE,
 } = require("../lib/engineProbe.js");
@@ -26,8 +26,10 @@ const horlogeApres = require("./fixtures/moteur-resultat-horloge-apres.json");
 const keysOf = (t) => entree.taches[t].map((c) => c.cle);
 
 test("probeParams : leekId entier positif seulement ; taille et durée ne viennent jamais de l'appelant", () => {
-  assert.deepStrictEqual(probeParams({ leekId: 136654 }), { leekId: 136654 });
-  assert.deepStrictEqual(probeParams({ leekId: 5, taches: 100, combats: 1000, timeout: 99999 }), { leekId: 5 });
+  assert.deepStrictEqual(probeParams({ leekId: 136654 }), { leekId: 136654, mode: "sonde" });
+  assert.deepStrictEqual(probeParams({ leekId: 5, taches: 100, combats: 1000, timeout: 99999 }), { leekId: 5, mode: "sonde" });
+  assert.deepStrictEqual(probeParams({ leekId: 5, mode: "controle" }), { leekId: 5, mode: "controle" });
+  assert.strictEqual(probeParams({ leekId: 5, mode: "autre" }).mode, "sonde");
   for (const bad of [null, undefined, {}, { leekId: "5" }, { leekId: 0 }, { leekId: -3 }, { leekId: 1.5 }, { leekId: 2 ** 60 }, [5]]) {
     assert.throws(() => probeParams(bad), (e) => e instanceof HttpsError && e.code === "invalid-argument");
   }
@@ -386,4 +388,70 @@ test("mémoire gagnée par combat : médiane des tâches, null sans deux relevé
   const tache = (t, rss) => checkTaskResult({ format: RESULT_FORMAT, tache: t, etat: "fini", combats: rss.map((rssMo, j) => ({ cle: `t${t}-c${j}`, vainqueur: "nous", tours: 5, ms: 1000, rssMo })) }, t, rss.map((_, j) => `t${t}-c${j}`)).result;
   assert.strictEqual(probeMeasures([tache(0, [1000, 1300, 1600]), tache(1, [900, 1000])], 1_800_000_000_000, 1_800_000_100_000).memoireParCombatMo, 200);
   assert.strictEqual(probeMeasures([tache(0, [1000]), tache(1, ["x", -5])], 1_800_000_000_000, 1_800_000_100_000).memoireParCombatMo, null);
+});
+
+const LEVELS_SRC = "export const ATTACK = {\n\tnul: 0,\n\tprincipal: 1,\n\toffensif: 1.3,\n\tacharne: 1.6\n} as const\n\nexport const PROGRESS = {\n\taucun: 0,\n\tpresse: 2,\n\tfonceur: 3\n} as const\n\nexport const KILL = {\n\tfort: 1\n} as const\n";
+const BOOK = "import { x } from \"../Brain/x.js\"\nconst leekProfile = new LeekProfile({\n\tattack: ATTACK.offensif,\n\tkill: KILL.fort,\n\tprogress: PROGRESS.presse\n})\nconst bulbProfile = new LeekProfile(BULB_WEIGHTS)\n";
+
+test("variante de profil : niveaux lus dans WeightLevels, seul un poids déclaré change, vers un niveau nommé", () => {
+  const levels = weightLevels(LEVELS_SRC);
+  assert.deepStrictEqual(levels, { ATTACK: ["nul", "principal", "offensif", "acharne"], PROGRESS: ["aucun", "presse", "fonceur"], KILL: ["fort"] });
+  assert.deepStrictEqual(profileOf(BOOK), { attack: "offensif", kill: "fort", progress: "presse" });
+  const changes = offensiveVariant(BOOK, levels);
+  assert.deepStrictEqual(changes, { attack: "acharne", progress: "fonceur" });
+  const v = variantSource(BOOK, changes, levels);
+  assert.strictEqual(v, BOOK.replace("ATTACK.offensif", "ATTACK.acharne").replace("PROGRESS.presse", "PROGRESS.fonceur"));
+  assert.deepStrictEqual(profileOf(v), { attack: "acharne", kill: "fort", progress: "fonceur" });
+  // Déjà au plus haut : rien à pousser.
+  assert.throws(() => offensiveVariant(v, levels), /déjà au niveau le plus haut/);
+  // Texte libre, niveau d'une autre table, poids absent du livre ou inconnu, livre sans profil : refusés.
+  assert.throws(() => variantSource(BOOK, { attack: "acharne }); evil(" }, levels), /niveau inconnu/);
+  assert.throws(() => variantSource(BOOK, { attack: "fonceur" }, levels), /niveau inconnu/);
+  assert.throws(() => variantSource(BOOK, { survival: "vital" }, { ...levels, SURVIVAL: ["vital"] }), /ne déclare pas/);
+  assert.throws(() => variantSource(BOOK, { ruse: "x" }, levels), /poids inconnu/);
+  assert.throws(() => variantSource("turn()", { attack: "acharne" }, levels), /profil illisible/);
+  assert.strictEqual(profileOf("turn()"), null);
+});
+
+test("controlPlan : 32 témoins (miroir et soigneur alternés), 8 rejeux de la variante à la même graine et au même camp", () => {
+  const build = buildOf({ data: { leeks: [{ name: "K", level: 1, life: 100, tp: 10, mp: 3, strength: 0, agility: 0, frequency: 0, wisdom: 0, resistance: 0, science: 0, magic: 0, cores: 1, ram: 1, equipment: { weapons: [], chips: [], components: [] } }] } }, "K");
+  const ours = { id: 42, name: "K", farmerId: 7, farmerName: "F", ai: "Main/K_Book.ts", build };
+  const seeds = Array.from({ length: CONTROL_BASE_FIGHTS }, (_, i) => 100 + i);
+  const plan = controlPlan(ours, { name: "Test_Soigneur", ai: "Tests/Test_Soigneur.ts" }, { name: "offensif", ai: "Banc/V.ts" }, seeds);
+  assert.strictEqual(plan.length, TASKS);
+  assert.ok(plan.every((t, i) => t.length === FIGHTS_PER_TASK && t.every((c, j) => c.cle === `t${i}-c${j}` && c.tache === i)));
+  const all = plan.flat();
+  const base = all.filter((c) => c.variante === "temoin"), variants = all.filter((c) => c.variante === "offensif");
+  assert.deepStrictEqual([base.length, variants.length], [32, 8]);
+  assert.deepStrictEqual([base.filter((c) => c.adversaire === "miroir").length, base.filter((c) => c.camp === 1).length], [16, 16]);
+  assert.strictEqual(base.filter((c) => c.adversaire === "miroir" && c.camp === 1).length, 8);
+  for (const v of variants) {
+    const b = base.find((c) => c.paire === v.paire);
+    assert.deepStrictEqual([b.adversaire, b.camp, b.scenario.random_seed], ["Test_Soigneur", v.camp, v.scenario.random_seed]);
+    const us = v.scenario.entities[v.camp - 1][0], usBase = b.scenario.entities[b.camp - 1][0];
+    assert.deepStrictEqual([us.ai, usBase.ai, us.id], ["Banc/V.ts", "Main/K_Book.ts", 42]);
+    assert.deepStrictEqual(v.scenario.entities[2 - v.camp][0], b.scenario.entities[2 - b.camp][0]);
+  }
+  assert.throws(() => controlPlan(ours, { name: "S", ai: "s" }, { name: "o", ai: "v" }, seeds.slice(1)), /graines/);
+});
+
+test("controlMeasures : groupes, avantage du premier camp en miroir, paires variante contre témoin", () => {
+  const plan = [
+    { cle: "t0-c0", adversaire: "miroir", camp: 1, variante: "temoin", paire: 0 },
+    { cle: "t0-c1", adversaire: "miroir", camp: 2, variante: "temoin", paire: 2 },
+    { cle: "t0-c2", adversaire: "Test_Soigneur", camp: 1, variante: "temoin", paire: 1 },
+    { cle: "t0-c3", adversaire: "Test_Soigneur", camp: 1, variante: "offensif", paire: 1 },
+    { cle: "t0-c4", adversaire: "Test_Soigneur", camp: 2, variante: "offensif", paire: 3 },
+  ];
+  const f = (cle, vainqueur, nous, eux, e) => ({ cle, vainqueur, tours: vainqueur === "nul" ? 64 : 20, ms: 1, pv: { nous, eux }, pvMax: { nous: 1000, eux: 1000 }, empreinte: e.repeat(64) });
+  const r = checkTaskResult({ format: RESULT_FORMAT, tache: 0, etat: "fini", combats: [
+    f("t0-c0", "nous", 500, 0, "a"), f("t0-c1", "nous", 300, 0, "b"), f("t0-c2", "nul", 800, 900, "c"), f("t0-c3", "nous", 600, 0, "d"), f("t0-c4", "eux", 0, 100, "e"),
+  ] }, 0, plan.map((p) => p.cle)).result;
+  const m = controlMeasures([r, null], plan);
+  assert.deepStrictEqual(m.groupes.temoinMiroir, { rendus: 2, victoires: 2, defaites: 0, nuls: 0, margeMediane: 40, toursMedians: 20 });
+  assert.deepStrictEqual(m.groupes.temoinSoigneur, { rendus: 1, victoires: 0, defaites: 0, nuls: 1, margeMediane: -10, toursMedians: 64 });
+  assert.strictEqual(m.groupes.varianteSoigneur.rendus, 2);
+  assert.deepStrictEqual(m.miroir, { camp1: 1, decides: 2 });
+  assert.deepStrictEqual(m.paires, { comparees: 1, differents: 1, meilleures: 1, moinsBonnes: 0, egales: 0, ecartMoyen: 70 });
+  assert.deepStrictEqual(controlMeasures([null], plan).paires, { comparees: 0, differents: 0, meilleures: 0, moinsBonnes: 0, egales: 0, ecartMoyen: null });
 });

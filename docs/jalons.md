@@ -585,6 +585,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 | # | Jalon | Critère de réussite vérifiable | Statut |
 |---|---|---|---|
 | M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de l'onglet Combats, entrée « Sensibilité ») joue 8 tâches × 5 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
+| M2 | Contrôle de la campagne de sensibilité (phase 0) : `runEngineProbe({mode: "controle"})`, bouton « Contrôle de la campagne » de la carte ; 32 combats du profil en ligne (16 en miroir, 16 contre `Test_Soigneur`) et 8 rejeux d'une variante « plus offensif » (attaque et avance au niveau au-dessus, `Banc/Variante_offensif.ts` généré par le serveur) aux mêmes graines | 40 combats rendus ; affichés : bilan, marge de PV et tours par groupe, avantage du premier camp en miroir, paires variante/témoin (différents, meilleurs, écart moyen) | livré, non encore joué sur Cloud Run |
 
 - Lanceur et script d'entrée joués hors Docker et dans l'image construite en session (base locale : même empreinte, autorité du
   proxy de la session ajoutée) ; appel réel à Cloud Run, IAM, adresses signées et Artifact Registry non vérifiés.
@@ -593,4 +594,6 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Sonde du 2026-12-11 sur Cloud Run (Kassbi, horloge relâchée) : 0 coupure, graines identiques, tour le plus long 5,2 s ; mais
   28 combats rendus sur 40, les 4 tâches arrêtées au délai (combat : médiane 158 s, max 582 s ; 29 507 vCPU-s). D'où 8 tâches
   × 5 combats, budget de durée par tâche (arrêt propre, `nonJoues`) et PV finaux par camp (`margePv`).
-- Hors M1 : écran Campagne, variantes de profil, pool d'adversaires réels (M3 et après), mesure à 1 vCPU.
+- Constats du stratège (2026-12-11) pris en compte dans M2 : adversaire soigneur (nuls au tour 64, dégâts repris par les
+  soins), attaque et avance parmi les poids qui varient, nuls et marge de PV mesurés à part.
+- Hors M2 : criblage factoriel des profils (phase 1), variantes choisies à l'écran, pool d'adversaires réels, mesure à 1 vCPU.

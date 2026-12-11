@@ -81,10 +81,88 @@ const int = (v: unknown, min: number, max: number): number | null =>
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
 /** Entrée de `runEngineProbe` : `{leekId}`, entier positif. Tout autre champ est ignoré : taille et durée sont fixées ici. */
-export function probeParams(data: unknown): { leekId: number } {
+export function probeParams(data: unknown): { leekId: number; mode: ProbeMode } {
   const leekId = int(obj(data)?.leekId, 1, Number.MAX_SAFE_INTEGER);
   if (leekId === null) throw new HttpsError("invalid-argument", "Poireau attendu (leekId entier).");
-  return { leekId };
+  return { leekId, mode: obj(data)?.mode === "controle" ? "controle" : "sonde" };
+}
+
+/**
+ * Mode d'une exécution du moteur : `sonde` (M1, mesure du moteur) ou `controle` (phase 0 de la campagne de sensibilité des
+ * profils : profil en ligne contre son miroir et contre le robot soigneur, plus une variante « plus offensif » rejouée aux
+ * mêmes graines). Mêmes plafonds, même verrou, même plafond du jour.
+ */
+export type ProbeMode = "sonde" | "controle";
+/** Robot soigneur du contrôle : c'est contre les soigneurs que les combats finissent en nul au tour 64. */
+export const CONTROL_HEALER = "Test_Soigneur";
+/** Combats du profil en ligne (témoin) dans un contrôle ; le reste (`TASKS × FIGHTS_PER_TASK` − témoins) rejoue une variante. */
+export const CONTROL_BASE_FIGHTS = 32;
+export const WEIGHT_LEVELS_PATH = "Classes/Plannification/WeightLevels.ts";
+/** Poids d'un profil (`new LeekProfile({...})`) et la table de niveaux de `WeightLevels.ts` qui nomme leurs valeurs. */
+export const PROFILE_TABLES: Record<string, string> = {
+  attack: "ATTACK", kill: "KILL", defense: "DEFENSE", shield: "SHIELD", selfHeal: "SELF_HEAL", allyHeal: "ALLY_HEAL",
+  allyBoost: "ALLY_BOOST", progress: "PROGRESS", survival: "SURVIVAL",
+};
+
+/** Niveaux nommés de chaque table de `WeightLevels.ts` (`export const NOM = { niveau: valeur, ... } as const`), dans l'ordre du fichier. */
+export function weightLevels(source: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const m of source.matchAll(/export const ([A-Z_]{1,40}) = \{([^{}]{0,2000})\} as const/g)) {
+    out[m[1]] = [...m[2].matchAll(/^\s*([A-Za-z_][A-Za-z0-9_]{0,40})\s*:/gm)].map((x) => x[1]);
+  }
+  return out;
+}
+
+const PROFILE_BLOCK = /new LeekProfile\(\{([^{}]{0,2000})\}\)/;
+const profileLine = (key: string, table: string) => new RegExp(`(^|[\\s,{])(${key}\\s*:\\s*${table}\\.)([A-Za-z_][A-Za-z0-9_]{0,40})`);
+
+/** Niveau de chaque poids déclaré par le premier `new LeekProfile({...})` d'un livre (`poids: TABLE.niveau`) ; null sans profil lisible. */
+export function profileOf(book: string): Record<string, string> | null {
+  const block = PROFILE_BLOCK.exec(book)?.[1];
+  if (block === undefined) return null;
+  const out: Record<string, string> = {};
+  for (const [key, table] of Object.entries(PROFILE_TABLES)) {
+    const m = profileLine(key, table).exec(block);
+    if (m) out[key] = m[3];
+  }
+  return out;
+}
+
+/**
+ * Source d'une variante de profil : le livre, dont le premier `new LeekProfile({...})` reçoit les niveaux de `changes`. Seul un
+ * poids déjà déclaré par le livre change, et seulement vers un niveau nommé de sa table (`levels`, de `weightLevels`) : le texte
+ * inséré est un identifiant connu du dépôt, jamais un texte libre. Erreur sinon.
+ */
+export function variantSource(book: string, changes: Record<string, string>, levels: Record<string, string[]>): string {
+  const found = PROFILE_BLOCK.exec(book);
+  if (!found) throw new Error("profil illisible dans le livre (new LeekProfile({...}) attendu)");
+  let block = found[1];
+  for (const [key, level] of Object.entries(changes)) {
+    const table = PROFILE_TABLES[key];
+    if (!table) throw new Error(`poids inconnu : ${cutText(key, 40)}`);
+    if (!levels[table]?.includes(level)) throw new Error(`niveau inconnu pour ${key} : ${cutText(level, 40)}`);
+    const line = profileLine(key, table);
+    if (!line.test(block)) throw new Error(`le livre ne déclare pas le poids ${key}`);
+    block = block.replace(line, (_m, before: string, head: string) => `${before}${head}${level}`);
+  }
+  return book.slice(0, found.index) + `new LeekProfile({${block}})` + book.slice(found.index + found[0].length);
+}
+
+/**
+ * Variante « plus offensif » du contrôle : attaque et avance au niveau au-dessus de celui du livre (constat du stratège du
+ * 2026-12-11 : les soigneurs reprennent nos dégâts, nuls au tour 64). Un poids déjà au plus haut reste ; erreur si rien ne change.
+ */
+export function offensiveVariant(book: string, levels: Record<string, string[]>): Record<string, string> {
+  const now = profileOf(book);
+  if (!now) throw new Error("profil illisible dans le livre (new LeekProfile({...}) attendu)");
+  const changes: Record<string, string> = {};
+  for (const key of ["attack", "progress"]) {
+    const table = levels[PROFILE_TABLES[key]] ?? [];
+    const i = table.indexOf(now[key] ?? "");
+    if (i >= 0 && i + 1 < table.length) changes[key] = table[i + 1];
+  }
+  if (!Object.keys(changes).length) throw new Error("attaque et avance sont déjà au niveau le plus haut : pas de variante plus offensive");
+  return changes;
 }
 
 /**
@@ -129,7 +207,49 @@ export function buildOf(fight: any, leekName: string): Build | null {
 }
 
 /** Combat prévu : clé, tâche, adversaire (« miroir » ou nom de l'IA de test), notre camp, jumeau (même graine rejouée) et scénario. */
-export type PlannedFight = { cle: string; tache: number; adversaire: string; camp: 1 | 2; jumeau: string | null; scenario: Record<string, unknown> };
+export type PlannedFight = {
+  cle: string; tache: number; adversaire: string; camp: 1 | 2; jumeau: string | null; scenario: Record<string, unknown>;
+  /** Contrôle seulement : profil joué (`temoin` ou nom de la variante) et rang du combat témoin de même graine. */
+  variante?: string; paire?: number;
+};
+type Ours = { id: number; name: string; farmerId: number; farmerName: string; ai: string; build: Build };
+
+/** Scénario 1 contre 1 du moteur : notre poireau (IA `ai`, par défaut la sienne) contre `rival` au même build, à la graine donnée. */
+function scenarioOf(ours: Ours, rival: { name: string; ai: string }, camp: 1 | 2, seed: number, ai = ours.ai): Record<string, unknown> {
+  const us = { id: ours.id, name: ours.name, type: 0, farmer: ours.farmerId, ai, ...ours.build };
+  const them = { id: 1, name: rival.name === "miroir" ? "Miroir" : rival.name, type: 0, farmer: 1, ai: rival.ai, ...ours.build };
+  const [t1, t2] = camp === 1 ? [us, them] : [them, us];
+  return {
+    farmers: [{ id: t1.farmer, name: t1.farmer === 1 ? "Sonde" : ours.farmerName, country: "fr" }, { id: t2.farmer, name: t2.farmer === 1 ? "Sonde" : ours.farmerName, country: "fr" }],
+    teams: [{ id: 1, name: t1.name }, { id: 2, name: t2.name }],
+    random_seed: seed, max_turns: 64, type: 0, context: 2,
+    entities: [[{ ...t1, team: 1 }], [{ ...t2, team: 2 }]],
+  };
+}
+
+/**
+ * Plan du contrôle (phase 0 de la campagne) : `CONTROL_BASE_FIGHTS` combats du profil en ligne (témoin), en alternance contre son
+ * miroir et contre `healer`, camp de départ alterné par paire ; puis la variante (`variantAi`) rejoue contre `healer` les
+ * premiers combats témoins contre lui, même graine et même camp : seul le profil diffère. Combats répartis en `TASKS` tâches.
+ */
+export function controlPlan(ours: Ours, healer: { name: string; ai: string }, variant: { name: string; ai: string }, seeds: number[]): PlannedFight[][] {
+  const total = TASKS * FIGHTS_PER_TASK;
+  if (seeds.length !== CONTROL_BASE_FIGHTS || seeds.some((s) => int(s, 1, 2 ** 31 - 1) === null)) throw new Error("graines invalides");
+  const mirror = { name: "miroir", ai: ours.ai };
+  const fights: Omit<PlannedFight, "cle" | "tache">[] = [];
+  for (let g = 0; g < CONTROL_BASE_FIGHTS; g++) {
+    const rival = g % 2 === 0 ? mirror : healer;
+    const camp: 1 | 2 = (g >> 1) % 2 === 0 ? 1 : 2;
+    fights.push({ adversaire: rival.name, camp, jumeau: null, variante: "temoin", paire: g, scenario: scenarioOf(ours, rival, camp, seeds[g]) });
+  }
+  for (let g = 1; fights.length < total; g += 2) {
+    const base = fights[g];
+    fights.push({ adversaire: healer.name, camp: base.camp, jumeau: null, variante: variant.name, paire: g, scenario: scenarioOf(ours, healer, base.camp, seeds[g], variant.ai) });
+  }
+  const plan: PlannedFight[][] = Array.from({ length: TASKS }, () => []);
+  fights.forEach((f, i) => { const t = i % TASKS; plan[t].push({ cle: `t${t}-c${plan[t].length}`, tache: t, ...f }); });
+  return plan;
+}
 
 /**
  * Plan de la sonde : `TASKS` tâches de `FIGHTS_PER_TASK` combats. Adversaires en rotation (miroir, puis chaque IA de test),
@@ -138,7 +258,7 @@ export type PlannedFight = { cle: string; tache: number; adversaire: string; cam
  * combat (`TASKS × FIGHTS_PER_TASK`), tirée par l'appelant.
  */
 export function probePlan(
-  ours: { id: number; name: string; farmerId: number; farmerName: string; ai: string; build: Build },
+  ours: Ours,
   opponents: { name: string; ai: string }[], seeds: number[],
 ): PlannedFight[][] {
   if (seeds.length !== TASKS * FIGHTS_PER_TASK || seeds.some((s) => int(s, 1, 2 ** 31 - 1) === null)) throw new Error("graines invalides");
@@ -146,18 +266,7 @@ export function probePlan(
   const make = (g: number): Omit<PlannedFight, "cle" | "tache" | "jumeau"> => {
     const rival = rivals[g % rivals.length];
     const camp: 1 | 2 = g % 2 === 0 ? 1 : 2;
-    const us = { id: ours.id, name: ours.name, type: 0, farmer: ours.farmerId, ai: ours.ai, ...ours.build };
-    const them = { id: 1, name: rival.name === "miroir" ? "Miroir" : rival.name, type: 0, farmer: 1, ai: rival.ai, ...ours.build };
-    const [t1, t2] = camp === 1 ? [us, them] : [them, us];
-    return {
-      adversaire: rival.name, camp,
-      scenario: {
-        farmers: [{ id: t1.farmer, name: t1.farmer === 1 ? "Sonde" : ours.farmerName, country: "fr" }, { id: t2.farmer, name: t2.farmer === 1 ? "Sonde" : ours.farmerName, country: "fr" }],
-        teams: [{ id: 1, name: t1.name }, { id: 2, name: t2.name }],
-        random_seed: seeds[g], max_turns: 64, type: 0, context: 2,
-        entities: [[{ ...t1, team: 1 }], [{ ...t2, team: 2 }]],
-      },
-    };
+    return { adversaire: rival.name, camp, scenario: scenarioOf(ours, rival, camp, seeds[g]) };
   };
   const plan: PlannedFight[][] = [];
   for (let t = 0; t < TASKS; t++) {
@@ -375,7 +484,7 @@ export function pvMargin(c: FightResult): number | null {
  * - même graine : jumeaux comparés (vainqueur, tours, empreinte des actions) ; verdict false dès qu'une paire diffère,
  *   null tant qu'une paire manque sans différence, true quand toutes les paires sont identiques.
  */
-export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number, nowMs: number) {
+export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number, nowMs: number, pairs = Math.min(2, TASKS >> 1)) {
   const all = tasks.flatMap((t) => t?.combats ?? []);
   const ok = all.filter(rendered);
   const later: number[] = [], transpile: number[] = [], start: number[] = [], jvm: number[] = [], memory: number[] = [];
@@ -407,7 +516,6 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
     const [a, b] = pair;
     if (a.vainqueur === b.vainqueur && a.tours === b.tours && a.empreinte !== null && a.empreinte === b.empreinte) same++;
   }
-  const pairs = Math.min(2, TASKS >> 1);
   const distinct = all.length > 0 && all.every((c) => c.coupuresHorloge !== null);
   const clock = (c: FightResult) => (c.coupuresHorloge?.nous ?? 0) + (c.coupuresHorloge?.eux ?? 0);
   const turns = all.flatMap((c) => [c.tourMaxMs.nous, c.tourMaxMs.eux]).filter((x): x is number => x !== null);
@@ -443,6 +551,66 @@ export function probeMeasures(tasks: (TaskResult | null)[], launchedAtMs: number
     margePv: { mediane: median(margins), min: margins.length ? Math.min(...margins) : null, max: margins.length ? Math.max(...margins) : null, n: margins.length },
     // « non » dès qu'une paire diffère (définitif) ; « oui » seulement quand toutes les paires sont comparées.
     memeGraine: { paires: pairs, comparees: compared, identiques: same, verdict: same < compared ? false : compared < pairs ? null : true },
+  };
+}
+
+type PlanRow = { cle: string; adversaire?: string; camp?: number; variante?: string; paire?: number };
+const tally = (cs: FightResult[]) => {
+  const ok = cs.filter(rendered);
+  const margins = ok.map(pvMargin).filter((x): x is number => x !== null);
+  return {
+    rendus: ok.length, victoires: ok.filter((c) => c.vainqueur === "nous").length, defaites: ok.filter((c) => c.vainqueur === "eux").length,
+    nuls: ok.filter((c) => c.vainqueur === "nul").length, margeMediane: median(margins),
+    toursMedians: median(ok.map((c) => c.tours).filter((x): x is number => x !== null)),
+  };
+};
+
+/**
+ * Mesures du contrôle (phase 0 de la campagne), d'après le plan rangé (`variante`, `paire`, `adversaire`, `camp` par clé) :
+ * - `groupes` : bilan, marge de PV médiane et tours médians du témoin contre le miroir, du témoin contre le soigneur, de la
+ *   variante contre le soigneur ;
+ * - `miroir.camp1` : victoires du camp qui joue en premier dans les combats en miroir (même IA des deux côtés : écart au
+ *   hasard = avantage du premier joueur, bruit de fond de la mesure) ;
+ * - `paires` : combats de la variante comparés au témoin de même graine et de même camp ; `differents` (les actions diffèrent :
+ *   la variante change bien le jeu), marge meilleure, moins bonne ou égale, écart moyen de marge (points).
+ */
+export function controlMeasures(tasks: (TaskResult | null)[], plan: PlanRow[]) {
+  const rows = new Map(plan.map((p) => [p.cle, p]));
+  const all = tasks.flatMap((t) => t?.combats ?? []).filter((c) => rows.has(c.cle));
+  const of = (f: (p: PlanRow) => boolean) => all.filter((c) => f(rows.get(c.cle) as PlanRow));
+  const base = (p: PlanRow) => p.variante === "temoin";
+  const mirrors = of((p) => base(p) && p.adversaire === "miroir").filter(rendered);
+  const firstWins = mirrors.filter((c) => (c.vainqueur === "nous") === (rows.get(c.cle)?.camp === 1) && c.vainqueur !== "nul").length;
+  const byPair = new Map<number, { base?: FightResult; variant?: FightResult }>();
+  for (const c of all) {
+    const p = rows.get(c.cle) as PlanRow;
+    if (typeof p.paire !== "number" || p.adversaire === "miroir" || !rendered(c)) continue;
+    const e = byPair.get(p.paire) ?? {};
+    if (base(p)) e.base = c; else e.variant = c;
+    byPair.set(p.paire, e);
+  }
+  let compared = 0, different = 0, better = 0, worse = 0, sum = 0, withMargin = 0;
+  for (const { base: b, variant: v } of byPair.values()) {
+    if (!b || !v) continue;
+    compared++;
+    if (b.empreinte === null || b.empreinte !== v.empreinte) different++;
+    const mb = pvMargin(b), mv = pvMargin(v);
+    if (mb === null || mv === null) continue;
+    withMargin++;
+    sum += mv - mb;
+    if (mv > mb) better++; else if (mv < mb) worse++;
+  }
+  return {
+    groupes: {
+      temoinMiroir: tally(of((p) => base(p) && p.adversaire === "miroir")),
+      temoinSoigneur: tally(of((p) => base(p) && p.adversaire !== "miroir")),
+      varianteSoigneur: tally(of((p) => !base(p))),
+    },
+    miroir: { camp1: firstWins, decides: mirrors.filter((c) => c.vainqueur !== "nul").length },
+    paires: {
+      comparees: compared, differents: different, meilleures: better, moinsBonnes: worse, egales: withMargin - better - worse,
+      ecartMoyen: withMargin ? Math.round((sum / withMargin) * 10) / 10 : null,
+    },
   };
 }
 
@@ -588,7 +756,7 @@ const NOT_CANCELLED =
 export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300, memory: "1GiB" }, async (req) => {
   const started = Date.now();
   const uid = requireAdmin(req);
-  const { leekId } = probeParams(req.data);
+  const { leekId, mode } = probeParams(req.data);
   const db = getFirestore();
   const leek = (await db.doc(`leeks/${leekId}`).get()).data();
   if (!leek || leek.ownerUid !== uid) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
@@ -607,7 +775,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     t.set(quota, { count: used + 1, uid }, { merge: true });
     t.set(db.doc(LOCK), { id: ref.id, uid, until: Date.now() + FOLLOW_DEADLINE_MS + 10 * 60_000 });
     t.set(ref, {
-      ownerUid: uid, leekId, leekName, status: "preparation", error: null, createdAt: FieldValue.serverTimestamp(),
+      ownerUid: uid, leekId, leekName, mode, status: "preparation", error: null, createdAt: FieldValue.serverTimestamp(),
       plafonds: { taches: TASKS, combatsParTache: FIGHTS_PER_TASK, vcpuParTache: VCPU_PER_TASK, delaiTacheS: TASK_TIMEOUT_S },
     });
   });
@@ -664,15 +832,32 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
       throw new HttpsError("failed-precondition", String(e?.message ?? e));
     }
     const ai = `Main/${leekName}_Book.ts`;
-    const tests = TEST_OPPONENTS.map((name) => ({ name, ai: `Tests/${name}.ts` }));
-    for (const p of [ai, ...tests.map((x) => x.ai)]) {
+    const tests = (mode === "controle" ? [CONTROL_HEALER] : TEST_OPPONENTS).map((name) => ({ name, ai: `Tests/${name}.ts` }));
+    for (const p of [ai, ...tests.map((x) => x.ai), ...(mode === "controle" ? [WEIGHT_LEVELS_PATH] : [])]) {
       if (!files.some((f) => f.path === p)) throw new HttpsError("failed-precondition", `src/${p} absent du commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
     }
     // Build avant les blobs : un échec prévisible (pas de combat solo rangé) ne relit pas tout le dépôt.
     const { build, fightId } = await latestBuild(uid, leekName);
     const sources = await readBlobs(repo, files, started + 150_000);
-    const seeds = Array.from({ length: TASKS * FIGHTS_PER_TASK }, seed);
-    const plan = probePlan({ id: leekId, name: leekName, farmerId, farmerName: String(leek.farmerName ?? "Kassleek"), ai, build }, tests, seeds);
+    const ours = { id: leekId, name: leekName, farmerId, farmerName: String(leek.farmerName ?? "Kassleek"), ai, build };
+    let plan: PlannedFight[][];
+    let variante: { nom: string; poids: Record<string, string>; temoin: Record<string, string> } | null = null;
+    if (mode === "controle") {
+      // Variante de profil : copie du livre à côté de lui (mêmes imports relatifs), niveaux pris dans WeightLevels.ts du commit.
+      const variantAi = "Banc/Variante_offensif.ts";
+      try {
+        const levels = weightLevels(sources[WEIGHT_LEVELS_PATH] ?? "");
+        const poids = offensiveVariant(sources[ai] ?? "", levels);
+        if (sources[variantAi] !== undefined) throw new Error(`src/${variantAi} existe déjà dans le dépôt`);
+        sources[variantAi] = variantSource(sources[ai], poids, levels);
+        variante = { nom: "offensif", poids, temoin: profileOf(sources[ai]) ?? {} };
+      } catch (e: any) {
+        throw new HttpsError("failed-precondition", `Variante de profil impossible pour ${leekName} : ${String(e?.message ?? e)}.`);
+      }
+      plan = controlPlan(ours, tests[0], { name: "offensif", ai: variantAi }, Array.from({ length: CONTROL_BASE_FIGHTS }, seed));
+    } else {
+      plan = probePlan(ours, tests, Array.from({ length: TASKS * FIGHTS_PER_TASK }, seed));
+    }
 
     // Entrée et adresses signées propres à la sonde (lecture de l'entrée, écriture d'un résultat par tâche), 90 min. Écriture
     // bornée par Cloud Storage : l'en-tête signé `x-goog-content-length-range` refuse plus de MAX_RESULT_BYTES octets.
@@ -711,7 +896,10 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     await ref.update({
       status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), repo: repo.name, combatSource: fightId, execution,
       launchedAt: Timestamp.fromMillis(launchedAt),
-      plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau }) => ({ cle, tache, adversaire, camp, jumeau })),
+      plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau, variante: v, paire }) => ({
+        cle, tache, adversaire, camp, jumeau, ...(v !== undefined ? { variante: v, paire: paire ?? null } : {}),
+      })),
+      ...(variante ? { variante } : {}),
     });
     // Sans suivi, personne ne relèverait l'exécution : un échec ici passe par `fail`, qui l'annule.
     await enqueueFollow(ref.id, 1, false);
@@ -747,7 +935,8 @@ async function followOnce(id: string): Promise<{ fini: boolean; leverVerrou: boo
   const s = (await ref.get()).data();
   if (!s || s.status !== "en_cours") return { fini: true, leverVerrou: true };
   const launchedAt = s.launchedAt?.toMillis?.() ?? 0;
-  const plan: { cle: string; tache: number }[] = Array.isArray(s.plan) ? s.plan : [];
+  const plan: ({ tache: number } & PlanRow)[] = Array.isArray(s.plan) ? s.plan : [];
+  const twinPairs = new Set(plan.map((p: any) => p?.jumeau).filter((j: unknown) => typeof j === "string")).size;
   const tasks: (TaskResult | null)[] = [];
   const errors: string[] = [];
   for (let t = 0; t < TASKS; t++) {
@@ -770,7 +959,8 @@ async function followOnce(id: string): Promise<{ fini: boolean; leverVerrou: boo
   await ref.update({
     taches: tasks.map((t, i) => ({ tache: i, etat: t?.etat ?? null, combats: t?.combats.length ?? 0, erreur: t?.erreur ?? null })),
     execution_etat: state,
-    mesures: probeMeasures(tasks, launchedAt, Date.now()),
+    mesures: probeMeasures(tasks, launchedAt, Date.now(), twinPairs),
+    ...(s.mode === "controle" ? { controle: controlMeasures(tasks, plan) } : {}),
     combats: fightRows(tasks),
     error,
     ...(done ? { status: "terminee", endedAt: FieldValue.serverTimestamp() } : {}),

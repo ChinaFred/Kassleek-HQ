@@ -37,12 +37,12 @@ const BASE = [/^\[History\]/, /^\[Book\] chosen/, /^\[Book\] unchosen with more 
 /**
  * Lignes gardées aux tours détaillés : suites du faisceau avec leur total (`beam`), prévision du tour 2, carte de danger et cases
  * atteignables, soins, boucliers et vol de vie adverses simulés, éclaireur, invocation, profondeur, pertes lues, ordres et
- * tours des bulbes.
+ * tours des bulbes, cases que les alliés retirent au chef (`allies block`, `route`, fiche 328 du dépôt d'IA).
  */
 const DETAIL = [
   /^\[Book\] beam /, /^\[Book\] turn-2 forecast/, /^\[Threat\]/, /^\[Reachable\]/, /^\[Book\] enemy (heal per simulated turn|shields by turn|life steal|bulbs)/,
   /^\[Book\] scout/, /^\[Book\] summon:/, /^\[Book\] fight end/, /^\[Book\] profile /, /^\[Book\] later aids/, /^\[EnemyMemory\] losses since my turn/,
-  /^\[Team\] (bulb|objective|orders)/, /^\[Bulb\] exit/,
+  /^\[Team\] (bulb|objective|orders)/, /^\[Bulb\] exit/, /^\[Book\] allies block/, /^\[Book\] route:/,
 ];
 /** Nombres flottants bruts du journal (`707.5999999999999`) écrits à une décimale : même valeur, moins de caractères. */
 export const tidy = (line: string) => line.replace(/(?<![\d.])-?\d{1,20}\.\d{4,30}/g, (x) => Number(x).toFixed(1));
@@ -69,7 +69,7 @@ export function ranges(nums: number[]): string {
  * `focus`, 3 derniers tours (autour de la mort), 3 tours suivis des plus fortes pertes, tours à 0 PT, tours au plan écarté
  * mortel, puis les autres du dernier au premier, tant que le tout tient en `budget` caractères. Si les lignes `BASE` dépassent
  * la moitié du budget, les tours les moins prioritaires sont omis. Chaque ligne commence par son tour (`T12`, `T12 bulbes` :
- * tours des bulbes de la manche précédente) et est coupée à `widthOf`. La troncature est annoncée (`troncature`). Compte
+ * tours des bulbes, cases que les alliés retirent au chef (`allies block`, `route`, fiche 328 du dépôt d'IA).de la manche précédente) et est coupée à `widthOf`. La troncature est annoncée (`troncature`). Compte
  * aussi, selon `classifyCut`, les recherches écourtées (l'IA tient son budget : normal) et les coupures du jeu vues par le
  * journal (rechargement du module ; une par entité et par tour, les actions AI_ERROR ne sont pas lues ici).
  */

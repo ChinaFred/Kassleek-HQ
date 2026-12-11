@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const {
   buildRelease, describeVersion, releaseLine, hashSources, nextNumber, counterFromPublications, actionsOf, folderAndName,
-  accountState, deploymentState, hasStrategySection, mergeCounter, parseDeployedVersion, conformity,
+  accountState, deploymentState, hasStrategySection, mergeCounter, parseDeployedVersion, conformity, isTuningFile, versionLabel,
 } = require("../lib/deployRelease.js");
 const { localSources, remoteTree, planOf } = require("../lib/hqDeploy.js");
 
@@ -50,7 +50,7 @@ test("numéro : même règle que nextVersionNumber (commit déjà numéroté, si
 
 test("numéro : sources identiques à la dernière version, même numéro ; compteur mis à jour", () => {
   const c0 = { last: 7, lastHash: "h7", lastCommit: "c7", numbers: { c7: 7, c5: 5 } };
-  assert.deepStrictEqual(nextNumber(c0, "c8", "h7"), { number: 7, counter: { last: 7, lastHash: "h7", lastCommit: "c8", numbers: { c7: 7, c5: 5, c8: 7 } } });
+  assert.deepStrictEqual(nextNumber(c0, "c8", "h7"), { number: 7, build: 0, counter: { last: 7, lastHash: "h7", lastCommit: "c8", numbers: { c7: 7, c5: 5, c8: 7 } } });
   // Retour à un commit déjà publié : son numéro, sans faire monter le compteur.
   assert.deepStrictEqual(nextNumber(c0, "c5", "h5").counter.last, 7);
   assert.strictEqual(nextNumber(c0, "c5", "h5").number, 5);
@@ -146,8 +146,8 @@ test("un seul numéroteur : publications.json fusionné dans le compteur de HQ",
 test("DEPLOYED.ts : version annoncée lue (HQ, workflow sans numéro, illisible) et conformité", () => {
   const c = fixture.releases[0];
   const own = parseDeployedVersion(buildRelease(c.state, c.branch, { now: c.now, number: c.number }));
-  assert.deepStrictEqual(own, { numero: 31, commit: "5b353d5", texte: "Introduit la puce Bandage : soigne sous 40 % de PV" });
-  assert.deepStrictEqual(parseDeployedVersion('// x\nexport const DEPLOYED_VERSION = "de569fe \\u2014 Titre"\n'), { numero: null, commit: "de569fe", texte: "Titre" });
+  assert.deepStrictEqual(own, { numero: 31, build: 0, commit: "5b353d5", texte: "Introduit la puce Bandage : soigne sous 40 % de PV" });
+  assert.deepStrictEqual(parseDeployedVersion('// x\nexport const DEPLOYED_VERSION = "de569fe \\u2014 Titre"\n'), { numero: null, build: 0, commit: "de569fe", texte: "Titre" });
   for (const bad of ['export const DEPLOYED_VERSION = "inconnue"', 'export const DEPLOYED_VERSION = "3 (zzz) — x"', "rien", null, 'export const DEPLOYED_VERSION = "x\\"']) {
     assert.strictEqual(parseDeployedVersion(bad), null, String(bad));
   }
@@ -176,4 +176,43 @@ test("un seul numéroteur : numéro forgé dans publications.json ignoré au-del
   assert.strictEqual(mergeCounter(hq, [{ commit: C, number: 1043, published_at: 1 }]).last, 1043);
   assert.strictEqual(mergeCounter(hq, [{ commit: C, number: 1044, published_at: 1 }]).last, 43);
   assert.strictEqual(mergeCounter(null, [{ commit: C, number: 1001, published_at: 1 }]).last, 0);
+});
+
+test("build : réglage seul (profils, répliques) depuis la dernière version, même numéro et build suivant", () => {
+  const c0 = { last: 46, lastHash: "h46", lastCommit: "c46", numbers: { c46: 46, c45: 45 } };
+  const b1 = nextNumber(c0, "c47", "h47", ["src/Toolbox/Speeches.ts"]);
+  assert.deepStrictEqual([b1.number, b1.build], [46, 1]);
+  const b2 = nextNumber(b1.counter, "c48", "h48", ["src/Main/Kassbi_Book.ts", "src/Tests/Test_Tank.ts"]);
+  assert.deepStrictEqual([b2.number, b2.build], [46, 2]);
+  // Le commit d'un build garde son build ; des sources identiques à la dernière version aussi.
+  assert.deepStrictEqual([nextNumber(b2.counter, "c47", "h47").number, nextNumber(b2.counter, "c47", "h47").build], [46, 1]);
+  assert.deepStrictEqual(nextNumber(b2.counter, "c49", "h48").build, 2);
+  // Logique changée, ou fichiers inconnus : nouveau numéro, build 0.
+  const n = nextNumber(b2.counter, "c50", "h50", ["src/Toolbox/Speeches.ts", "src/Brain/BookTurn.ts"]);
+  assert.deepStrictEqual([n.number, n.build], [47, 0]);
+  assert.deepStrictEqual(nextNumber(b2.counter, "c50", "h50", null).number, 47);
+  assert.strictEqual(isTuningFile("src/Main/Kassbi_Subordinate.ts"), false);
+  // Libellé et DEPLOYED.ts : « 46.1 (sha) », relu avec son build ; conformité sur le build aussi.
+  const state = { commit: "fa3187a" + "0".repeat(33), subject: "s", message: "x\n\nVersion: Répliques" };
+  const own = parseDeployedVersion(buildRelease(state, "Master", { now: 1, number: 46, build: 1 }));
+  assert.deepStrictEqual(own, { numero: 46, build: 1, commit: "fa3187a", texte: "Répliques" });
+  assert.strictEqual(conformity(own, { numero: 46, build: 1, commit: "fa3187a" }), "conforme");
+  assert.strictEqual(conformity(own, { numero: 46, build: 0, commit: "fa3187a" }), "ecart");
+  assert.strictEqual(versionLabel(46, 1), "46.1");
+  assert.strictEqual(versionLabel(46, 0), "46");
+});
+
+test("import : build et rangement (47 → 46.1) repris de publications.json, 47 jamais redonné", () => {
+  const A = "a".repeat(40), F = "f".repeat(40);
+  const hq = { last: 47, lastHash: "h47", lastCommit: F, numbers: { [A]: 46, [F]: 47 } };
+  const pubs = [{ commit: A, number: 46, published_at: 1 }, { commit: F, number: 46, build: 1, former_number: 47, published_at: 2 }];
+  const c = mergeCounter(hq, pubs);
+  assert.strictEqual(c.numbers[F], 46);
+  assert.deepStrictEqual(c.builds, { [F]: 1 });
+  assert.strictEqual(c.last, 47);
+  assert.strictEqual(nextNumber(c, "g".repeat(40), "hg", ["src/Brain/BookTurn.ts"]).number, 48);
+  assert.deepStrictEqual(counterFromPublications(pubs).renamed, { [F]: 47 });
+  // Rangement refusé : ancien numéro qui n'est pas celui de HQ, ou qui ferait monter.
+  assert.strictEqual(mergeCounter(hq, [{ commit: F, number: 3, former_number: 12, published_at: 2 }]).numbers[F], 47);
+  assert.strictEqual(mergeCounter({ ...hq, numbers: { [F]: 40 } }, [{ commit: F, number: 45, former_number: 40, published_at: 2 }]).numbers[F], 40);
 });

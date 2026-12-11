@@ -127,7 +127,9 @@ class _Run extends StatelessWidget {
         icon,
         color: echec ? Theme.of(context).colorScheme.error : null,
       ),
-      title: Text('$label · ${libelleVersion(r['number'], r['sha'])}'),
+      title: Text(
+        '$label · ${libelleVersion(r['number'], r['sha'], r['build'])}',
+      ),
       subtitle: Text(
         [
           '${date == null ? '?' : jourHeure(date)} · ${r['event'] == 'workflow_dispatch' ? 'lancé à la main' : r['event']} · run ${r['id']}',
@@ -190,7 +192,7 @@ class _JournalHqState extends State<_JournalHq> {
             ExpansionTile(
               tilePadding: EdgeInsets.zero,
               title: Text(
-                '${libelleVersion(d.data()['numero'], d.data()['srcSha7'])} — ${d.data()['titre'] ?? ''}',
+                '${libelleVersion(d.data()['numero'], d.data()['srcSha7'], d.data()['build'])} — ${d.data()['titre'] ?? ''}',
               ),
               subtitle: Text(
                 [
@@ -261,7 +263,7 @@ class _SuiviDeploiementState extends State<SuiviDeploiement> {
               Text(
                 fin ??
                     '${d['etat'] == 'en cours' ? 'En cours' : 'Déploiement ${d['etat']}'} : '
-                        '${libelleVersion(d['numero'], d['srcSha7'])} — ${d['titre'] ?? ''}',
+                        '${libelleVersion(d['numero'], d['srcSha7'], d['build'])} — ${d['titre'] ?? ''}',
                 style: theme.textTheme.titleSmall?.copyWith(
                   color: fin == null ? null : couleurEtat(context, d['etat']),
                 ),

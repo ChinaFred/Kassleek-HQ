@@ -17,7 +17,7 @@ import { lwGet } from "./leekwars";
 import { accountTrash, leekAis, type Trash } from "./deployTrash";
 import { type Counter, mergeCounter } from "./deployRelease";
 import {
-  type Account, type Publication, MAX_ACCOUNTS, accountsOf, checksRefusal, importPublications, latestByAccount, ownedFarmerId, parseAccounts,
+  type Account, type Publication, MAX_ACCOUNTS, accountsOf, buildOf, checksRefusal, importPublications, latestByAccount, ownedFarmerId, parseAccounts,
   parseVersion, publicationsOf, readFileEntries, resolveVersion, rollbackPlan, syncPublications,
 } from "./deployVersions";
 
@@ -397,7 +397,7 @@ export async function readSources(r: Repo, info: Pick<CommitInfo, "tree" | "sha7
 
 /** Cible d'un déploiement : commit lu, comptes visés, numéro connu, version déjà publiée, retour arrière, refus éventuel. */
 export type Target = {
-  info: CommitInfo; comptes: Account[]; tous: Account[]; pubs: Publication[]; entries: Publication[] | null; numero: number | null;
+  info: CommitInfo; comptes: Account[]; tous: Account[]; pubs: Publication[]; entries: Publication[] | null; numero: number | null; build: number;
   dejaPubliee: boolean; retour: boolean; versionRemplacee: number | null; parCompte: Record<string, number | null>;
   enLigne: Map<number, Publication>; refusControles: string | null; publicationsErreur: string | null;
 };
@@ -449,12 +449,13 @@ export async function deployTarget(
   const src = info.src;
   const dejaPubliee = !!src && pubs.some((p) => p.commit === src.sha);
   const numero = src ? counter?.numbers?.[src.sha] ?? null : null;
+  const build = src && numero !== null ? counter?.builds?.[src.sha] ?? 0 : 0;
   const enLigne = latestByAccount(tous, pubs);
   const rb = src ? rollbackPlan({ numero, commit: src.sha }, enLigne, ids) : { retour: false, versionRemplacee: null, parCompte: {} };
   // Contrôles assouplis pour un retour arrière vers une version déjà publiée seulement (jamais pour un ticket).
   const refusControles = checksRefusal(info.checks.etat, info.checks.message, dejaPubliee && rb.retour && !opts.strict);
   return {
-    info, comptes, tous, pubs, entries, numero, dejaPubliee, retour: rb.retour, versionRemplacee: rb.versionRemplacee, parCompte: rb.parCompte,
+    info, comptes, tous, pubs, entries, numero, build, dejaPubliee, retour: rb.retour, versionRemplacee: rb.versionRemplacee, parCompte: rb.parCompte,
     enLigne, refusControles, publicationsErreur,
   };
 }
@@ -479,7 +480,7 @@ export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_
   const { branche: branch, commit: sha, sha7, titre, sujet, checks } = info;
   const base = {
     repo: r.name, branche: branch, commit: sha, sha7, titre, sujet, checks,
-    numero: t.numero, dejaPubliee: t.dejaPubliee, retour: t.retour, versionRemplacee: t.versionRemplacee,
+    numero: t.numero, build: t.build, dejaPubliee: t.dejaPubliee, retour: t.retour, versionRemplacee: t.versionRemplacee,
     refusControles: t.refusControles, comptesCibles: t.comptes.map((a) => a.farmerId), publicationsErreur: t.publicationsErreur,
   };
   if (info.refus) return { ...base, refus: info.refus, deployable: false, comptes: [] };
@@ -499,7 +500,7 @@ export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_
     // Comptes vérifiés par `accountsOf` (propriétaire et identifiant cohérents) avant toute session Leek Wars.
     const online = t.enLigne.get(farmerId);
     const extra = {
-      enLigne: online ? { numero: Number.isInteger(online.number) ? online.number : null, commit: online.commit.slice(0, 7) } : null,
+      enLigne: online ? { numero: Number.isInteger(online.number) ? online.number : null, build: buildOf(online), commit: online.commit.slice(0, 7) } : null,
       versionRemplacee: t.parCompte[String(farmerId)] ?? null,
     };
     if (Date.now() > deadline) {

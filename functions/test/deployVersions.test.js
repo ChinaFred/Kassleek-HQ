@@ -59,10 +59,10 @@ test("en ligne par compte : publication la plus récente toutes origines, par fa
   ];
   const out = accountsOnline(accounts, pubs, deployments, "o/r");
   assert.deepStrictEqual(out[0], {
-    farmerId: 1, name: "Kassbi", numero: 41, commit: B, sha7: "bbbbbbb", titre: "s", publishedAt: 200, origin: "hq", actor: "moi@x",
+    farmerId: 1, name: "Kassbi", numero: 41, build: 0, commit: B, sha7: "bbbbbbb", titre: "s", publishedAt: 200, origin: "hq", actor: "moi@x",
     deploymentId: "d1", deploiementHq: null,
   });
-  assert.deepStrictEqual(out[1].deploiementHq, { id: "d1", numero: 41, etat: "échec", erreur: "Leek Wars : rate_limit", createdAt: 1000 });
+  assert.deepStrictEqual(out[1].deploiementHq, { id: "d1", numero: 41, build: 0, etat: "échec", erreur: "Leek Wars : rate_limit", createdAt: 1000 });
   assert.strictEqual(out[1].origin, "workflow");
   const first = accountsOnline(accounts, [pubs[0]], [], "o/r")[0];
   assert.strictEqual(first.titre, "Quarante");
@@ -127,7 +127,7 @@ test("liste des versions : de la plus récente à la plus ancienne, origines, co
   const list = versionsList(pubs, accounts);
   assert.deepStrictEqual(list.map((v) => v.numero), [41, 40]);
   assert.deepStrictEqual(list[1], {
-    numero: 40, commit: A, sha7: "aaaaaaa", titre: "s", strategie: null, firstPublishedAt: 100, lastPublishedAt: 300,
+    numero: 40, build: 0, commit: A, sha7: "aaaaaaa", titre: "s", strategie: null, firstPublishedAt: 100, lastPublishedAt: 300,
     origins: ["workflow", "hq"], comptesEnLigne: [1, 2],
   });
   assert.deepStrictEqual(list[0].comptesEnLigne, []);

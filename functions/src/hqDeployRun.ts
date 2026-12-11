@@ -239,6 +239,10 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
 
   const counterRef = db.doc(`deployCounters/${uid}`);
   const ref = id ? db.doc(`deployments/${id}`) : db.collection("deployments").doc();
+  // Fichiers de src/ changés depuis la dernière version numérotée (build si réglage seul), lus hors transaction ; null si
+  // illisibles. La transaction ne s'en sert que si la dernière version n'a pas changé entre-temps.
+  const before = mergeCounter((await counterRef.get()).data() as Counter ?? null, target.entries ?? []);
+  const changed = await changedSince(r, before.lastCommit, src.sha);
   const cap = DAILY_CAPS[who.origin];
   const quotaRef = db.doc(`usage/${cap.kind}-${uid}-${today()}`);
   const comptes = Object.fromEntries(accounts.map((c) => {
@@ -261,7 +265,7 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
     const stale = typeof previous === "string" && previous !== ref.id ? await t.get(db.doc(`deployments/${previous}`)) : null;
     // Un seul numéroteur : les numéros du workflow (publications.json) rejoignent le compteur avant de numéroter.
     const counter = mergeCounter(counterDoc.exists ? (counterDoc.data() as Counter) : null, target.entries ?? []);
-    const next = nextNumber(counter, src.sha, hash);
+    const next = nextNumber(counter, src.sha, hash, counter.lastCommit === before.lastCommit ? changed : null);
     if (stale?.exists && stale.get("etat") === "en cours") {
       const update: Record<string, unknown> = { etat: "échec", endedAt: FieldValue.serverTimestamp() };
       for (const [id, c] of Object.entries(stale.get("comptes") ?? {}) as [string, any][]) {
@@ -280,7 +284,7 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
     t.set(ref, {
       ownerUid: uid, admin, repo: r.name, branche: info.branche, commit: info.commit, sha7: info.sha7,
       srcCommit: src.sha, srcSha7: src.sha.slice(0, 7), srcSubject: src.subject.slice(0, 500), srcMessage: src.message.slice(0, 10_000),
-      srcCommittedAt: src.committedAt, titre: (info.titre ?? src.subject).slice(0, 300), numero: next.number, hash,
+      srcCommittedAt: src.committedAt, titre: (info.titre ?? src.subject).slice(0, 300), numero: next.number, build: next.build, hash,
       etat: "en cours", comptes, ordre: accounts.map((c) => c.farmerId), supprimer, corbeilleConfirmee: confirmes, createdAt: FieldValue.serverTimestamp(), endedAt: null,
       origin: who.origin, auteur: who.auteur, ...(who.tickets ? { tickets: who.tickets } : {}),
       dejaPubliee: target.dejaPubliee, retour: target.retour, versionRemplacee: target.versionRemplacee,
@@ -530,7 +534,7 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
     // DEPLOYED.ts en dernier : réécrit seulement si sa constante change (même version : rien à écrire).
     const content = buildRelease(
       { commit: dep.get("srcCommit"), subject: dep.get("srcSubject") ?? "", message: dep.get("srcMessage") ?? "" },
-      String(dep.get("branche") ?? ""), { now: Date.now() / 1000, number: dep.get("numero") },
+      String(dep.get("branche") ?? ""), { now: Date.now() / 1000, number: dep.get("numero"), build: buildOfDep(dep) },
     );
     let releasePath = remote.files.find(isReleaseFile) ?? null;
     let current: string | null = null;
@@ -578,7 +582,7 @@ async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: s
     if (before === srcSha7) return;
     const message = String(dep.get("srcMessage") ?? "");
     t.set(db.doc(`publications/hq-${dep.id}-${farmerId}`), {
-      id: srcSha7, number: dep.get("numero"), account: nom, published_at: now,
+      id: srcSha7, number: dep.get("numero"), build: buildOfDep(dep), account: nom, published_at: now,
       published_at_iso: new Date(now * 1000).toISOString().replace(/\.\d{3}Z$/, "Z"),
       commit: dep.get("srcCommit"), committed_at: dep.get("srcCommittedAt") ?? null, subject: dep.get("srcSubject") ?? "", message,
       has_strategy_section: hasStrategySection(message), dirty: false, dirty_files: [],
@@ -590,6 +594,35 @@ async function recordPublication(dep: DocumentSnapshot, farmerId: number, nom: s
     t.set(counterRef, { lastPublished: { [farmerId]: srcSha7 } }, { merge: true });
   });
 }
+
+/** Build d'un déploiement (46.1 → 1) ; 0 pour un déploiement d'avant ce champ. */
+const buildOfDep = (dep: DocumentSnapshot): number => {
+  const b = dep.get("build");
+  return Number.isSafeInteger(b) && b > 0 && b <= 100_000 ? b : 0;
+};
+
+/**
+ * Fichiers de `src/` changés entre deux commits (API compare de GitHub), ou null : pas de commit de départ, même commit,
+ * réponse illisible ou liste tronquée (300 fichiers au plus) : la version prend alors un nouveau numéro.
+ */
+async function changedSince(r: Repo, from: string | null, to: string): Promise<string[] | null> {
+  if (!from || !SHA40_RE.test(from) || from === to) return null;
+  try {
+    const cmp = await gh<any>(r, `/compare/${from}...${to}`, {}, 5_000_000);
+    // Seulement un commit en avance sur la dernière version : un retour en arrière ou un historique réécrit ne compare pas
+    // les deux versions (la liste partirait de l'ancêtre commun).
+    if (cmp?.status !== "ahead") return null;
+    const files: any[] = Array.isArray(cmp?.files) ? cmp.files : [];
+    if (files.length >= 300) return null;
+    const paths = files.flatMap((f) => [f?.filename, f?.previous_filename]).filter((x): x is string => typeof x === "string");
+    const src = paths.filter((x) => x.startsWith("src/"));
+    return src.length ? src : null;
+  } catch (e: any) {
+    console.error(`Déploiement : fichiers changés depuis ${from.slice(0, 7)} illisibles`, e?.message ?? e);
+    return null;
+  }
+}
+const SHA40_RE = /^[0-9a-f]{40}$/;
 
 /** Déploie un compte d'un déploiement. Tâche rejouée (même id) : un compte fini n'est pas repris. */
 async function runAccount(deploymentId: string, farmerId: number, lastAttempt: boolean) {

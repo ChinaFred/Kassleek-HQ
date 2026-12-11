@@ -51,10 +51,13 @@ class _BlocVersionsState extends State<BlocVersions> {
     }
   }
 
-  Future<void> _redeployer(int numero) async {
+  /// Un build (46.1) se redéploie par son commit : le numéro seul désignerait la publication la plus récente de la 46.
+  Future<void> _redeployer(int numero, Map ver) async {
+    final build = ver['build'];
     final id = await ouvrirDeployerAvecHq(
       context,
-      version: numero,
+      version: build is num && build > 0 ? null : numero,
+      commit: build is num && build > 0 ? ver['commit'] as String? : null,
       comptes: widget.comptes,
     );
     if (id != null) widget.onLance(id);
@@ -147,7 +150,9 @@ class _BlocVersionsState extends State<BlocVersions> {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       isThreeLine: true,
-      title: Text('Version $numero — ${ver['titre'] ?? ''}'),
+      title: Text(
+        'Version ${numeroVersion(numero, ver['build'])} — ${ver['titre'] ?? ''}',
+      ),
       subtitle: Text(
         [
           [
@@ -168,7 +173,9 @@ class _BlocVersionsState extends State<BlocVersions> {
       trailing: partout || numero is! num
           ? null
           : TextButton.icon(
-              onPressed: widget.hq ? () => _redeployer(numero.toInt()) : null,
+              onPressed: widget.hq
+                  ? () => _redeployer(numero.toInt(), ver)
+                  : null,
               icon: const Icon(HqIcons.redeployer),
               label: const Text('Redéployer…'),
             ),

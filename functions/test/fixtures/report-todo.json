@@ -1,9 +1,9 @@
 {
   "_doc": "Logique dupliquée app / serveur (journaux à analyser avant « Décrypter avec Claude ») : needsReport (functions/src/reportBatch.ts) et journalAAnalyser (lib/features/stats/stats.dart). Rejouée par functions/test/reportBatch.test.js et test/stats_test.dart. versionRapport suit REPORT_VERSION (functions/src/fightReport.ts) : un changement se fait des deux côtés, cas ajouté ici d'abord.",
-  "versionRapport": 3,
+  "versionRapport": 4,
   "cas": [
     { "cas": "jamais analysé", "combat": { "id": 1 }, "attendu": true },
-    { "cas": "rapport à la version courante (résumé rangé dans le combat)", "combat": { "id": 2, "fightReport": { "version": 3, "searchCuts": [], "gameCuts": [], "tp": [] } }, "attendu": false },
+    { "cas": "rapport à la version courante (résumé rangé dans le combat)", "combat": { "id": 2, "fightReport": { "version": 4, "searchCuts": [], "gameCuts": [], "threatPartial": [], "tp": [] } }, "attendu": false },
     { "cas": "rapport complet de la version 2, encore dans le combat", "combat": { "id": 8, "fightReport": { "version": 2, "entities": [] } }, "attendu": true },
     { "cas": "rapport d'une version antérieure", "combat": { "id": 3, "fightReport": { "version": 1 } }, "attendu": true },
     { "cas": "ancien rapport sans version", "combat": { "id": 4, "fightReport": { "cuts": [] } }, "attendu": true },

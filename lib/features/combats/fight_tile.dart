@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/icones.dart';
 import '../../core/versions.dart';
 
@@ -89,7 +91,15 @@ class FightTile extends StatelessWidget {
                               '${coupures.jeu} coupure${coupures.jeu > 1 ? 's' : ''}',
                               color: coupures.jeu > 0 ? scheme.error : null,
                             ),
-                          if (coupures != null && coupures.ecourtees > 0)
+                          // Toujours affichées, même à 0 : coupures, cartes de danger partielles, recherches écourtées.
+                          if (coupures?.danger case final danger?)
+                            Tooltip(
+                              message: 'Tours où la carte de danger n\'a pas pu être calculée en entier (garde-fou des opérations).',
+                              child: Pastille(
+                                '$danger carte${danger > 1 ? 's' : ''} de danger partielle${danger > 1 ? 's' : ''}',
+                              ),
+                            ),
+                          if (coupures != null)
                             Pastille(
                               '${coupures.ecourtees} recherche${coupures.ecourtees > 1 ? 's' : ''} '
                               'écourtée${coupures.ecourtees > 1 ? 's' : ''}',
@@ -155,14 +165,19 @@ void ouvrirAnalyseCombat(BuildContext context, Map f) =>
 /// Coupures d'un combat, lues dans son rapport : coupures du jeu (`gameCuts`, un tour perdu chacune, en rouge) et
 /// recherches écourtées (`searchCuts`, l'IA tient son budget, normal). Null sans rapport qui distingue les deux (combat
 /// non analysé, ou rapport d'avant la distinction).
-({int jeu, int ecourtees})? coupuresCombat(Map f) {
+/// `danger` : tours à carte de danger partielle (`threatPartial`), null pour un rapport d'avant ce relevé.
+({int jeu, int ecourtees, int? danger})? coupuresCombat(Map f) {
   final r = f['fightReport'];
   if (r is! Map || r['gameCuts'] is! List) return null;
-  final ecourtees = ((r['searchCuts'] as List?) ?? const []).fold<int>(
+  int total(Object? list) => ((list as List?) ?? const []).fold<int>(
     0,
     (n, e) => n + (((e is Map ? e['count'] : null) as num?)?.toInt() ?? 1),
   );
-  return (jeu: (r['gameCuts'] as List).length, ecourtees: ecourtees);
+  return (
+    jeu: (r['gameCuts'] as List).length,
+    ecourtees: total(r['searchCuts']),
+    danger: r['threatPartial'] is List ? total(r['threatPartial']) : null,
+  );
 }
 
 /// Le lecteur sait lire ce combat : terminé et identifié (`fightForPlayer` lit aussi les combats de test, `test: true`).
@@ -210,7 +225,6 @@ class FightDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
     final lw = LwColors.of(context);
     final (icon, label) = resultLabel(f['result']);
     final color = lw.result(f['result']).text;
@@ -221,85 +235,6 @@ class FightDetail extends StatelessWidget {
       builder: (context, scroll) => ValueListenableBuilder(
         valueListenable: catalog,
         builder: (context, cat, _) {
-          Widget items(Map eq, String kind) {
-            final ids = (eq['${kind}s'] as List?) ?? [];
-            if (ids.isEmpty) {
-              return Text(kind == 'weapon' ? 'Aucune arme.' : 'Aucune puce.');
-            }
-            return Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (final i in ids)
-                  ItemImage(
-                    kind: kind,
-                    name:
-                        (cat['${kind}_$i'] as Map?)?['name'] as String? ??
-                        '#$i',
-                    size: 32,
-                  ),
-              ],
-            );
-          }
-
-          Widget leek(Map x) {
-            final stats = (x['stats'] as Map?) ?? {};
-            final eq = x['equipment'] as Map?;
-            return Card(
-              child: Padding(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '${x['name']} · niveau ${x['level']} · talent ${x['talent'] ?? '?'}',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                    if (stats.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Wrap(
-                          spacing: 12,
-                          runSpacing: 4,
-                          children: [
-                            for (final k in statLabels.keys)
-                              if (stats[k] != null)
-                                Tooltip(
-                                  message: statLabels[k]!,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      StatIcon(k, size: 18),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${stats[k]}',
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color: lw.stat(k, scheme),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                          ],
-                        ),
-                      ),
-                    if (eq != null) ...[
-                      const SizedBox(height: 8),
-                      items(eq, 'weapon'),
-                      const SizedBox(height: 4),
-                      items(eq, 'chip'),
-                    ] else
-                      Text(
-                        'Équipement non enregistré pour ce combat.',
-                        style: theme.textTheme.bodySmall,
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }
-
           final us = ((f['us'] as List?) ?? []).cast<Map>();
           final them = ((f['them'] as List?) ?? []).cast<Map>();
           final version = f['aiVersion'] as Map?;
@@ -333,10 +268,10 @@ class FightDetail extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Text('Nous', style: theme.textTheme.titleMedium),
-              for (final x in us) leek(x),
+              for (final x in us) FicheCombattant(x),
               const SizedBox(height: 12),
               Text('Adversaires', style: theme.textTheme.titleMedium),
-              for (final x in them) leek(x),
+              for (final x in them) FicheCombattant(x),
               const SizedBox(height: 12),
               Text('Analyse', style: theme.textTheme.titleMedium),
               const SizedBox(height: 4),
@@ -347,4 +282,126 @@ class FightDetail extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Fiche d'un poireau au moment d'un combat (`us`/`them` du combat) : niveau, talent avant combat, caractéristiques et
+/// équipement. Utilisée par le détail du combat et par son analyse.
+class FicheCombattant extends StatelessWidget {
+  const FicheCombattant(this.x, {super.key});
+  final Map x;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final lw = LwColors.of(context);
+    return ValueListenableBuilder(
+      valueListenable: catalog,
+      builder: (context, cat, _) {
+        Widget items(Map eq, String kind) {
+          final ids = (eq['${kind}s'] as List?) ?? [];
+          if (ids.isEmpty) {
+            return Text(kind == 'weapon' ? 'Aucune arme.' : 'Aucune puce.');
+          }
+          return Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              for (final i in ids)
+                ItemImage(
+                  kind: kind,
+                  name:
+                      (cat['${kind}_$i'] as Map?)?['name'] as String? ?? '#$i',
+                  size: 32,
+                ),
+            ],
+          );
+        }
+
+        final stats = (x['stats'] as Map?) ?? {};
+        final eq = x['equipment'] as Map?;
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${x['name']} · niveau ${x['level']} · talent ${x['talent'] ?? '?'}',
+                  style: theme.textTheme.titleSmall,
+                ),
+                if (stats.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Wrap(
+                      spacing: 12,
+                      runSpacing: 4,
+                      children: [
+                        for (final k in statLabels.keys)
+                          if (stats[k] != null)
+                            Tooltip(
+                              message: statLabels[k]!,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  StatIcon(k, size: 18),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${stats[k]}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: lw.stat(k, scheme),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                if (eq != null) ...[
+                  const SizedBox(height: 8),
+                  items(eq, 'weapon'),
+                  const SizedBox(height: 4),
+                  items(eq, 'chip'),
+                ] else
+                  Text(
+                    'Équipement non enregistré pour ce combat.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Talent total d'un camp (somme des talents connus), null si un talent manque.
+int? talentTotal(List<Map> camp) {
+  if (camp.isEmpty || camp.any((x) => x['talent'] is! num)) return null;
+  return camp.fold<int>(0, (n, x) => n + (x['talent'] as num).toInt());
+}
+
+/// Espérance de victoire (score attendu, formule Elo sur 400 points : victoire 1, nul ½) du camp analysé, selon la règle du
+/// serveur (`talentsOf`, `functions/src/fightSet.ts`) : combat fermier, talents des fermiers ; sinon talent moyen de chaque
+/// camp. `adversaire` : vue du camp adverse. Null si un talent manque.
+double? esperanceVictoire(Map f, {bool adversaire = false}) {
+  double? moyenne(Object? camp) {
+    final l = ((camp as List?) ?? const []).whereType<Map>().toList();
+    if (l.isEmpty || l.any((x) => x['talent'] is! num)) return null;
+    return l.fold<double>(0, (n, x) => n + (x['talent'] as num)) / l.length;
+  }
+
+  final fermier = f['type'] == 1;
+  final nous = fermier
+      ? (f['usFarmerTalent'] as num?)?.toDouble()
+      : moyenne(f['us']);
+  final eux = fermier
+      ? (f['themFarmerTalent'] as num?)?.toDouble()
+      : moyenne(f['them']);
+  if (nous == null || eux == null) return null;
+  final (a, b) = adversaire ? (eux, nous) : (nous, eux);
+  return 1 / (1 + math.pow(10, (b - a) / 400));
 }

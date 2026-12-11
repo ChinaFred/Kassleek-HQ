@@ -9,7 +9,7 @@ import { ACTION_AI_ERROR, classifyCut, cutOrigin, GameCutSignal, mergeGameCuts, 
  */
 
 /** Version du rapport : à incrémenter quand une règle change, pour que les combats déjà rapportés soient recalculés. */
-export const REPORT_VERSION = 3;
+export const REPORT_VERSION = 4;
 
 /** Journal brut de `fight/get-logs` : `{fermier: {action: [[entité, type, texte, code?, paramètres?], …]}}`. */
 export type RawLogEntry = [number, number, string?, number?, unknown[]?];
@@ -45,12 +45,16 @@ export type FightReport = {
   searchCuts: ReportEvent[];
   /** Coupures du jeu : tour perdu, module rechargé ; une par tour et par entité, 64 au plus. */
   gameCuts: GameCutEvent[];
+  /** Cartes de danger partielles : ligne `[Threat] … TRUNCATED` (garde-fou de l'IA), une par tour, regroupées par auteur. */
+  threatPartial: ReportEvent[];
   /** Autres erreurs et avertissements du jeu sur le code de l'IA, regroupés par texte. */
   errors: ReportEvent[];
   warnings: ReportEvent[];
 };
 
 const NEW_TURN = 6;
+/** Carte de danger incomplète, coupée par un garde-fou (`observeThreatMap`, `src/Brain/TurnObservation.ts` du dépôt d'IA). */
+const THREAT_PARTIAL = /^\[Threat\] .*, TRUNCATED$/;
 const MAX_EVENTS = 30;
 const MAX_GAME_CUTS = 64;
 const HISTORY = /^\[History\] T(\d+) TP (\d+)\/(\d+) MP (\d+)\/(\d+) dealt (\d+) taken (\d+)(?: passive \d+)?(?: \| (.*))?$/;
@@ -117,7 +121,7 @@ export function fightReport(
     return t;
   };
   const report: FightReport = {
-    version: REPORT_VERSION, aiVersion: null, entities: [], searchCuts: [], gameCuts: [], errors: [], warnings: [],
+    version: REPORT_VERSION, aiVersion: null, entities: [], searchCuts: [], gameCuts: [], threatPartial: [], errors: [], warnings: [],
   };
   const signals: GameCutSignal[] = [];
   const signal = (kind: GameCutSignal["kind"], source: string, entity: number, turn: number, text = "") =>
@@ -147,6 +151,8 @@ export function fightReport(
               turn: n(1), tpUsed: n(2), tpMax: n(3), mpUsed: n(4), mpMax: n(5), dealt: n(6), taken: n(7),
               actions: (h[8] ?? "").slice(0, 200),
             });
+          } else if (!theirs(entity) && THREAT_PARTIAL.test(text)) {
+            push(report.threatPartial, turn, nameOf(entity), "carte de danger partielle", () => true);
           } else if (!theirs(entity)) {
             const kind = classifyCut(text);
             if (kind === "jeu") {
@@ -183,12 +189,13 @@ export type ReportSummary = {
   version?: number;
   searchCuts?: { who: string; count: number }[];
   gameCuts?: { who: string; turn: number }[];
+  threatPartial?: { who: string; count: number }[];
   cuts?: { who: string; count: number }[];
   interruptions?: { who: string; count: number }[];
   tp: { who: string; turns: number; tpLost: number }[];
 };
 
-const SUMMARY_KEYS = new Set(["version", "searchCuts", "gameCuts", "cuts", "interruptions", "tp"]);
+const SUMMARY_KEYS = new Set(["version", "searchCuts", "gameCuts", "threatPartial", "cuts", "interruptions", "tp"]);
 
 /** Le rapport rangé est déjà un résumé (`reportSummary`), sans détail. */
 export function isReportSummary(r: any): boolean {
@@ -201,7 +208,7 @@ export function reportSummary(r: any): ReportSummary {
   const counted = (k: string) => list(k).map((e) => ({ who: String(e?.who ?? ""), count: finite(e?.count) ?? 1 }));
   const out: ReportSummary = { tp: [] };
   if (finite(r?.version) != null) out.version = r.version;
-  for (const k of ["searchCuts", "cuts", "interruptions"] as const) if (Array.isArray(r?.[k])) out[k] = counted(k);
+  for (const k of ["searchCuts", "threatPartial", "cuts", "interruptions"] as const) if (Array.isArray(r?.[k])) out[k] = counted(k);
   if (Array.isArray(r?.gameCuts)) out.gameCuts = list("gameCuts").map((e) => ({ who: String(e?.who ?? ""), turn: finite(e?.turn) ?? 0 }));
   if (Array.isArray(r?.tp)) {
     out.tp = list("tp").map((e) => ({ who: String(e?.who ?? ""), turns: finite(e?.turns) ?? 0, tpLost: finite(e?.tpLost) ?? 0 }));

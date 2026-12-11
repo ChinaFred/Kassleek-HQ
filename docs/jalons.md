@@ -203,6 +203,20 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
   `docs/etude-revue-combats.md`), rangée dans `reviews` (lecture : propriétaire).
 - « Ouvrir le ticket » : `reviewIssue`, une issue par faille (réservation en transaction), avertissement « texte écrit
   par Claude, à relire », @ neutralisés, plafond commun de 20 issues par jour ; trace aussi dans `aiRequests`.
+- Revue corrigée après les tickets #101 à #103 (chiffres justes, conclusions fausses) :
+  - Journal plus complet (`reduceLogs`) : en plus, lignes `[Book] beam` (totaux), prévision à 2 tours, pertes, soins et
+    boucliers ennemis, `[Reachable]`, lignes des bulbes à part ; décimales abrégées ; priorité aux tours cités, aux 3 derniers, aux
+    plus grosses pertes, aux tours à 0 PT et aux écartés létaux ; troncature annoncée (« tours omis … »). PV et cases de chaque poireau
+    par tour, tirés du combat rangé. Budgets 20 000 / 12 000 / 7 000 caractères par combat, entrée ≤ 160 000.
+  - Vérifications mécaniques sans Claude (`reviewChecks.ts`) : plan écarté présent ou non dans le faisceau et écart de total ; danger de la
+    case finale contre perte subie au tour suivant ; fréquences par version (version et précédente). Cases atteignables sans les
+    alliés : non calculées (pas de calcul de chemin côté serveur), dit tel quel à Claude.
+  - Fiche `docs/avant-de-juger.md` du dépôt d'IA (12 000 caractères au plus, absente : la revue tourne sans) et mémoire des verdicts
+    (issues `wontfix` / `traitement-valide`, dernier commentaire, liste de `refactoring/`), données non fiables.
+  - Passe contradictoire (poste `revue-contradictoire`, réflexion élevée) : chaque faille « confirmée », « infirmée » ou « non tranchée »
+    avec motif et ligne qui tranche. Seule une faille confirmée ouvre un ticket (`reviewIssue` refuse les autres et les revues
+    antérieures) ; l'écran affiche le verdict et le motif. Délai porté à 900 s. Coût estimé par revue : 0,25–0,30 $ avant,
+    0,55–0,75 $ après (deux appels, entrée ~3 fois plus grande).
 
 ## Combats complets dans HQ (2026-12-04)
 

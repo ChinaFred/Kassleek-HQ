@@ -13,7 +13,8 @@ import '../reglages/cle_claude_dialog.dart';
 import 'releve.dart';
 
 /// Revue par Claude des 50 derniers combats d'une version (J12) : bouton qui lance `reviewFights`, puis la dernière
-/// revue rangée pour ce poireau et cette version (verdict, au plus 3 failles, ticket à ouvrir dans le dépôt d'IA).
+/// revue rangée pour ce poireau et cette version (verdict, au plus 3 failles). Chaque faille porte l'avis de la passe
+/// contradictoire ; seule une faille « confirmée » a le bouton de ticket, les autres sont des pistes à vérifier.
 class RevueCombats extends StatefulWidget {
   const RevueCombats({
     super.key,
@@ -48,9 +49,10 @@ class _RevueCombatsState extends State<RevueCombats> {
       context,
       title: 'Revue des combats de ${widget.leekName} ?',
       body:
-          'Envoie à Claude le bilan des 50 derniers combats de cette version, celui de la version précédente et le '
-          'journal de l\'IA des 4 défaites les plus serrées. Réflexion élevée : une à trois minutes. Au plus 3 failles, '
-          'chacune avec un ticket que tu ouvres ou non.',
+          'Envoie à Claude le bilan des 50 derniers combats de cette version, celui de la version précédente, le '
+          'journal de l\'IA des 4 défaites les plus serrées, les vérifications calculées par le serveur et la fiche « avant '
+          'de juger » de ton dépôt d\'IA. Puis un second appel cherche à réfuter chaque faille. Deux appels à réflexion '
+          'élevée : trois à huit minutes. Seule une faille confirmée peut devenir un ticket.',
       ok: 'Lancer la revue par Claude',
     );
     if (!ok || !mounted) return;
@@ -64,7 +66,7 @@ class _RevueCombatsState extends State<RevueCombats> {
         'leekId': widget.leekId,
         'version': widget.version,
         'skipSync': true,
-      }, const Duration(minutes: 9));
+      }, const Duration(minutes: 16));
     } on ServerException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
@@ -214,6 +216,10 @@ class _RevueCombatsState extends State<RevueCombats> {
               'talent des adversaires. Un écart aussi grand arrive par hasard ${((elo['chance'] as num? ?? 1) * 100).round()} '
               'fois sur 100.',
             ),
+            if (_avertissement(r) case final a?) ...[
+              const SizedBox(height: 6),
+              Text(a, style: theme.textTheme.bodySmall),
+            ],
             const SizedBox(height: 6),
             SelectableText('${r['verdict'] ?? ''}'),
             for (final (i, f) in failles.indexed)
@@ -224,11 +230,27 @@ class _RevueCombatsState extends State<RevueCombats> {
     );
   }
 
+  /// Ce qui manque à la revue : passe contradictoire échouée, fiche « avant de juger » absente du dépôt d'IA.
+  static String? _avertissement(Map r) {
+    final controle = r['controle'] as Map?;
+    final fiche = r['fiche'] as String?;
+    final texte = [
+      if (controle?['etat'] == 'échec')
+        'Passe contradictoire impossible (${controle?['raison']}) : aucune faille ne peut devenir un ticket.',
+      if (fiche != null && fiche.startsWith('absente'))
+        'Fiche « avant de juger » du dépôt d\'IA ${fiche.substring(8).trim()}.',
+    ].join(' ');
+    return texte.isEmpty ? null : texte;
+  }
+
   Widget _faille(BuildContext context, String id, int i, Map f, String? issue) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final lw = LwColors.of(context);
     final faits = ((f['faits'] as List?) ?? const []).cast<Map>();
+    final controle = f['controle'] as Map?;
+    final verdict = controle?['verdict'] as String?;
+    final confirmee = verdict == 'confirmée';
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
@@ -257,8 +279,44 @@ class _RevueCombatsState extends State<RevueCombats> {
                 color: scheme.onSurface,
               ),
               Pastille('${f['modele']}', color: scheme.onSurfaceVariant),
+              Pastille(
+                switch (verdict) {
+                  'confirmée' => 'confirmée',
+                  'infirmée' => 'infirmée',
+                  null => 'non contrôlée',
+                  _ => 'piste à vérifier',
+                },
+                color: confirmee
+                    ? lw.winText
+                    : verdict == 'infirmée'
+                    ? lw.lossText
+                    : lw.draw,
+              ),
             ],
           ),
+          if (!confirmee) ...[
+            const SizedBox(height: 4),
+            Text(
+              verdict == null
+                  ? 'Revue antérieure à la passe contradictoire : relance la revue pour pouvoir ouvrir un ticket.'
+                  : '${verdict == 'infirmée' ? 'Infirmée' : 'Piste à vérifier'} : ${controle?['motif'] ?? ''}',
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          ],
+          if (confirmee && '${controle?['motif'] ?? ''}'.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Confirmée par la passe contradictoire : ${controle?['motif']}',
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+          if ('${controle?['ligne'] ?? ''}'.isNotEmpty)
+            Text(
+              'Ligne qui tranche : ${controle?['ligne']}',
+              style: theme.textTheme.bodySmall,
+            ),
           const SizedBox(height: 4),
           Text('Ce que ça coûte : ${f['pointsPerdus']}'),
           for (final x in faits)
@@ -282,6 +340,8 @@ class _RevueCombatsState extends State<RevueCombats> {
                 ? const Text('Ouverture du ticket en cours…')
                 : issue != null
                 ? SelectableText(issue, style: theme.textTheme.bodySmall)
+                : !confirmee
+                ? const SizedBox.shrink()
                 : OutlinedButton.icon(
                     icon: const Icon(HqIcons.ticket),
                     label: const Text('Ouvrir le ticket'),

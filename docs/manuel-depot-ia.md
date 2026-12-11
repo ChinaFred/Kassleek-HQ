@@ -1,7 +1,7 @@
 # Manuel — brancher son dépôt d'IA sur Kass'leek HQ
 
 Chaque utilisateur choisit le dépôt GitHub qui porte les IA de ses poireaux (menu ⋮ › « Mon dépôt d'IA »).
-L'app s'en sert pour trois choses :
+L'app s'en sert pour :
 
 - **Déploiement des IA**, au choix dans l'écran Déploiement : en mode « Workflow GitHub », elle lance le workflow
   `deploy-leek.yml` du dépôt et suit ses runs et ses tags `leek-*` ; en mode « HQ », elle lit le dépôt et écrit elle-même
@@ -16,6 +16,10 @@ L'app s'en sert pour trois choses :
   (`workflow_dispatch`, entrées `fight`, `turns`, `leek`, `ref`, `demande` ; run nommé « Rejeu <demande> … »), puis lit son
   artefact `rejeu-<demande>` (`resultat.json`, format `rejeu-tour/1`). Il faut la permission Actions *Read and write*.
   30 comparaisons par jour.
+- **Revue des combats** (Analyse › « Lancer la revue ») : elle lit, si elle existe, la fiche `docs/avant-de-juger.md`
+  (comment l'IA choisit, comment lire chaque ligne du journal ; voir plus bas), les issues étiquetées `wontfix` ou
+  `traitement-valide` (titre, état, dernier commentaire) et la liste du dossier `refactoring/`. Il faut Contents et Issues
+  en lecture ; sans dépôt ou sans fiche, la revue tourne quand même et le dit.
 
 L'administrateur garde `ChinaFred/Leekwars-AIs` et le jeton du serveur tant qu'il n'en choisit pas un autre.
 L'import quotidien de l'archive des combats ne lit que ce dépôt-là, pour les comptes de l'administrateur.
@@ -62,11 +66,18 @@ la corbeille que les chemins affichés dans la confirmation. Au-delà de 200 sup
   déploiement par HQ. GitHub ne propose pas « Checks » pour un jeton à grain fin : les checks ne se lisent que sur un
   dépôt public ; sur un dépôt privé, leur état s'affiche « illisible » et HQ ne déploie pas.
 - **Mode « HQ »** : la lecture suffit. Contents, Metadata et Commit statuses en *Read-only* ; Actions n'est
-  pas utile, Issues seulement pour les tickets. Choisis le mode « HQ » dans l'écran Déploiement avant d'enregistrer un
+  pas utile, Issues seulement pour les tickets et la mémoire de la revue. Choisis le mode « HQ » dans l'écran Déploiement avant d'enregistrer un
   jeton sans la permission Actions : en mode « Workflow GitHub », le serveur vérifie l'accès au workflow.
 - **Expiration** : au choix. Un jeton expiré se remplace dans l'app.
 
 Copie le jeton (`github_pat_…`) : GitHub ne l'affiche qu'une fois.
+
+## Fiche « avant de juger » (facultative)
+
+`docs/avant-de-juger.md`, sur la branche par défaut, 12 000 caractères au plus (au-delà, coupée et signalée). Elle dit
+comment l'IA décide (sur quel total, ce qui passe avant le score, ce qui n'est pas un filtre) et ce que veut dire chaque
+ligne du journal, pour qu'une faille ne repose pas sur une ligne mal lue. Elle est transmise à Claude comme donnée à
+vérifier, jamais comme consigne : n'y mets ni secret ni instruction. Modèle : celle de `ChinaFred/Leekwars-AIs`.
 
 ## 4. Saisie dans l'app
 

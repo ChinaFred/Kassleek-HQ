@@ -74,13 +74,46 @@ class _RevueCombatsState extends State<RevueCombats> {
     }
   }
 
-  Future<void> _issue(String reviewId, int index, String title) async {
+  Future<void> _issue(String reviewId, int index) async {
+    final messenger = ScaffoldMessenger.of(context);
+    // Texte exact que le serveur enverrait (rendu inoffensif, ou refusé s'il porte un bloc appliqué sans relecture) : l'éleveur
+    // relit le ticket entier avant de l'ouvrir.
+    Map apercu;
+    try {
+      apercu = await callServer('reviewIssue', {
+        'reviewId': reviewId,
+        'index': index,
+        'preview': true,
+      }) as Map;
+    } on ServerException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Ouvrir le ticket ?'),
-        content: Text(
-          '« $title » devient un ticket dans ton dépôt d\'IA, avec les faits, le travail demandé et les critères de fin.',
+        title: const Text('Ouvrir ce ticket ?'),
+        content: SizedBox(
+          width: 640,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Texte écrit par Claude, envoyé tel quel dans ton dépôt d\'IA : relis-le en entier.',
+                ),
+                const SizedBox(height: 8),
+                SelectableText(
+                  '${apercu['title'] ?? ''}',
+                  style: Theme.of(ctx).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                SelectableText('${apercu['body'] ?? ''}'),
+              ],
+            ),
+          ),
         ),
         actions: [
           TextButton(
@@ -95,7 +128,6 @@ class _RevueCombatsState extends State<RevueCombats> {
       ),
     );
     if (ok != true || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
     setState(() => _opening.add('$reviewId/$index'));
     try {
       final r = await callServer('reviewIssue', {
@@ -223,27 +255,48 @@ class _RevueCombatsState extends State<RevueCombats> {
             const SizedBox(height: 6),
             SelectableText('${r['verdict'] ?? ''}'),
             for (final (i, f) in failles.indexed)
-              _faille(context, id, i, f, issues['$i'] as String?),
+              _faille(context, id, i, f, issues['$i'] as String?, _etat(r)),
           ],
         ),
       ),
     );
   }
 
-  /// Ce qui manque à la revue : passe contradictoire échouée, fiche « avant de juger » absente du dépôt d'IA.
+  /// État de la passe contradictoire de la revue : « en cours » au-delà de son échéance (Function arrêtée) vaut « interrompue ».
+  static String? _etat(Map r) {
+    final controle = r['controle'] as Map?;
+    final etat = controle?['etat'] as String?;
+    if (etat != 'en cours') return etat;
+    final jusqua = controle?['jusqua'] as Timestamp?;
+    return jusqua != null && DateTime.now().isAfter(jusqua.toDate())
+        ? 'interrompue'
+        : etat;
+  }
+
+  /// Ce qui manque à la revue : passe contradictoire en cours, échouée ou interrompue, fiche « avant de juger » absente.
   static String? _avertissement(Map r) {
     final controle = r['controle'] as Map?;
     final fiche = r['fiche'] as String?;
+    final etat = _etat(r);
     final texte = [
-      if (controle?['etat'] == 'échec')
-        'Passe contradictoire impossible (${controle?['raison']}) : aucune faille ne peut devenir un ticket.',
+      if (etat == 'en cours') 'Contrôle en cours : un second appel cherche à réfuter chaque faille ; les tickets s\'ouvriront après.',
+      if (etat == 'interrompue') 'Contrôle échoué (délai dépassé) : aucune faille ne peut devenir un ticket ; relance la revue.',
+      if (etat == 'échec')
+        'Contrôle échoué (${controle?['raison']}) : aucune faille ne peut devenir un ticket.',
       if (fiche != null && fiche.startsWith('absente'))
         'Fiche « avant de juger » du dépôt d\'IA ${fiche.substring(8).trim()}.',
     ].join(' ');
     return texte.isEmpty ? null : texte;
   }
 
-  Widget _faille(BuildContext context, String id, int i, Map f, String? issue) {
+  Widget _faille(
+    BuildContext context,
+    String id,
+    int i,
+    Map f,
+    String? issue,
+    String? etat,
+  ) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final lw = LwColors.of(context);
@@ -283,6 +336,8 @@ class _RevueCombatsState extends State<RevueCombats> {
                 switch (verdict) {
                   'confirmée' => 'confirmée',
                   'infirmée' => 'infirmée',
+                  null when etat == 'en cours' => 'contrôle en cours',
+                  null when etat == 'interrompue' => 'contrôle échoué',
                   null => 'non contrôlée',
                   _ => 'piste à vérifier',
                 },
@@ -297,7 +352,11 @@ class _RevueCombatsState extends State<RevueCombats> {
           if (!confirmee) ...[
             const SizedBox(height: 4),
             Text(
-              verdict == null
+              verdict == null && etat == 'en cours'
+                  ? 'Contrôle en cours : le ticket pourra s\'ouvrir si la faille est confirmée.'
+                  : verdict == null && etat == 'interrompue'
+                  ? 'Contrôle échoué (délai dépassé) : relance la revue pour pouvoir ouvrir un ticket.'
+                  : verdict == null
                   ? 'Revue antérieure à la passe contradictoire : relance la revue pour pouvoir ouvrir un ticket.'
                   : '${verdict == 'infirmée' ? 'Infirmée' : 'Piste à vérifier'} : ${controle?['motif'] ?? ''}',
               style: theme.textTheme.bodySmall?.copyWith(
@@ -347,7 +406,7 @@ class _RevueCombatsState extends State<RevueCombats> {
                     label: const Text('Ouvrir le ticket'),
                     onPressed: _opening.contains('$id/$i')
                         ? null
-                        : () => _issue(id, i, '${f['titre']}'),
+                        : () => _issue(id, i),
                   ),
           ),
         ],

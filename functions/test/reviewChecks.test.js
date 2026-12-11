@@ -91,3 +91,18 @@ test("les tours des bulbes sont séparés de ceux du poireau", () => {
   const r = reduceLogs(F["55699324"].logs, 30_000, [13]);
   assert.ok(r.lines.some((l) => l.startsWith("T13 bulbes [Team] bulb #")));
 });
+
+test("ligne hostile de 100 000 chiffres : réduction et vérifications en quelques millisecondes", () => {
+  const digits = "1".repeat(100_000);
+  const lines = [digits, `[Book] beam ${digits}`, `[Book] chosen: [${digits}]`, `[Book] unchosen with more damage: [${digits}] reason: ${digits}`,
+    `[Book] danger by enemy at 1: ${digits}`, `[Book] turn-2 forecast of turn 1 at cell 2: predicted ${digits}`, `=== ${digits}`,
+    `[History] T1 TP 1/1 MP 1/1 dealt ${digits} taken ${digits}`, `-${digits}.${digits}`];
+  const raw = { 0: { 1: lines.map((l) => [0, 1, l]) } };
+  const t0 = performance.now();
+  const red = reduceLogs(raw, 20_000, [1]);
+  fightChecks(raw);
+  patternCounts(leekTurns(raw));
+  const ms = performance.now() - t0;
+  assert.ok(ms < 200, `${ms} ms`);
+  assert.ok(red.lines.every((l) => l.length <= 400));
+});

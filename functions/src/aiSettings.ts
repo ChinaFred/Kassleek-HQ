@@ -7,6 +7,7 @@ import { withClaudeRun } from "./claudeRun";
 import { gh, requireRepo, LEEKWARS_GITHUB_TOKEN, type Repo } from "./github";
 import { closest, source } from "./recommend";
 import { kassleekBlock } from "./tickets";
+import { AUTOMATIC_BLOCK_REFUSAL, automaticBlockIn, safeIssueText } from "./issueText";
 import { lifeArrayOf, parseArray, parseLevels, parseWeights, SHARED_SPEECHES, tsArray } from "./aiSource";
 
 const LEVELS_PATH = "src/Classes/Plannification/WeightLevels.ts";
@@ -54,8 +55,6 @@ export const leekAiSettings = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
   return { ...s, repo: s.repo.name };
 });
 
-// Les @ sont neutralisés : un texte écrit dans l'app ne doit notifier personne sur GitHub.
-export const quiet = (t: string) => String(t ?? "").replace(/@/g, "@​");
 const num = (v: number) => String(v).replace(".", ",");
 
 export async function countIssue(uid: string) {
@@ -147,7 +146,7 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
     const added = lines.filter((l) => !before.includes(l));
     const removed = before.filter((l) => !lines.includes(l));
     if (!added.length && !removed.length && lines.join("\n") === before.join("\n")) throw new HttpsError("invalid-argument", "Aucune réplique ne change.");
-    const list = (l: string[]) => (l.length ? l.map((x) => `- ${quiet(x)}`).join("\n") : "_aucune_");
+    const list = (l: string[]) => (l.length ? l.map((x) => `- ${safeIssueText(x)}`).join("\n") : "_aucune_");
     title = `${s.leekName} — répliques : ${sp.name} (+${added.length}, −${removed.length})`;
     body = `## Demande\n\nRemplacer \`${sp.name}\` (${sp.label}) dans \`${SPEECHES_PATH}\` par le tableau final ci-dessous.` +
       (sp.shared ? `\n\n**Attention :** ce tableau est commun à plusieurs poireaux, pas seulement à ${s.leekName}.` : "") +
@@ -156,15 +155,17 @@ export const requestAiChange = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNT
       `\`\`\`ts\n${tsArray(sp.name, lines)}\n\`\`\`\n`;
     block = kassleekBlock({ type: "repliques", fichier: SPEECHES_PATH, tableau: sp.name, lignes: lines, avant: before });
   }
+  // Seul le bloc `block` (kassleekBlock : JSON construit par le code à partir de valeurs validées contre le dépôt) peut être lu
+  // comme ticket automatique. Le texte libre (répliques, sens des niveaux lus dans le dépôt, note) est rendu inoffensif
+  // (issueText.ts ; le bloc de code des répliques reste intact pour se coller dans Speeches.ts, rien n'y est interprété) et
+  // refusé s'il porte lui-même une ouverture de bloc automatique.
+  const free = (kind === "speech" ? body : safeIssueText(body)) + safeIssueText(note ? `\n## Note de l'éleveur\n\n${note}\n` : "");
+  const footer = "\n---\n_Demande faite par l'éleveur dans Kass'leek HQ (J11). Lu sur la branche par défaut au moment de la demande._";
+  if ([title, free, footer].some(automaticBlockIn)) throw new HttpsError("failed-precondition", AUTOMATIC_BLOCK_REFUSAL);
   await countIssue(uid);
   const issue = await gh<{ html_url: string; number: number }>(s.repo as Repo, "/issues", {
     method: "POST",
-    body: JSON.stringify({
-      title: quiet(title).slice(0, 200),
-      // Les @ sont neutralisés dans le texte libre ; le bloc de code des répliques est déjà construit (voir plus haut).
-      body: (kind === "speech" ? body : quiet(body)) + quiet(note ? `\n## Note de l'éleveur\n\n${note}\n` : "") +
-        block + "\n---\n_Demande faite par l'éleveur dans Kass'leek HQ (J11). Lu sur la branche par défaut au moment de la demande._",
-    }),
+    body: JSON.stringify({ title: safeIssueText(title).slice(0, 200), body: free + block + footer }),
   });
   await getFirestore().collection("aiRequests").add({
     ownerUid: uid, leekId, kind, title: title.slice(0, 200), repo: s.repo.name,

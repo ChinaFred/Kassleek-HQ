@@ -217,6 +217,11 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
     avec motif et ligne qui tranche. Seule une faille confirmée ouvre un ticket (`reviewIssue` refuse les autres et les revues
     antérieures) ; l'écran affiche le verdict et le motif. Délai porté à 900 s. Coût estimé par revue : 0,25–0,30 $ avant,
     0,55–0,75 $ après (deux appels, entrée ~3 fois plus grande).
+  - Revue payée jamais perdue : rangée dès la première passe (contrôle « en cours », échéance `jusqua`), complétée après la
+    seconde ; chaque appel reçoit le temps restant moins 30 s, sans relance ; fiche et mémoire lues en parallèle en 25 s au plus.
+  - Garde des tickets (`issueText.ts`) : un texte écrit par Claude ou par un tiers qui porte une ouverture de bloc ```kassleek
+    (même déguisée) est refusé, puisque le dépôt d'IA appliquerait et déploierait ce bloc sans relecture ; commentaires et balises
+    HTML, mentions et renvois vers d'autres dépôts neutralisés. Le dialogue d'ouverture montre le ticket entier (`preview`).
 
 ## Combats complets dans HQ (2026-12-04)
 

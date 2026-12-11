@@ -27,6 +27,11 @@ export type LogTurn = {
 const HISTORY_RE = /^\[History\] T(\d+) TP (\d+)\/(\d+) MP (\d+)\/(\d+) dealt (-?\d+(?:\.\d+)?) taken (-?\d+(?:\.\d+)?)/;
 /** Début du tour du poireau : marqueur de tour, puis observation (aucune au tour d'un bulbe). */
 const START_RE = /^(=== .*TURN START ===|\[Reachable\]|\[Threat\]|\[Observe\])/;
+/**
+ * Longueur gardée d'une ligne du journal (caractères) : les plus longues lignes réelles font environ 400 caractères. Une ligne
+ * hostile ou corrompue (100 000 chiffres) est coupée avant toute expression régulière, qui reste ainsi bornée en temps.
+ */
+export const MAX_LOG_LINE = 4_000;
 
 export function parseHistory(text: string): History | null {
   const m = HISTORY_RE.exec(text);
@@ -44,7 +49,7 @@ export function logTurns(raw: RawLogs | null | undefined): LogTurn[] {
   for (const [farmer, actions] of Object.entries(raw ?? {})) {
     for (const a of Object.keys(actions ?? {}).map(Number).sort((x, y) => x - y)) {
       for (const entry of actions[String(a)] ?? []) {
-        const text = String(entry?.[2] ?? "").trim();
+        const text = String(entry?.[2] ?? "").slice(0, MAX_LOG_LINE).trim();
         if (!text) continue;
         const key = `${farmer}:${entry?.[0]}`;
         if (!byModule.has(key)) byModule.set(key, []);
@@ -285,7 +290,7 @@ export function patternCounts(turns: TurnFacts[], into: PatternCounts = emptyCou
 }
 
 const r1 = (v: number) => (Math.round(v * 10) / 10).toString();
-const raw1 = (step: string) => step.replace(/-?\d+\.\d{4,}/g, (x) => Number(x).toFixed(1));
+const raw1 = (step: string) => step.slice(0, 600).replace(/(?<![\d.])-?\d{1,20}\.\d{4,30}/g, (x) => Number(x).toFixed(1));
 
 /** Une ligne par plan écarté : tour, plan, chance de mort, verdict, totaux et scores d'étape. */
 export function unchosenText(c: UnchosenCheck): string {

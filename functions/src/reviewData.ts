@@ -1,6 +1,6 @@
 import { classifyCut, reloadTurn } from "./cuts";
 import { tally, TallyFight } from "./fightSet";
-import { logTurns, RawLogs, turnFacts } from "./reviewChecks";
+import { logTurns, MAX_LOG_LINE, RawLogs, turnFacts } from "./reviewChecks";
 
 /**
  * Données de la revue des combats (J12), en fonctions pures : verdict Elo d'une version et réduction des journaux de l'IA
@@ -45,7 +45,7 @@ const DETAIL = [
   /^\[Team\] (bulb|objective|orders)/, /^\[Bulb\] exit/,
 ];
 /** Nombres flottants bruts du journal (`707.5999999999999`) écrits à une décimale : même valeur, moins de caractères. */
-export const tidy = (line: string) => line.replace(/-?\d+\.\d{4,}/g, (x) => Number(x).toFixed(1));
+export const tidy = (line: string) => line.replace(/(?<![\d.])-?\d{1,20}\.\d{4,30}/g, (x) => Number(x).toFixed(1));
 
 /** Largeur d'une ligne : une ligne `beam` porte jusqu'à trois tours simulés. */
 const widthOf = (text: string) => (text.startsWith("[Book] beam ") ? 380 : 260);
@@ -81,7 +81,7 @@ export function reduceLogs(raw: RawLogs | null | undefined, budget = 16_000, foc
   for (const farmer of Object.values(raw ?? {})) {
     for (const a of Object.keys(farmer).map(Number).sort((x, y) => x - y)) {
       for (const entry of farmer[String(a)] ?? []) {
-        const text = String(entry?.[2] ?? "").trim();
+        const text = String(entry?.[2] ?? "").slice(0, MAX_LOG_LINE).trim();
         const kind = classifyCut(text);
         if (kind === "ecourtee") searchCuts++;
         else if (kind === "jeu") reloads.add(`${entry[0]}:${reloadTurn(text) ?? a}`);
@@ -95,7 +95,8 @@ export function reduceLogs(raw: RawLogs | null | undefined, budget = 16_000, foc
   type Entry = { text: string; detail: boolean };
   const blocks = turns.map((t, i) => {
     const tag = `${multi ? `e${t.module.split(":")[1]} ` : ""}T${t.turn ?? "?"}`;
-    const cut = (l: string) => tidy(l).slice(0, widthOf(l));
+    // Coupée avant `tidy` (au triple de sa largeur : `tidy` raccourcit les nombres), puis à sa largeur.
+    const cut = (l: string) => tidy(l.slice(0, 3 * widthOf(l))).slice(0, widthOf(l));
     const entries: Entry[] = [
       ...t.bulb.filter((l) => BASE.some((re) => re.test(l)) || DETAIL.some((re) => re.test(l))).map((l) => ({ text: `${tag} bulbes ${cut(l)}`, detail: true })),
       ...t.own.flatMap((l) => (BASE.some((re) => re.test(l)) ? [{ text: `${tag} ${cut(l)}`, detail: false }]

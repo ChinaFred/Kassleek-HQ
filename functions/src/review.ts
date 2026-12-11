@@ -1,5 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
-import { getFirestore, FieldValue } from "firebase-admin/firestore";
+import { getFirestore, FieldValue, Timestamp } from "firebase-admin/firestore";
 import { requireMember, ownedDoc } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
@@ -16,7 +16,8 @@ import {
 import { emptyCounts, fightChecks, fightStates, leekTurns, MoveChips, moveChipsOf, patternCounts, PatternCounts } from "./reviewChecks";
 import { unpack } from "./rawStore";
 import { withFarmerTalents } from "./fightSet";
-import { countIssue, quiet } from "./aiSettings";
+import { countIssue } from "./aiSettings";
+import { guardedIssue } from "./issueText";
 import { REVIEW_REPLAY_NOTE, replaysForReview, reviewInput } from "./turnReplay";
 
 /** Combats dont le journal est lu (défaites les plus serrées d'abord). */
@@ -159,6 +160,28 @@ const FORMAT = {
 
 /** Délai de `reviewFights` (s) : deux appels Claude à réflexion élevée, de 1 à 4 minutes chacun. */
 const REVIEW_TIMEOUT_S = 900;
+/**
+ * Marge gardée sur le délai de la Function après chaque appel à Claude (ms) : ranger ou compléter la revue. Chaque appel reçoit
+ * le temps restant moins cette marge et aucune relance : une relance pourrait dépasser le délai et perdre une revue payée.
+ */
+const STORE_MARGIN_MS = 30_000;
+/** Temps minimal laissé à la passe contradictoire (ms) : en deçà, elle n'est pas lancée (contrôle « échec », sans ticket). */
+const MIN_CONTROL_MS = 90_000;
+/** Budget de la lecture du dépôt d'IA (fiche et mémoire des verdicts, en parallèle) (ms) : au-delà, la revue se fait sans. */
+const GITHUB_BUDGET_MS = 25_000;
+
+/** `p`, ou `fallback` si `p` n'aboutit pas en `ms` (la lecture continue en arrière-plan, son résultat est ignoré). */
+async function within<T>(p: Promise<T>, ms: number, fallback: () => T): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback()), ms);
+  });
+  try {
+    return await Promise.race([p, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const names = (s: any[] | undefined) => (s ?? []).map((l) => `${l.name} (talent ${l.talent ?? "?"})`).join(", ");
 
@@ -171,9 +194,9 @@ async function readSheet(repo: Repo | null) {
     return sheetOf(f.content, SHEET_PATH);
   } catch (e: any) {
     const msg = String(e?.message ?? e);
-    if (/\(404\)/.test(msg)) return { absente: `${SHEET_PATH} absent du dépôt ${repo.name}` };
+    if (/\(404\)/.test(msg)) return { absente: `${SHEET_PATH} absent du dépôt d'IA` };
     console.error(`Revue : fiche ${SHEET_PATH} illisible`, msg);
-    return { absente: `${SHEET_PATH} illisible : ${msg.slice(0, 160)}` };
+    return { absente: `${SHEET_PATH} illisible (erreur GitHub)` };
   }
 }
 
@@ -184,38 +207,35 @@ async function readSheet(repo: Repo | null) {
  */
 async function readMemory(repo: Repo | null) {
   if (!repo) return null;
-  const issues = new Map<number, any>();
   const errors: string[] = [];
-  for (const label of MEMORY_LABELS) {
-    try {
-      const list = await gh<any[]>(repo, `/issues?state=all&labels=${encodeURIComponent(label)}&sort=updated&direction=desc&per_page=${MEMORY_ISSUES}`, {}, 500_000);
-      for (const i of list ?? []) if (!i?.pull_request && Number.isInteger(i?.number)) issues.set(i.number, i);
-    } catch (e: any) {
-      console.error(`Revue : tickets « ${label} » illisibles`, e?.message ?? e);
-      errors.push(`tickets « ${label} » illisibles`);
-    }
-  }
+  // Les deux étiquettes et le dossier en parallèle, puis les commentaires des tickets retenus en parallèle.
+  const [lists, fiches] = await Promise.all([
+    Promise.all(MEMORY_LABELS.map((label) =>
+      gh<any[]>(repo, `/issues?state=all&labels=${encodeURIComponent(label)}&sort=updated&direction=desc&per_page=${MEMORY_ISSUES}`, {}, 500_000)
+        .catch((e: any) => {
+          console.error(`Revue : tickets « ${label} » illisibles`, e?.message ?? e);
+          errors.push(`tickets « ${label} » illisibles`);
+          return [] as any[];
+        }))),
+    gh<any[]>(repo, `/contents/${SHEETS_DIR}`, {}, 500_000).then(openSheets).catch((e: any) => {
+      if (!/\(404\)/.test(String(e?.message ?? e))) {
+        console.error(`Revue : dossier ${SHEETS_DIR} illisible`, e?.message ?? e);
+        errors.push(`dossier ${SHEETS_DIR} illisible`);
+      }
+      return null;
+    }),
+  ]);
+  const issues = new Map<number, any>();
+  for (const i of lists.flat()) if (!i?.pull_request && Number.isInteger(i?.number)) issues.set(i.number, i);
   const recent = [...issues.values()].sort((x, y) => String(y.updated_at).localeCompare(String(x.updated_at))).slice(0, MEMORY_ISSUES);
-  const tickets = [];
-  for (const i of recent) {
-    let comments: any[] = [];
-    try {
-      comments = await gh<any[]>(repo, `/issues/${i.number}/comments?per_page=100`, {}, 1_000_000);
-    } catch (e: any) {
+  const tickets = await Promise.all(recent.map(async (i) => {
+    const comments = await gh<any[]>(repo, `/issues/${i.number}/comments?per_page=100`, {}, 1_000_000).catch((e: any) => {
       console.error(`Revue : commentaires du ticket ${i.number} illisibles`, e?.message ?? e);
       errors.push(`commentaires du ticket ${i.number} illisibles`);
-    }
-    tickets.push(verdictEntry(i, comments));
-  }
-  let fiches: string[] | null = null;
-  try {
-    fiches = openSheets(await gh<any[]>(repo, `/contents/${SHEETS_DIR}`, {}, 500_000));
-  } catch (e: any) {
-    if (!/\(404\)/.test(String(e?.message ?? e))) {
-      console.error(`Revue : dossier ${SHEETS_DIR} illisible`, e?.message ?? e);
-      errors.push(`dossier ${SHEETS_DIR} illisible`);
-    }
-  }
+      return [] as any[];
+    });
+    return verdictEntry(i, comments);
+  }));
   return { tickets, fichesOuvertes: fiches, ...(errors.length ? { lecturesEchouees: errors } : {}) };
 }
 
@@ -271,6 +291,9 @@ async function loadMoves(): Promise<MoveChips> {
  * seule une faille confirmée peut devenir un ticket. Rangée dans `reviews`. Rien n'est ouvert sur GitHub sans `reviewIssue`.
  */
 export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOKEN], timeoutSeconds: REVIEW_TIMEOUT_S, memory: "512MiB" }, async (req) => {
+  // Échéance de la Function : chaque appel à Claude reçoit le temps restant moins `STORE_MARGIN_MS`.
+  const deadline = Date.now() + REVIEW_TIMEOUT_S * 1000;
+  const left = () => deadline - Date.now();
   const uid = await requireMember(req);
   const leekId = Number(req.data?.leekId);
   const leek = await ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
@@ -368,8 +391,12 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOK
       console.error(`Revue de ${name} : dépôt d'IA illisible`, e?.message ?? e);
       return null;
     });
-    const fiche = await readSheet(repo);
-    const memoire = await readMemory(repo);
+    // Fiche et mémoire lues en parallèle, sous un budget commun : au-delà, revue sans elles, et les données le disent.
+    const slow = `lecture du dépôt d'IA au-delà de ${GITHUB_BUDGET_MS / 1000} s : revue sans elle`;
+    const [fiche, memoire] = await Promise.all([
+      within<Awaited<ReturnType<typeof readSheet>>>(readSheet(repo), GITHUB_BUDGET_MS, () => ({ absente: slow })),
+      within<Awaited<ReturnType<typeof readMemory>> | { absente: string }>(readMemory(repo), GITHUB_BUDGET_MS, () => ({ absente: slow })),
+    ]);
     const base = {
       poireau: { nom: name, niveau: leek.level, talent: leek.talent, statistiques: leek.stats },
       version: versionLabel, verdictElo: elo, versionPrecedente, agregat: agg, combats: rows.map(lineOf),
@@ -395,7 +422,7 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOK
     }
     const msg = await callClaude(uid, {
       costItem: "revue-combats", system: rejeux > 0 ? SYSTEM + REVIEW_REPLAY_NOTE : SYSTEM, content: input, format: FORMAT, effort: "high",
-      maxTokens: 16000,
+      maxTokens: 16000, timeoutMs: left() - STORE_MARGIN_MS, maxRetries: 0,
     });
     const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
     let out: { verdict: string; failles: any[] };
@@ -406,51 +433,96 @@ export const reviewFights = onCall({ secrets: [ACCOUNTS_KEY, LEEKWARS_GITHUB_TOK
       throw new HttpsError("internal", msg.stop_reason === "max_tokens" ? "Revue tronquée : réessaie." : "Réponse de Claude illisible.");
     }
     const failles = (out.failles ?? []).slice(0, 3);
-    // Passe contradictoire : la revue payée est rangée même si elle échoue (failles alors « non tranchée », sans ticket).
-    let checked = failles;
-    let controle: Record<string, unknown> = { etat: "sans faille" };
-    if (failles.length) {
-      try {
-        const focus = focusOf(failles, read.map((j) => j.id));
-        let content = "";
-        for (const budget of CONTROL_BUDGETS) {
-          content = JSON.stringify({
-            version: versionLabel, ficheAvantDeJuger: fiche, ...(memoire ? { memoireDesVerdicts: memoire } : {}),
-            failles: failles.map((f: any, i: number) => ({ numero: i + 1, ...f })), verifications, journaux: journalsAt(budget, focus),
-          });
-          if (content.length <= MAX_INPUT) break;
-        }
-        if (content.length > MAX_INPUT) throw new Error(`données de ${content.length} caractères, au-delà de ${MAX_INPUT}`);
-        const ctl = await callClaude(uid, {
-          costItem: "revue-contradictoire", system: CONTROL_SYSTEM, content, format: CONTROL_FORMAT, effort: "high", maxTokens: 12000,
-        });
-        const ctlText = ctl.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
-        let avis: unknown;
-        try {
-          avis = JSON.parse(ctlText);
-        } catch (e) {
-          throw new Error(ctl.stop_reason === "max_tokens" ? "réponse tronquée" : "réponse illisible");
-        }
-        checked = applyControl(failles, avis);
-        controle = { etat: "faite", model: ctl.model, usage: usageOf(ctl) };
-      } catch (e: any) {
-        const why = String(e?.message ?? e).slice(0, 200);
-        console.error(`Revue de ${name} : passe contradictoire impossible`, why);
-        checked = uncontrolled(failles, why);
-        controle = { etat: "échec", raison: why };
-      }
-    }
+    // Revue payée rangée tout de suite, contrôle « en cours » (aucun ticket possible) ; complétée après la passe contradictoire.
+    // Si la Function s'arrête entre-temps, l'app lit `jusqua` dépassé comme un contrôle échoué.
     const ref = await db.collection("reviews").add({
       ownerUid: uid, leekId, leekName: name, version, versionLabel, elo, fights: picked.length, withDetail: withDetail.length,
-      read: journals.map((j) => j.combat), verdict: out.verdict, failles: checked, issues: {}, controle,
+      read: journals.map((j) => j.combat), verdict: out.verdict, failles, issues: {},
+      controle: failles.length ? { etat: "en cours", jusqua: Timestamp.fromMillis(deadline) } : { etat: "sans faille" },
       fiche: "absente" in fiche ? `absente : ${fiche.absente}` : `lue${fiche.tronquee ? " (tronquée)" : ""}`,
       model: msg.model, usage: usageOf(msg), costItem: "revue-combats", createdAt: FieldValue.serverTimestamp(),
     });
+    if (!failles.length) return { id: ref.id };
+    let checked = failles;
+    let controle: Record<string, unknown>;
+    try {
+      if (left() - STORE_MARGIN_MS < MIN_CONTROL_MS) throw new Error("plus assez de temps après la revue");
+      const focus = focusOf(failles, read.map((j) => j.id));
+      let content = "";
+      for (const budget of CONTROL_BUDGETS) {
+        content = JSON.stringify({
+          version: versionLabel, ficheAvantDeJuger: fiche, ...(memoire ? { memoireDesVerdicts: memoire } : {}),
+          failles: failles.map((f: any, i: number) => ({ numero: i + 1, ...f })), verifications, journaux: journalsAt(budget, focus),
+        });
+        if (content.length <= MAX_INPUT) break;
+      }
+      if (content.length > MAX_INPUT) throw new Error(`données de ${content.length} caractères, au-delà de ${MAX_INPUT}`);
+      const ctl = await callClaude(uid, {
+        costItem: "revue-contradictoire", system: CONTROL_SYSTEM, content, format: CONTROL_FORMAT, effort: "high", maxTokens: 12000,
+        timeoutMs: left() - STORE_MARGIN_MS, maxRetries: 0,
+      });
+      const ctlText = ctl.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
+      let avis: unknown;
+      try {
+        avis = JSON.parse(ctlText);
+      } catch (e) {
+        throw new Error(ctl.stop_reason === "max_tokens" ? "réponse tronquée" : "réponse illisible");
+      }
+      checked = applyControl(failles, avis);
+      controle = { etat: "faite", model: ctl.model, usage: usageOf(ctl) };
+    } catch (e: any) {
+      const why = String(e?.message ?? e).slice(0, 200);
+      console.error(`Revue de ${name} : passe contradictoire impossible`, why);
+      checked = uncontrolled(failles, why);
+      controle = { etat: "échec", raison: why };
+    }
+    await ref.update({ failles: checked, controle }).catch((e: any) =>
+      console.error(`Revue ${ref.id} : passe contradictoire non rangée (contrôle resté « en cours »)`, e?.message ?? e));
     return { id: ref.id };
   });
 });
 
-/** Ouvre en issue, dans le dépôt d'IA de l'appelant, le ticket d'une faille d'une revue (J12). Une issue par faille. */
+/** Refus d'un ticket pour la faille `index` de la revue `d` : null si elle peut devenir un ticket (passe contradictoire). */
+function ticketRefusal(d: any, index: number): HttpsError | null {
+  const f = d.failles?.[index];
+  if (!f) return new HttpsError("not-found", "Faille inconnue.");
+  if (ticketAllowed(f)) return null;
+  // Seule une faille confirmée devient un ticket ; les autres restent des pistes à vérifier.
+  if (d.controle?.etat === "en cours") {
+    const until = d.controle?.jusqua?.toMillis?.() ?? 0;
+    return new HttpsError("failed-precondition", Date.now() < until
+      ? "Passe contradictoire en cours : attends son résultat."
+      : "Passe contradictoire interrompue (délai dépassé) : relance la revue pour ouvrir un ticket.");
+  }
+  return new HttpsError("failed-precondition", f.controle
+    ? "Faille non confirmée par la passe contradictoire : piste à vérifier, pas de ticket."
+    : "Revue antérieure à la passe contradictoire : relance la revue pour ouvrir un ticket.");
+}
+
+/**
+ * Titre et corps de l'issue d'une faille, tels qu'ils partent sur GitHub. Tout le texte vient de Claude (lui-même nourri de
+ * journaux, de la fiche et de commentaires de tiers) : rendu inoffensif et refusé s'il porte un bloc que le dépôt d'IA
+ * appliquerait sans relecture (`guardedIssue`, issueText.ts).
+ */
+export function reviewIssueText(r: any, f: any): { title: string; body: string } {
+  const faits = (f.faits ?? []).map((x: any) => `- ${x.texte} — _${x.nature}_, source : ${x.source}`).join("\n");
+  const body =
+    `| Couloir | Priorité | Taille | Modèle conseillé | Version revue |\n|---|---|---|---|---|\n` +
+    `| ${f.couloir} | ${f.priorite} | ${f.taille} | ${f.modele} | ${r.versionLabel} |\n\n` +
+    `**Points perdus :** ${f.pointsPerdus}\n\n**Alternative (par le score) :** ${f.alternative}\n\n` +
+    `**Passe contradictoire :** ${f.controle?.verdict} — ${f.controle?.motif}${f.controle?.ligne ? ` (${f.controle.ligne})` : ""}\n\n` +
+    `## Faits relevés par la revue\n\n${faits}\n\n` +
+    `${f.ticket}\n\n## Verdict de la version\n\n${r.verdict}\n\nElo : ${r.elo?.observed} observées pour ${r.elo?.expected} attendues ` +
+    `sur ${r.elo?.n} combats (hasard : ${r.elo?.chance}).`;
+  return guardedIssue(`${r.leekName} — ${f.titre}`,
+    "> Texte écrit par Claude à partir des combats et des journaux : à relire avant d'agir.\n\n" + body,
+    `\n\n---\n_Revue des combats par Kass'leek HQ (Claude), ticket ouvert par l'éleveur dans l'app (J12)._`);
+}
+
+/**
+ * Ouvre en issue, dans le dépôt d'IA de l'appelant, le ticket d'une faille d'une revue (J12). Une issue par faille.
+ * `preview: true` : renvoie seulement `{title, body}` tels qu'ils partiraient (dialogue de confirmation de l'app), sans rien ouvrir.
+ */
 export const reviewIssue = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
   const id = String(req.data?.reviewId ?? "");
@@ -458,48 +530,37 @@ export const reviewIssue = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   if (!/^[A-Za-z0-9]{10,40}$/.test(id) || !Number.isInteger(index)) throw new HttpsError("invalid-argument", "Ticket invalide.");
   const db = getFirestore();
   const ref = db.doc(`reviews/${id}`);
+  if (req.data?.preview === true) {
+    const d = (await ref.get()).data();
+    if (!d || d.ownerUid !== uid) throw new HttpsError("not-found", "Revue inconnue.");
+    const refusal = ticketRefusal(d, index);
+    if (refusal) throw refusal;
+    return reviewIssueText(d, d.failles[index]);
+  }
   const repo = await requireRepo(uid, req.auth?.token.admin === true);
   // Réservation en transaction : deux clics simultanés n'ouvrent pas deux issues.
   const r = await db.runTransaction(async (t) => {
     const d = (await t.get(ref)).data();
     if (!d || d.ownerUid !== uid) throw new HttpsError("not-found", "Revue inconnue.");
-    if (!d.failles?.[index]) throw new HttpsError("not-found", "Faille inconnue.");
-    // Passe contradictoire : seule une faille confirmée devient un ticket ; les autres restent des pistes à vérifier.
-    if (!ticketAllowed(d.failles[index])) {
-      throw new HttpsError("failed-precondition", d.failles[index].controle
-        ? "Faille non confirmée par la passe contradictoire : piste à vérifier, pas de ticket."
-        : "Revue antérieure à la passe contradictoire : relance la revue pour ouvrir un ticket.");
-    }
+    const refusal = ticketRefusal(d, index);
+    if (refusal) throw refusal;
     if (d.issues?.[index]) throw new HttpsError("already-exists", d.issues[index] === "en cours" ? "Ticket en cours d'ouverture." : `Ticket déjà ouvert : ${d.issues[index]}`);
     t.update(ref, { [`issues.${index}`]: "en cours" });
     return d;
   });
   const f = r.failles[index];
+  let text: { title: string; body: string };
   try {
+    // Texte vérifié avant de compter le ticket du jour ; refus : la faille redevient libre.
+    text = reviewIssueText(r, f);
     await countIssue(uid);
   } catch (e) {
     await ref.update({ [`issues.${index}`]: FieldValue.delete() });
     throw e;
   }
-  const faits = (f.faits ?? []).map((x: any) => `- ${x.texte} — _${x.nature}_, source : ${x.source}`).join("\n");
-  const body =
-    `| Couloir | Priorité | Taille | Modèle conseillé | Version revue |\n|---|---|---|---|---|\n` +
-    `| ${f.couloir} | ${f.priorite} | ${f.taille} | ${f.modele} | ${r.versionLabel} |\n\n` +
-    `**Points perdus :** ${f.pointsPerdus}\n\n**Alternative (par le score) :** ${f.alternative}\n\n` +
-    `**Passe contradictoire :** ${f.controle.verdict} — ${f.controle.motif}${f.controle.ligne ? ` (${f.controle.ligne})` : ""}\n\n` +
-    `## Faits relevés par la revue\n\n${faits}\n\n` +
-    `${f.ticket}\n\n## Verdict de la version\n\n${r.verdict}\n\nElo : ${r.elo?.observed} observées pour ${r.elo?.expected} attendues ` +
-    `sur ${r.elo?.n} combats (hasard : ${r.elo?.chance}).`;
   let issue: { html_url: string; number: number };
   try {
-    issue = await gh<{ html_url: string; number: number }>(repo, "/issues", {
-      method: "POST",
-      body: JSON.stringify({
-        title: quiet(`${r.leekName} — ${f.titre}`).slice(0, 200),
-        body: "> Texte écrit par Claude à partir des combats et des journaux : à relire avant d'agir.\n\n" + quiet(body) +
-          `\n\n---\n_Revue des combats par Kass'leek HQ (Claude), ticket ouvert par l'éleveur dans l'app (J12)._`,
-      }),
-    });
+    issue = await gh<{ html_url: string; number: number }>(repo, "/issues", { method: "POST", body: JSON.stringify(text) });
   } catch (e) {
     // GitHub a répondu par une erreur : pas d'issue, la faille redevient libre. Erreur réseau : l'issue a pu être créée,
     // la réservation reste (à vérifier sur GitHub) pour éviter un doublon.
@@ -508,7 +569,7 @@ export const reviewIssue = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   }
   await ref.update({ [`issues.${index}`]: issue.html_url });
   await db.collection("aiRequests").add({
-    ownerUid: uid, leekId: r.leekId, kind: `revue-${f.couloir}`, title: `${r.leekName} — ${f.titre}`.slice(0, 200), repo: repo.name,
+    ownerUid: uid, leekId: r.leekId, kind: `revue-${f.couloir}`, title: text.title, repo: repo.name,
     issueUrl: issue.html_url, issueNumber: issue.number, createdAt: FieldValue.serverTimestamp(), status: "attente",
   });
   return { url: issue.html_url, number: issue.number };

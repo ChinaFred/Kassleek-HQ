@@ -114,6 +114,11 @@ export async function callClaude(
     format?: Record<string, unknown>; effort?: "low" | "medium" | "high"; maxTokens?: number;
     /** Durée du cache du bloc `context` : 5 min par défaut, 1 h pour un fil où les questions s'espacent (écriture plus chère). */
     cacheTtl?: "5m" | "1h";
+    /**
+     * Délai de l'appel (ms) et relances, pour un appelant qui doit finir avant le délai de sa Function. Absents : réglages du
+     * client par défaut (10 min, 2 relances), inchangés pour les autres appelants.
+     */
+    timeoutMs?: number; maxRetries?: number;
   },
 ): Promise<Anthropic.Beta.BetaMessage> {
   if (!COST_ITEMS.includes(p.costItem)) throw new HttpsError("internal", `Poste de coût inconnu : ${p.costItem}`);
@@ -147,9 +152,13 @@ export async function callClaude(
         }]
         : p.system,
       messages,
+    }, {
+      ...(p.timeoutMs !== undefined ? { timeout: Math.max(1000, Math.floor(p.timeoutMs)) } : {}),
+      ...(p.maxRetries !== undefined ? { maxRetries: p.maxRetries } : {}),
     });
   } catch (e: any) {
     console.error("Appel Claude échoué", e?.status, e?.error?.type);
+    if (p.timeoutMs !== undefined && e instanceof Anthropic.APIConnectionTimeoutError) throw new HttpsError("deadline-exceeded", "API Claude trop lente : délai dépassé.");
     if (e instanceof Anthropic.AuthenticationError) throw new HttpsError("failed-precondition", "Ta clé Claude est refusée : remplace-la (menu ⋮ › Ma clé API Claude).");
     if (e instanceof Anthropic.RateLimitError) throw new HttpsError("resource-exhausted", "API Claude saturée : réessaie plus tard.");
     throw new HttpsError("unavailable", `API Claude indisponible (${e?.status ?? "réseau"}).`);

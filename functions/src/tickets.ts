@@ -3,6 +3,7 @@ import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { requireMember } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { gh, requireRepo, LEEKWARS_GITHUB_TOKEN } from "./github";
+import { AUTOMATIC_BLOCK_REFUSAL, automaticBlockIn, safeIssueText } from "./issueText";
 
 /**
  * Suivi des tickets ouverts depuis HQ (`aiRequests`) dans le dépôt d'IA de l'éleveur.
@@ -24,7 +25,7 @@ const MAX_TEXT = 6000;
 const REFUSAL = "Refusé par l'éleveur dans Kass'leek HQ";
 const VALIDATION = "Traitement validé par l'éleveur dans Kass'leek HQ";
 
-/** Bloc ```kassleek lu par le workflow « Ticket automatique » (JSON sur une ligne, jamais passé par `quiet`). */
+/** Bloc ```kassleek lu par le workflow « Ticket automatique » (JSON sur une ligne, jamais passé par `safeIssueText`). */
 export function kassleekBlock(change: Record<string, unknown>): string {
   return "\n## Changement automatique\n\nAppliqué, testé et déployé par le workflow « Ticket automatique » du dépôt d'IA.\n\n" +
     "```kassleek\n" + JSON.stringify(change) + "\n```\n";
@@ -137,8 +138,10 @@ export const decideTicket = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
     await gh(repo, `/issues/${n}/labels`, { method: "POST", body: JSON.stringify({ labels: [VALIDATED] }) });
     await ref.update({ status: "valide", decision: { action, proposalUrl: url, at: FieldValue.serverTimestamp() } });
   } else {
-    // Les @ sont neutralisés : la raison est écrite dans l'app et ne doit notifier personne.
-    const reason = String(req.data?.reason ?? "").trim().slice(0, 1000).replace(/@/g, "@​");
+    // Raison écrite dans l'app : rendue inoffensive (aucune notification, balise ni renvoi croisé, issueText.ts). Un commentaire
+    // n'est jamais lu comme ticket automatique (le workflow ne lit que le corps du ticket), la garde est la même par prudence.
+    const reason = safeIssueText(String(req.data?.reason ?? "").trim().slice(0, 1000));
+    if (automaticBlockIn(reason)) throw new HttpsError("invalid-argument", AUTOMATIC_BLOCK_REFUSAL);
     await gh(repo, `/issues/${n}/comments`, {
       method: "POST", body: JSON.stringify({ body: `${REFUSAL}.${reason ? `\n\n${reason}` : ""}` }),
     });

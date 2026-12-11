@@ -61,8 +61,10 @@ Actions et recopier ses mots de passe dans GitHub. HQ détient déjà ces mots d
   versions add TICKET_DEPLOY_TOKEN --data-file=-`), redéployer les Functions de HQ (le secret est lu au déploiement), puis
   mettre la même valeur dans le secret GitHub `HQ_TICKET_DEPLOY_TOKEN` du dépôt d'IA et désactiver l'ancienne version. Entre
   les deux, un ticket reçoit 401 : il reste appliqué sur la branche, à déployer depuis HQ.
-- **Affectation** : choix manuel de l'IA d'un poireau dans sa fiche, indépendant du déploiement (service à vérifier
-  dans la documentation de l'API).
+- **Affectation** : choix manuel de l'IA d'un poireau dans sa fiche (« Agir › IA jouée »), indépendant du déploiement.
+  `leekAiChoices` lit l'arbre du compte (`ai/get-farmer-tree`, `leek_ais`) ; `setLeekAi` vérifie que le chemin est dans cet
+  arbre, refuse pendant un déploiement du compte, puis appelle `POST leek/set-ai {leek_id, ai_path}` (service relevé dans
+  `service/get-all` le 2026-12-11). Plafonds : 200 lectures et 50 changements par jour et par éleveur.
 
 ## Étapes
 

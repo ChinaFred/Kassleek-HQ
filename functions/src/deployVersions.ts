@@ -165,13 +165,18 @@ const lineOf = (message: unknown, label: RegExp) =>
 export const titleOf = (p: Publication) => String(lineOf(p.message, /^Version[ \t]*:(.*)$/) ?? p.subject ?? "").slice(0, 300);
 const strategyOf = (p: Publication) => lineOf(p.message, /^Strat[eé]gie[ \t]*:(.*)$/)?.slice(0, 1000) ?? null;
 const numberOf = (p: Publication | undefined | null) => (p && Number.isInteger(p.number) ? (p.number as number) : null);
+/** Build d'une publication (46.1 → 1), 0 sans. */
+export const buildOf = (p: Publication | undefined | null): number => {
+  const b = (p as any)?.build;
+  return Number.isSafeInteger(b) && b > 0 && b <= 100_000 ? b : 0;
+};
 
 /** Vue d'une publication pour l'app : numéro, commit, titre, date, origine, auteur et liens. `repo` : dépôt d'IA (lien du run). */
 export function pubView(p: Publication, repo: string) {
   const runId = typeof p.run_id === "number" || typeof p.run_id === "string" ? String(p.run_id) : "";
   const tag = typeof p.tag === "string" && /^[\w.-]{1,100}$/.test(p.tag) ? p.tag : null;
   return {
-    numero: numberOf(p), commit: p.commit, sha7: p.commit.slice(0, 7), titre: titleOf(p), publishedAt: p.published_at,
+    numero: numberOf(p), build: buildOf(p), commit: p.commit, sha7: p.commit.slice(0, 7), titre: titleOf(p), publishedAt: p.published_at,
     origin: originOf(p), actor: typeof p.actor === "string" ? p.actor.slice(0, 100) : null,
     ...(tag ? { tag } : {}),
     ...(typeof p.deploymentId === "string" ? { deploymentId: p.deploymentId } : {}),
@@ -182,7 +187,7 @@ export function pubView(p: Publication, repo: string) {
 }
 
 /** Déploiement par HQ résumé : id, date (ms), numéro, et état de chaque compte. */
-export type DeploySummary = { id: string; createdAt: number; numero: number | null; comptes: Record<string, { etat?: string; erreur?: string | null }> };
+export type DeploySummary = { id: string; createdAt: number; numero: number | null; build?: number; comptes: Record<string, { etat?: string; erreur?: string | null }> };
 
 /**
  * Ce qui est en ligne sur chaque compte : sa publication la plus récente (toutes origines), et l'état du dernier déploiement
@@ -196,7 +201,7 @@ export function accountsOnline(accounts: Account[], pubs: Publication[], deploym
     const dep = deps.find((d) => d.comptes?.[String(a.farmerId)]);
     const c = dep?.comptes[String(a.farmerId)];
     const deploiementHq = dep && c && c.etat !== "ok"
-      ? { id: dep.id, numero: dep.numero, etat: String(c.etat ?? "?"), erreur: typeof c.erreur === "string" ? c.erreur : null, createdAt: dep.createdAt }
+      ? { id: dep.id, numero: dep.numero, build: dep.build ?? 0, etat: String(c.etat ?? "?"), erreur: typeof c.erreur === "string" ? c.erreur : null, createdAt: dep.createdAt }
       : null;
     const base = p
       ? pubView(p, repo)
@@ -286,20 +291,27 @@ export function parseVersion(raw: unknown): number | null {
  */
 export function versionsList(pubs: Publication[], accounts: Account[]) {
   const online = latestByAccount(accounts, pubs);
-  const groups = new Map<number, Publication[]>();
+  // Une ligne par numéro et build (46, 46.1…), de la plus récente à la plus ancienne.
+  const groups = new Map<string, { numero: number; build: number; list: Publication[] }>();
   for (const p of pubs) {
     const n = numberOf(p);
     if (n === null || typeof p.commit !== "string" || !Number.isFinite(p.published_at)) continue;
-    groups.set(n, [...(groups.get(n) ?? []), p]);
+    const key = `${n}.${buildOf(p)}`;
+    const g = groups.get(key) ?? { numero: n, build: buildOf(p), list: [] };
+    g.list.push(p);
+    groups.set(key, g);
   }
-  return [...groups.entries()].sort(([a], [b]) => b - a).map(([numero, list]) => {
+  return [...groups.values()].sort((a, b) => b.numero - a.numero || b.build - a.build).map(({ numero, build, list }) => {
     const sorted = [...list].sort((a, b) => a.published_at - b.published_at);
     const last = sorted[sorted.length - 1];
     return {
-      numero, commit: last.commit, sha7: last.commit.slice(0, 7), titre: titleOf(last), strategie: strategyOf(last),
+      numero, build, commit: last.commit, sha7: last.commit.slice(0, 7), titre: titleOf(last), strategie: strategyOf(last),
       firstPublishedAt: sorted[0].published_at, lastPublishedAt: last.published_at,
       origins: [...new Set(sorted.map(originOf))],
-      comptesEnLigne: accounts.filter((a) => numberOf(online.get(a.farmerId)) === numero).map((a) => a.farmerId),
+      comptesEnLigne: accounts.filter((a) => {
+        const p = online.get(a.farmerId);
+        return numberOf(p) === numero && buildOf(p) === build;
+      }).map((a) => a.farmerId),
     };
   });
 }
@@ -443,6 +455,10 @@ export async function deploymentsOf(uid: string): Promise<DeploySummary[]> {
   return snap.docs.map((d) => {
     const comptes: DeploySummary["comptes"] = {};
     for (const [k, c] of Object.entries((d.get("comptes") ?? {}) as Record<string, any>)) comptes[k] = { etat: c?.etat, erreur: c?.erreur ?? null };
-    return { id: d.id, createdAt: d.get("createdAt")?.toMillis?.() ?? 0, numero: Number.isInteger(d.get("numero")) ? d.get("numero") : null, comptes };
+    const b = d.get("build");
+    return {
+      id: d.id, createdAt: d.get("createdAt")?.toMillis?.() ?? 0, numero: Number.isInteger(d.get("numero")) ? d.get("numero") : null,
+      build: Number.isSafeInteger(b) && b > 0 ? b : 0, comptes,
+    };
   });
 }

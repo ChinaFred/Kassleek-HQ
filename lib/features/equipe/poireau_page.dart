@@ -18,6 +18,7 @@ import '../combats/test_sheet.dart';
 import '../combats/versions_page.dart';
 import '../optimisation/recommandations_poireau.dart';
 import 'caracteristiques.dart';
+import 'ia_jouee.dart';
 import 'item_detail.dart';
 import 'reglages_ia.dart';
 import '../reglages/menu_compte.dart';
@@ -634,6 +635,16 @@ class _Agir extends StatelessWidget {
           subtitle: ResumeIa(leekId: leek['id'] as int),
           trailing: const Icon(Icons.chevron_right),
           onTap: () => _ouvrir(context, IaPoireauPage(leek: leek)),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.memory),
+          title: const Text('IA jouée'),
+          subtitle: const Text(
+            'Choisir l\'IA que le poireau joue sur Leek Wars',
+          ),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => ouvrirIaJouee(context, leek),
         ),
         const Divider(height: 1),
         ListTile(

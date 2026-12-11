@@ -16,7 +16,8 @@ git -C "$WORK" checkout -q FETCH_HEAD
 cp -R "$ROOT/overlay/." "$WORK/"
 cd "$WORK"
 npm ci --ignore-scripts --no-audit --no-fund
-npx vite build --config vite.lecteur.config.ts
+# Le build du client dépasse le tas par défaut de Node sur un runner GitHub (manque de mémoire constaté le 11 décembre 2026).
+NODE_OPTIONS="--max-old-space-size=6144" npx vite build --config vite.lecteur.config.ts
 curl -fsS --max-time 60 https://leekwars.com/api/data/get-all -o dist-lecteur/gamedata.json
 node -e 'const d=JSON.parse(require("fs").readFileSync("dist-lecteur/gamedata.json","utf8")); const g=d.data||d; if(!g.chips||!g.weapons) process.exit(1)'
 # Polices du client officiel (licences libres, fournies dans son dépôt), demandées en /fonts/… par la feuille de style.

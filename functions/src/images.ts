@@ -65,11 +65,13 @@ const ASSET_PATH = /^\/(image|sound)\/((?:[A-Za-z0-9_][A-Za-z0-9_-]{0,63}\/){0,4
 const AVATAR_PATH = /^\/avatar\/([1-9][0-9]{0,9})\.png$/;
 
 /**
- * Suffixes de version que le client officiel ajoute aux images (commit épinglé) : `?0` à toute texture du jeu
- * (`Texture`, `player/game/texture.ts`), `?2` aux chapeaux et drapeaux, donc `?2?0` pour un chapeau, et `?<avatar_changed>`
- * aux avatars. Un à trois nombres de 12 chiffres au plus, rien d'autre.
+ * Chaîne de requête d'une URL du relais. Le client officiel en ajoute à ses images (commit épinglé) : `?0` à toute texture
+ * du jeu (`Texture`, `player/game/texture.ts`), `?2` aux chapeaux et drapeaux, donc `?2?0` pour un chapeau, et
+ * `?<avatar_changed>` aux avatars. Hosting ne la transmet pas telle quelle à la fonction (constaté en ligne le 11 décembre
+ * 2026 : une règle limitée à ces formes exactes ne reconnaissait aucune requête réelle) : sa forme n'est donc pas contrôlée,
+ * seulement sa longueur. Elle n'est jamais relayée à Leek Wars.
  */
-const VERSION_QUERY = /^(?:\?[0-9]{1,12}){1,3}$/;
+const MAX_QUERY = 200;
 
 /** Chemin de Leek Wars et extension pour un chemin demandé au relais, ou null s'il est refusé. */
 export function assetPath(path: string): { upstream: string; ext: string } | null {
@@ -84,15 +86,15 @@ export function assetPath(path: string): { upstream: string; ext: string } | nul
 }
 
 /**
- * Chemin vers lequel rediriger une URL faite d'un chemin accepté et d'un suffixe de version (`VERSION_QUERY`), ou null.
- * La redirection ne fait aucun appel à Leek Wars et se garde en cache : faire varier le suffixe ne contourne pas le cache
- * du fichier, qui n'existe que sous son chemin nu.
+ * Chemin vers lequel rediriger une URL faite d'un chemin accepté et d'une chaîne de requête (`MAX_QUERY`), ou null.
+ * La redirection ne fait aucun appel à Leek Wars et se garde en cache : faire varier la chaîne de requête ne contourne pas
+ * le cache du fichier, qui n'existe que sous son chemin nu. La cible est toujours le chemin validé, relatif, même origine.
  */
 export function assetRedirect(url: string): string | null {
   const q = url.indexOf("?");
-  if (q < 0) return null;
+  if (q < 0 || url.length - q > MAX_QUERY) return null;
   const path = url.slice(0, q);
-  return VERSION_QUERY.test(url.slice(q)) && assetPath(path) ? path : null;
+  return assetPath(path) ? path : null;
 }
 
 /**
@@ -126,7 +128,7 @@ export const lwAsset = onRequest(
   async (req, res) => {
     res.set("X-Content-Type-Options", "nosniff");
     // URL complète (`originalUrl`, chaîne de requête comprise) : `req.path` l'aurait ôtée. Suffixe de version du client :
-    // redirection permanente vers le chemin nu, gardée en cache, sans appel à Leek Wars. Toute autre chaîne : 404.
+    // redirection permanente vers le chemin nu, gardée en cache, sans appel à Leek Wars, quelle que soit la chaîne de requête.
     const to = req.method === "GET" ? assetRedirect(req.originalUrl) : null;
     if (to) {
       res.set("Cache-Control", "public, max-age=604800, s-maxage=2592000").redirect(301, to);

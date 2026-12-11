@@ -38,16 +38,13 @@ test("relais du lecteur : suffixes de version du client redirigés vers le chemi
   ]) {
     assert.strictEqual(assetRedirect(url), to, url);
   }
+  // Toute chaîne de requête sur un chemin accepté est redirigée (Hosting ne la transmet pas telle quelle) : jamais relayée.
+  for (const url of ["/image/map/desert.png?", "/image/map/desert.png?0=", "/image/map/desert.png?v=1", "/image/map/desert.png?2%3F0="]) {
+    assert.strictEqual(assetRedirect(url), "/image/map/desert.png", url);
+  }
   for (const url of [
-    "/image/map/desert.png", // pas de suffixe : relayé, pas redirigé
-    "/image/map/desert.png?",
-    "/image/map/desert.png??",
-    "/image/map/desert.png?v=1",
-    "/image/map/desert.png?0&x=1",
-    "/image/map/desert.png?0#x",
-    "/image/map/desert.png?0?0?0?0",
-    "/image/map/desert.png?" + "1".repeat(13),
-    "/image/map/desert.png?redirect=https://evil.com",
+    "/image/map/desert.png", // pas de chaîne de requête : relayé, pas redirigé
+    "/image/map/desert.png?" + "1".repeat(250), // trop longue
     "/image/x.html?0", // chemin refusé : pas de redirection
     "/image/../api/x.png?0",
     "/avatar/123.svg?1",
@@ -152,18 +149,19 @@ test("relais du lecteur : suffixe de version redirigé (301 en cache), autre cha
     return r;
   };
   try {
+    // Chemin refusé, avec ou sans chaîne de requête : 404, jamais de redirection ni d'appel.
     for (const url of [
-      "/image/weapon/b_laser.png?v=1",
-      "/sound/move.mp3?",
-      "/image/x.png?redirect=https://evil.com",
-      "/avatar/12.png?redirect=https://evil.com",
-      "/image/x.png?0&y",
+      "/image/weapon/b_laser.html?v=1",
+      "/sound/move.png?",
+      "/image/../x.png?redirect=https://evil.com",
+      "/avatar/12.svg?redirect=https://evil.com",
+      "/image/x.png?" + "1".repeat(250),
     ]) {
       const r = await call(url);
       assert.strictEqual(r.status, 404, url);
       assert.strictEqual(r.headers["cache-control"], "no-store", url);
     }
-    for (const [url, to] of [["/image/map/desert.png?0", "/image/map/desert.png"], ["/image/hat/x.png?2?0", "/image/hat/x.png"], ["/avatar/12.png?99", "/avatar/12.png"]]) {
+    for (const [url, to] of [["/image/map/desert.png?0", "/image/map/desert.png"], ["/image/hat/x.png?2?0", "/image/hat/x.png"], ["/avatar/12.png?99", "/avatar/12.png"], ["/image/x.png?redirect=https://evil.com", "/image/x.png"], ["/image/map/desert.png?0=", "/image/map/desert.png"]]) {
       const r = await call(url);
       assert.strictEqual(r.status, 301, url);
       assert.strictEqual(r.location, to, url);

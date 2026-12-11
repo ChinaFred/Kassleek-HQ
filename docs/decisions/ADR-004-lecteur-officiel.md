@@ -39,7 +39,7 @@ Suffixes de version : le client ajoute une chaîne de requête à ses images, `?
 toutes ces URL : grille vide, ni décor, ni poireau, ni icône (relevé en ligne le 11 décembre, 65 images en 404 ; reproduit en
 local avec l'ancien relais). Depuis le 11 décembre, un chemin accepté suivi d'un à trois nombres (`?N`, 12 chiffres au plus
 chacun) reçoit une redirection permanente (301, gardée une semaine par le navigateur et un mois par le CDN) vers le même
-chemin sans chaîne de requête, sans aucun appel à Leek Wars ; toute autre chaîne de requête reste un 404 `no-store`. Faire
+chemin sans chaîne de requête, sans aucun appel à Leek Wars ; toute chaîne de requête d'au plus 200 caractères est redirigée de même, car Hosting ne la transmet pas telle quelle à la fonction (une règle limitée aux formes exactes du client ne reconnaissait aucune requête réelle, constaté en ligne le 11 décembre 2026) ; un chemin refusé reste un 404 `no-store`. Faire
 varier le suffixe ne contourne donc pas le cache : le fichier n'est relayé et gardé que sous son chemin nu. La redirection
 reste sur la même origine : les textures, chargées en `crossOrigin = "anonymous"`, se dessinent dans le canvas.
 

@@ -100,7 +100,8 @@ jobs:
           gcloud auth configure-docker "$REGION-docker.pkg.dev" --quiet >/dev/null 2>&1 || fail "Connexion de Docker à Artifact Registry impossible."
           docker tag "moteur:$GITHUB_SHA" "$image:$GITHUB_SHA"
           docker push -q "$image:$GITHUB_SHA" >/dev/null 2>"$RUNNER_TEMP/push.log" || fail "Envoi de l'image refusé : $(tail -1 "$RUNNER_TEMP/push.log")"
-          ref=$(docker image inspect "$image:$GITHUB_SHA" --format '{{index .RepoDigests 0}}')
+          # Empreinte de l'image dans Artifact Registry : l'image locale peut porter d'autres empreintes (miroir du runner).
+          ref=$(docker image inspect "$image:$GITHUB_SHA" --format '{{range .RepoDigests}}{{println .}}{{end}}' | grep -F -m1 "$image@" || true)
           [ -n "$ref" ] || fail "Empreinte de l'image poussée introuvable."
           # Job : 4 tâches en parallèle, 2 vCPU et 4 Gio chacune, 60 min au plus, aucun nouvel essai ; compte de service sans
           # aucun rôle, aucune variable ni secret (l'entrée arrive par une adresse signée, posée à chaque exécution).

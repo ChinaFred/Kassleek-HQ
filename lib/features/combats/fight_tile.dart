@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import '../../core/icones.dart';
 import '../../core/versions.dart';
 
@@ -380,4 +382,26 @@ class FicheCombattant extends StatelessWidget {
 int? talentTotal(List<Map> camp) {
   if (camp.isEmpty || camp.any((x) => x['talent'] is! num)) return null;
   return camp.fold<int>(0, (n, x) => n + (x['talent'] as num).toInt());
+}
+
+/// Espérance de victoire (score attendu, formule Elo sur 400 points : victoire 1, nul ½) du camp analysé, selon la règle du
+/// serveur (`talentsOf`, `functions/src/fightSet.ts`) : combat fermier, talents des fermiers ; sinon talent moyen de chaque
+/// camp. `adversaire` : vue du camp adverse. Null si un talent manque.
+double? esperanceVictoire(Map f, {bool adversaire = false}) {
+  double? moyenne(Object? camp) {
+    final l = ((camp as List?) ?? const []).whereType<Map>().toList();
+    if (l.isEmpty || l.any((x) => x['talent'] is! num)) return null;
+    return l.fold<double>(0, (n, x) => n + (x['talent'] as num)) / l.length;
+  }
+
+  final fermier = f['type'] == 1;
+  final nous = fermier
+      ? (f['usFarmerTalent'] as num?)?.toDouble()
+      : moyenne(f['us']);
+  final eux = fermier
+      ? (f['themFarmerTalent'] as num?)?.toDouble()
+      : moyenne(f['them']);
+  if (nous == null || eux == null) return null;
+  final (a, b) = adversaire ? (eux, nous) : (nous, eux);
+  return 1 / (1 + math.pow(10, (b - a) / 400));
 }

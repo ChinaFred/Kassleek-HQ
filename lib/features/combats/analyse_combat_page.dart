@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/etats.dart';
 import '../../core/items.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../../core/versions.dart';
@@ -397,6 +398,7 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
   /// Vu de l'adversaire (combat de test), l'autre camp est le nôtre.
   Widget _adversaires(BuildContext context) {
     final theme = Theme.of(context);
+    final lw = LwColors.of(context);
     final camp = ((widget.f[widget.adversaire ? 'us' : 'them'] as List?) ?? [])
         .whereType<Map>()
         .toList();
@@ -428,6 +430,17 @@ class _AnalyseCombatPageState extends State<AnalyseCombatPage> {
                   style: theme.textTheme.titleMedium,
                 ),
               ),
+              if (esperanceVictoire(widget.f, adversaire: widget.adversaire)
+                  case final e?)
+                Tooltip(
+                  message:
+                      'Score attendu d\'après les talents avant le combat (formule Elo) : '
+                      'victoire 1, nul ½. Talent moyen de chaque camp, ou talent des fermiers en combat fermier.',
+                  child: Pastille(
+                    'espérance de victoire ${(e * 100).round()} %',
+                    color: e >= 0.5 ? lw.winText : lw.lossText,
+                  ),
+                ),
             ],
           ),
           const SizedBox(height: 4),

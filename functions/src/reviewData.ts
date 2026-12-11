@@ -69,7 +69,7 @@ export function ranges(nums: number[]): string {
  * `focus`, 3 derniers tours (autour de la mort), 3 tours suivis des plus fortes pertes, tours à 0 PT, tours au plan écarté
  * mortel, puis les autres du dernier au premier, tant que le tout tient en `budget` caractères. Si les lignes `BASE` dépassent
  * la moitié du budget, les tours les moins prioritaires sont omis. Chaque ligne commence par son tour (`T12`, `T12 bulbes` :
- * tours des bulbes, cases que les alliés retirent au chef (`allies block`, `route`, fiche 328 du dépôt d'IA).de la manche précédente) et est coupée à `widthOf`. La troncature est annoncée (`troncature`). Compte
+ * tours des bulbes de la manche précédente) et est coupée à `widthOf`. La troncature est annoncée (`troncature`). Compte
  * aussi, selon `classifyCut`, les recherches écourtées (l'IA tient son budget : normal) et les coupures du jeu vues par le
  * journal (rechargement du module ; une par entité et par tour, les actions AI_ERROR ne sont pas lues ici).
  */

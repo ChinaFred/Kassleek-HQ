@@ -28,6 +28,7 @@ class FightTile extends StatelessWidget {
     final lw = LwColors.of(context);
     final done = f['status'] == 'done';
     final analyse = done && combatAnalyse(f);
+    final coupures = done ? coupuresCombat(f) : null;
     final style = lw.result(f['result']);
     final (icon, label) = done
         ? resultLabel(f['result'])
@@ -67,21 +68,32 @@ class FightTile extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Row(
+                      // Wrap : sur un écran étroit, les pastilles passent à la ligne au lieu de déborder.
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(
-                            child: Text(
-                              label,
-                              style: TextStyle(
-                                color: textColor,
-                                fontWeight: FontWeight.bold,
-                              ),
+                          Text(
+                            label,
+                            style: TextStyle(
+                              color: textColor,
+                              fontWeight: FontWeight.bold,
                             ),
                           ),
-                          if (analyse) ...[
-                            const SizedBox(width: 8),
+                          if (f['test'] == true) const Pastille('Test'),
+                          if (analyse)
                             Pastille('Analysé', color: scheme.primary),
-                          ],
+                          if (coupures != null)
+                            Pastille(
+                              '${coupures.jeu} coupure${coupures.jeu > 1 ? 's' : ''}',
+                              color: coupures.jeu > 0 ? scheme.error : null,
+                            ),
+                          if (coupures != null && coupures.ecourtees > 0)
+                            Pastille(
+                              '${coupures.ecourtees} recherche${coupures.ecourtees > 1 ? 's' : ''} '
+                              'écourtée${coupures.ecourtees > 1 ? 's' : ''}',
+                            ),
                         ],
                       ),
                       if (done)
@@ -139,6 +151,19 @@ void ouvrirAnalyseCombat(BuildContext context, Map f) =>
         ),
       ),
     );
+
+/// Coupures d'un combat, lues dans son rapport : coupures du jeu (`gameCuts`, un tour perdu chacune, en rouge) et
+/// recherches écourtées (`searchCuts`, l'IA tient son budget, normal). Null sans rapport qui distingue les deux (combat
+/// non analysé, ou rapport d'avant la distinction).
+({int jeu, int ecourtees})? coupuresCombat(Map f) {
+  final r = f['fightReport'];
+  if (r is! Map || r['gameCuts'] is! List) return null;
+  final ecourtees = ((r['searchCuts'] as List?) ?? const []).fold<int>(
+    0,
+    (n, e) => n + (((e is Map ? e['count'] : null) as num?)?.toInt() ?? 1),
+  );
+  return (jeu: (r['gameCuts'] as List).length, ecourtees: ecourtees);
+}
 
 /// Le lecteur sait lire ce combat : terminé et identifié (`fightForPlayer` lit aussi les combats de test, `test: true`).
 bool lecteurPossible(Map f) => f['status'] == 'done' && f['id'] != null;

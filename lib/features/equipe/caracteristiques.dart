@@ -54,6 +54,27 @@ int _base(String stat, int level) => switch (stat) {
   return (cost, gain);
 }
 
+/// Capital dépensé pour ajouter `added` points à `stat` depuis la création, achat par achat au prix des paliers.
+int capitalDepense(String stat, int added) {
+  if (!_costs.containsKey(stat) || added <= 0) return 0;
+  final (cost, _) = capitalPrice(stat, 0, added);
+  return cost;
+}
+
+/// Capital investi depuis la création, toutes caractéristiques (`baseStats` : niveau + capital), ou null sans
+/// `baseStats`. Vérifié sur l'API réelle : investi + libre = 50 + 5 par niveau gagné.
+int? capitalInvesti(Map<String, dynamic> leek) {
+  final base = leek['baseStats'];
+  if (base is! Map) return null;
+  final level = (leek['level'] as num?)?.toInt() ?? 1;
+  var total = 0;
+  for (final s in _costs.keys) {
+    final v = (base[s] as num?)?.toInt();
+    if (v != null) total += capitalDepense(s, v - _base(s, level));
+  }
+  return total;
+}
+
 /// Met en attente les gains conseillés `gains` (gain par caractéristique) dans `bonus`/`spent`, au prix des
 /// paliers (`capitalPrice`, à partir des points déjà ajoutés `added`) et dans la limite de `capital`. Rend les
 /// caractéristiques non préparées : inconnues, gain invalide, capital insuffisant, ou palier qui donne un autre gain.
@@ -360,6 +381,15 @@ class _CaracteristiquesState extends State<Caracteristiques> {
             ],
           ),
         ),
+        if (capitalInvesti(widget.leek) case final investi?)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Capital investi depuis la création : $investi'
+              '${_capital > 0 ? ' · $_capital à répartir' : ''}',
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
         if (_capital > 0 && widget.leek['baseStats'] is! Map)
           Padding(
             padding: const EdgeInsets.only(top: 6),

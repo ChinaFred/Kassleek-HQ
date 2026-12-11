@@ -977,7 +977,16 @@ class _Case extends StatelessWidget {
   }
 }
 
-/// Les 10 derniers combats du poireau, 20 sur demande.
+/// Combats classés et combats de test lus pour « Derniers combats » : les filtres trient parmi eux.
+const _classesLus = 50, _testsLus = 20;
+
+enum _Sorte { tous, classes, tests }
+
+enum _Issue { tous, victoires, nuls, defaites }
+
+/// Les 10 derniers combats du poireau, 20 sur demande : combats classés (`fights`) et combats de test (`testFights`),
+/// mêlés par date. Filtres : sorte (tous, combats, tests) et résultat (tous, V, N, D), parmi les 50 derniers combats et
+/// les 20 derniers combats de test. Un combat de test illisible (index en construction) laisse les autres affichés.
 class _DerniersCombats extends StatefulWidget {
   const _DerniersCombats({required this.leekName});
   final String leekName;
@@ -989,6 +998,57 @@ class _DerniersCombats extends StatefulWidget {
 class _DerniersCombatsState extends State<_DerniersCombats> {
   int _essai = 0;
   bool _tout = false;
+  _Sorte _sorte = _Sorte.tous;
+  _Issue _issue = _Issue.tous;
+
+  bool _garde(Map<String, dynamic> f) {
+    final test = f['test'] == true;
+    if (_sorte == _Sorte.classes && test) return false;
+    if (_sorte == _Sorte.tests && !test) return false;
+    if (_issue == _Issue.tous) return true;
+    if (f['status'] != 'done') return false;
+    return switch (_issue) {
+      _Issue.victoires => f['result'] == 'win',
+      _Issue.defaites => f['result'] == 'loss',
+      _ => f['result'] != 'win' && f['result'] != 'loss',
+    };
+  }
+
+  Widget _filtres() {
+    Widget puce<T>(
+      String label,
+      T valeur,
+      T actuel,
+      void Function(T) choisir,
+    ) => ChoiceChip(
+      label: Text(label),
+      selected: valeur == actuel,
+      onSelected: (_) => setState(() {
+        choisir(valeur);
+        _tout = false;
+      }),
+    );
+    return Wrap(
+      spacing: 6,
+      runSpacing: 6,
+      children: [
+        for (final (l, v) in [
+          ('Tous', _Sorte.tous),
+          ('Combats', _Sorte.classes),
+          ('Tests', _Sorte.tests),
+        ])
+          puce(l, v, _sorte, (x) => _sorte = x),
+        const SizedBox(width: 12),
+        for (final (l, v) in [
+          ('Tous', _Issue.tous),
+          ('V', _Issue.victoires),
+          ('N', _Issue.nuls),
+          ('D', _Issue.defaites),
+        ])
+          puce(l, v, _issue, (x) => _issue = x),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -997,37 +1057,73 @@ class _DerniersCombatsState extends State<_DerniersCombats> {
       stream: mine('fights')
           .where('usNames', arrayContains: widget.leekName)
           .orderBy('date', descending: true)
-          .limit(20)
+          .limit(_classesLus)
           .snapshots(),
-      builder: (context, fSnap) {
-        if (fSnap.hasError) {
-          return EtatErreur(
-            'Lecture des combats impossible.',
-            detail: fSnap.error,
-            onRetry: () => setState(() => _essai++),
-          );
-        }
-        if (!fSnap.hasData) return const EtatChargement();
-        final docs = fSnap.data!.docs;
-        if (docs.isEmpty) {
-          return const EtatVide('Aucun combat enregistré.');
-        }
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final d in docs.take(_tout ? 20 : 10))
-              FightTile(d.data(), leekName: widget.leekName),
-            if (!_tout && docs.length > 10)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => setState(() => _tout = true),
-                  child: const Text('Voir les 20 derniers'),
+      builder: (context, fSnap) => StreamBuilder(
+        key: ValueKey('t$_essai'),
+        stream: mine('testFights')
+            .where('usNames', arrayContains: widget.leekName)
+            .orderBy('date', descending: true)
+            .limit(_testsLus)
+            .snapshots(),
+        builder: (context, tSnap) {
+          if (fSnap.hasError) {
+            return EtatErreur(
+              'Lecture des combats impossible.',
+              detail: fSnap.error,
+              onRetry: () => setState(() => _essai++),
+            );
+          }
+          if (!fSnap.hasData) return const EtatChargement();
+          if (tSnap.hasError) {
+            debugPrint(
+              'Combats de test de ${widget.leekName} illisibles : ${tSnap.error}',
+            );
+          }
+          num date(Map f) => (f['date'] as num?) ?? 0;
+          final tous = <Map<String, dynamic>>[
+            for (final d in fSnap.data!.docs) d.data(),
+            ...?tSnap.data?.docs.map((d) => d.data()),
+          ]..sort((a, b) => date(b).compareTo(date(a)));
+          final retenus = tous.where(_garde).toList();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _filtres(),
+              const SizedBox(height: 8),
+              if (tSnap.hasError)
+                EtatErreur(
+                  'Combats de test illisibles : seuls les combats classés sont affichés.',
+                  detail: tSnap.error,
+                  onRetry: () => setState(() => _essai++),
                 ),
-              ),
-          ],
-        );
-      },
+              if (retenus.isEmpty)
+                EtatVide(
+                  tous.isEmpty
+                      ? 'Aucun combat enregistré.'
+                      : 'Aucun combat pour ces filtres parmi les $_classesLus derniers combats et les '
+                            '$_testsLus derniers combats de test.',
+                ),
+              for (final f in retenus.take(_tout ? 20 : 10))
+                FightTile(
+                  f,
+                  leekName: widget.leekName,
+                  onTap: f['test'] == true
+                      ? () => ouvrirAnalyseTest(context, f)
+                      : null,
+                ),
+              if (!_tout && retenus.length > 10)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() => _tout = true),
+                    child: const Text('Voir les 20 derniers'),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

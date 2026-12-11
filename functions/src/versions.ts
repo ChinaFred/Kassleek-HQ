@@ -103,6 +103,11 @@ export const versionHistory = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 
   const uid = await requireMember(req);
   const db = getFirestore();
   const leeks = (await db.collection("leeks").where("ownerUid", "==", uid).get()).docs.map((d) => d.data());
+  // Ordre de l'onglet Équipe : comptes par nom, puis poireaux du plus haut niveau au plus bas.
+  const accountName = new Map((await db.collection("accounts").where("ownerUid", "==", uid).get()).docs
+    .map((d) => [Number(d.get("farmerId") ?? d.id), String(d.get("name") ?? "")]));
+  leeks.sort((a, b) => (accountName.get(Number(a.farmerId)) ?? "").localeCompare(accountName.get(Number(b.farmerId)) ?? "") ||
+    Number(b.level ?? 0) - Number(a.level ?? 0));
   const leek = leeks.find((l) => l.id === Number(req.data?.leekId));
   if (!leek) return { leeks: leeks.map((l) => ({ id: l.id, name: l.name })), history: null };
   // Combats récents du compte rangés d'abord : l'historique va jusqu'au dernier combat.

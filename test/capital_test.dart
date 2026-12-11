@@ -24,4 +24,28 @@ void main() {
   test('vie : +4 par capital sous 1000', () {
     expect(capitalPrice('life', 834, 10), (3, 12));
   });
+
+  test('capital investi : Kassbi niveau 98 (API réelle, 530 + 5 libres = 50 + 5 × 97)', () {
+    expect(
+      capitalInvesti({
+        'level': 98,
+        'baseStats': {
+          'life': 991,
+          'frequency': 110,
+          'cores': 3,
+          'ram': 6,
+          'tp': 10,
+          'mp': 6,
+          'strength': 270,
+          'wisdom': 40,
+          'agility': 10,
+          'resistance': 10,
+          'science': 0,
+          'magic': 0,
+        },
+      }),
+      530,
+    );
+    expect(capitalInvesti({'level': 3}), isNull);
+  });
 }

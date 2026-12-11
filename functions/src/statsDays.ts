@@ -17,7 +17,7 @@ import { expectedScore, talentsOf, versionKey } from "./fightSet";
  * Version du schéma des documents du jour : un changement relance la reprise complète (`refreshStats`). Même valeur dans
  * l'app ; `test/fixtures/stats-days.json` la porte.
  */
-export const SCHEMA = 1;
+export const SCHEMA = 2;
 
 /** Fuseau des jours civils. */
 export const TIME_ZONE = "Europe/Paris";

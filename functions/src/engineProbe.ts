@@ -30,8 +30,9 @@ import { cutText } from "./turnReplay";
 export const PROBE_FORMAT = "moteur-sonde/1";
 export const RESULT_FORMAT = "moteur-sonde-resultat/1";
 /**
- * Plafonds durs de la sonde (M1) : 4 tâches de 10 combats, 2 vCPU et 4 Gio par tâche, 60 min par tâche au plus. Essai local du
- * 2026-12-11 (code de Kassbi, 2 cœurs par tâche) : 10 combats en 1655 s et 1827 s, d'où 60 min plutôt que 30.
+ * Plafonds durs de la sonde (M1) : 8 tâches de 5 combats, 2 vCPU et 4 Gio par tâche, 60 min par tâche au plus. Sonde du
+ * 2026-12-11 sur Cloud Run (4 tâches de 10 combats) : délai atteint, 28 combats sur 40 (médiane 158 s, max 582 s par combat),
+ * d'où 5 combats par tâche.
  */
 export const TASKS = 8;
 export const FIGHTS_PER_TASK = 5;
@@ -47,9 +48,9 @@ export const REGION = "us-central1";
 export const JOB = "kassleek-moteur";
 /** IA de test du dépôt d'IA jouées contre le poireau (profils contrastés de son livre). */
 export const TEST_OPPONENTS = ["Test_Offensif", "Test_Tank"];
-/** Taille maximale d'un résultat de tâche : imposée à l'écriture (en-tête signé) et à la lecture (téléchargement borné). */
 /** Lignes de combat lues au plus dans un résultat ; seules celles dont la clé est prévue pour la tâche sont gardées. */
 export const MAX_RESULT_FIGHTS = 64;
+/** Taille maximale d'un résultat de tâche : imposée à l'écriture (en-tête signé) et à la lecture (téléchargement borné). */
 export const MAX_RESULT_BYTES = 200_000;
 /** En-tête signé dans les adresses d'écriture ; le lanceur l'envoie tel quel (`moteur/lanceur`, `Sonde.PLAGE_SORTIE`). */
 export const RESULT_RANGE_HEADER = "x-goog-content-length-range";

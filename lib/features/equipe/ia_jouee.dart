@@ -30,6 +30,9 @@ class _IaJoueeState extends State<_IaJouee> {
   List<String>? _ias;
   Object? _erreur;
   String _filtre = '';
+
+  /// Dossier affiché ('' : racine). Ouvert sur `Main` s'il existe.
+  String _dossier = '';
   bool _busy = false;
   String? _message;
 
@@ -51,6 +54,12 @@ class _IaJoueeState extends State<_IaJouee> {
       setState(() {
         _actuelle = r['current'] as String?;
         _ias = ((r['ais'] as List?) ?? const []).cast<String>();
+        final main = _ias!
+            .map((p) => p.split('/'))
+            .where((s) => s.length > 1 && s.first.toLowerCase() == 'main')
+            .map((s) => s.first)
+            .firstOrNull;
+        _dossier = main ?? '';
       });
     } catch (e) {
       debugPrint('IA du compte illisibles : $e');
@@ -103,6 +112,81 @@ class _IaJoueeState extends State<_IaJouee> {
     }
   }
 
+  /// Ligne d'une IA : `chemin` complet, `libelle` affiché (nom seul dans un dossier, chemin complet en recherche).
+  Widget _ia(String chemin, String libelle) => ListTile(
+    dense: true,
+    leading: Icon(
+      chemin == _actuelle
+          ? Icons.radio_button_checked
+          : Icons.radio_button_unchecked,
+    ),
+    title: Text(libelle),
+    enabled: !_busy && chemin != _actuelle,
+    onTap: () => _choisir(chemin),
+  );
+
+  /// Racine › Main › … : un appui remonte à ce niveau.
+  Widget _filAriane() {
+    final parts = _dossier.isEmpty ? <String>[] : _dossier.split('/');
+    Widget niveau(String label, String chemin) => TextButton(
+      onPressed: chemin == _dossier
+          ? null
+          : () => setState(() => _dossier = chemin),
+      child: Text(label),
+    );
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        niveau('Racine', ''),
+        for (var i = 0; i < parts.length; i++) ...[
+          const Icon(Icons.chevron_right, size: 18),
+          niveau(parts[i], parts.sublist(0, i + 1).join('/')),
+        ],
+      ],
+    );
+  }
+
+  /// Sous-dossiers puis IA du dossier affiché. L'IA actuelle hors de ce dossier : son dossier est marqué.
+  Widget _contenu(List<String> ias) {
+    if (ias.isEmpty) {
+      return const EtatVide('Aucune IA sur ce compte : déploie d\'abord.');
+    }
+    final prefixe = _dossier.isEmpty ? '' : '$_dossier/';
+    final dossiers = <String>{};
+    final fichiers = <String>[];
+    for (final p in ias) {
+      if (!p.startsWith(prefixe)) continue;
+      final reste = p.substring(prefixe.length);
+      final i = reste.indexOf('/');
+      if (i < 0) {
+        fichiers.add(p);
+      } else {
+        dossiers.add(reste.substring(0, i));
+      }
+    }
+    final tries = dossiers.toList()..sort();
+    if (tries.isEmpty && fichiers.isEmpty) {
+      return const EtatVide('Dossier vide.');
+    }
+    final actuelle = _actuelle;
+    return ListView(
+      children: [
+        for (final d in tries)
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.folder_outlined),
+            title: Text(d),
+            subtitle: actuelle != null && actuelle.startsWith('$prefixe$d/')
+                ? const Text('Contient l\'IA actuelle')
+                : null,
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => setState(() => _dossier = '$prefixe$d'),
+          ),
+        for (final p in fichiers) _ia(p, p.substring(prefixe.length)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -149,35 +233,21 @@ class _IaJoueeState extends State<_IaJouee> {
             TextField(
               decoration: const InputDecoration(
                 prefixIcon: Icon(Icons.search),
-                hintText: 'Chercher une IA',
+                hintText: 'Chercher une IA dans tous les dossiers',
               ),
               onChanged: (v) => setState(() => _filtre = v),
             ),
             if (_busy) const LinearProgressIndicator(),
             const SizedBox(height: 8),
+            if (f.isEmpty) _filAriane(),
             Expanded(
-              child: visibles!.isEmpty
-                  ? EtatVide(
-                      ias.isEmpty
-                          ? 'Aucune IA sur ce compte : déploie d\'abord.'
-                          : 'Aucune IA ne correspond.',
-                    )
-                  : ListView(
-                      children: [
-                        for (final p in visibles)
-                          ListTile(
-                            dense: true,
-                            leading: Icon(
-                              p == _actuelle
-                                  ? Icons.radio_button_checked
-                                  : Icons.radio_button_unchecked,
-                            ),
-                            title: Text(p),
-                            enabled: !_busy && p != _actuelle,
-                            onTap: () => _choisir(p),
-                          ),
-                      ],
-                    ),
+              child: f.isNotEmpty
+                  ? (visibles!.isEmpty
+                        ? const EtatVide('Aucune IA ne correspond.')
+                        : ListView(
+                            children: [for (final p in visibles) _ia(p, p)],
+                          ))
+                  : _contenu(ias),
             ),
           ],
         ],

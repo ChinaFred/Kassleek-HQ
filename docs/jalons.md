@@ -609,7 +609,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   (`tournoi_cumul.dart`), un jeu de tableaux par version ou un seul si « Grouper les versions de l'IA » est coché.
 - Réglages : un build ou un profil peut être « Adversaire seulement (pas candidat) » ; modèles de profil tirés des robots
   `Tests/Test_*.ts` et des livres `Main/*_Book.ts` ; menu « Réglages prêts » : défaut (4 archétypes × 5 profils, 480 combats) et
-  « PT de Kassbi » (10, 13 ou 15 PT à capital égal, build mage), « Force contre mage » (build actuel de Kassbi sous six
+  « PT de Kassbi » (build réel à 14 PT, ancien à 10 PT, variantes à 13 et 15 PT, mage), « Force contre mage » (build réel de Kassbi sous six
   profils contre un mage, 180 combats) ; caractéristiques négatives acceptées (malus de composants).
 - Conservation : graines du tournoi dans `engineProbes/{id}.graines` ; déroulé et journaux de chaque combat archivés sans
   expiration (`moteur/combats/{id}/t{tâche}.json.gz`), lus par l'export `?probe=<id>&combat=<clé>` (ADR-005). Reste à faire :

@@ -197,8 +197,8 @@ Compléments du 2026-12-12 :
 - Modèles de profil proposés par `engineTournamentOptions` : robots de test `Tests/Test_<Nom>.ts` et livres des poireaux
   `Main/<Nom>_Book.ts` du commit en ligne, gardés seulement si leurs neuf poids sont des niveaux nommés.
 - Réglages prêts (`readyConfigs`, menu « Réglages prêts » de l'écran) : le défaut (4 builds de niveau 100 × 5 profils × 4
-  adversaires × 6 graines = 480 combats), « PT de Kassbi » (10, 13 ou 15 PT à capital égal et un build mage, 15 graines,
-  150 combats) et « Force contre mage » (le build actuel de Kassbi sous six profils, les cinq typés et le sien, contre le
+  adversaires × 6 graines = 480 combats), « PT de Kassbi » (le build réel de Kassbi après son restat, 14 PT, l'ancien à 10 PT, des
+  variantes à 13 et 15 PT et un build mage, 15 graines, 180 combats) et « Force contre mage » (le build réel de Kassbi sous six profils, les cinq typés et le sien, contre le
   seul adversaire Magie · Equilibre, 30 graines, 180 combats).
 - Chaque tournoi enregistre la version de l'IA jouée (`version`) et ses graines (`graines`). L'écran cumule les tournois cochés
   de mêmes builds, profils et adversaires (`tournoi_cumul.dart`), un jeu de tableaux par version, ou un seul si les versions

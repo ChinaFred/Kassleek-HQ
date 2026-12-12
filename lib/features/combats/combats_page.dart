@@ -13,12 +13,12 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'indicateurs.dart';
-import 'releve.dart';
 import 'test_series_page.dart';
 import 'test_sheet.dart';
 import 'versions_page.dart';
 import '../equipe/poireau_page.dart';
 import '../reglages/menu_compte.dart';
+import '../reglages/synchro.dart';
 
 /// Lancer des combats solo, fermier ou d'équipe et voir leurs résultats (sans rejeu). Mode Test : séries gratuites,
 /// hors classement, contre les robots de Leek Wars.
@@ -46,29 +46,27 @@ class _CombatsPageState extends State<CombatsPage> {
   void initState() {
     super.initState();
     _refresh();
+    synchro.addListener(_apresSynchro);
+  }
+
+  int _synchroVue = synchro.passages;
+
+  /// Après une synchro (bouton de la barre) : combats restants et compositions relus pour chaque compte affiché (un
+  /// achat de combats fait sur le site apparaît), et suivi des combats encore en cours repris.
+  void _apresSynchro() {
+    if (!mounted || synchro.passages == _synchroVue) return;
+    _synchroVue = synchro.passages;
+    for (final f in _garden.value.keys.toList()) {
+      _loadRemaining(f);
+    }
+    if (synchro.enAttente > 0) _refresh();
   }
 
   @override
   void dispose() {
     _timer?.cancel();
-    _releve.dispose();
+    synchro.removeListener(_apresSynchro);
     super.dispose();
-  }
-
-  /// Relevé à la demande (« Actualiser ») : tous les comptes, historique compris.
-  final _releve = Releve();
-
-  /// « Actualiser » : relève les combats de tous les comptes, puis dit ce qui a changé ; s'il reste des combats en
-  /// cours, la mise à jour des combats en attente reprend.
-  Future<void> _actualiser() async {
-    final b = await _releve.lancer();
-    if (!mounted) return;
-    _snack(
-      b.error == null
-          ? texteReleve(b, enCours: false)
-          : 'Relevé des combats : ${b.error}',
-    );
-    if (b.running > 0) _refresh();
   }
 
   void _snack(String m) {
@@ -211,16 +209,6 @@ class _CombatsPageState extends State<CombatsPage> {
       appBar: AppBar(
         title: const Text('Combats'),
         actions: [
-          ListenableBuilder(
-            listenable: _releve,
-            builder: (_, _) => IconButton(
-              tooltip: _releve.enCours
-                  ? 'Relevé des combats en cours'
-                  : 'Actualiser',
-              icon: IconeReleve(tourne: _releve.enCours),
-              onPressed: _releve.enCours ? null : _actualiser,
-            ),
-          ),
           IconButton(
             tooltip: 'Évolution des versions',
             icon: const Icon(HqIcons.evolutionVersions),

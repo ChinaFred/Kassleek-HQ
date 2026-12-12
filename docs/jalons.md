@@ -93,6 +93,14 @@
 - États communs (`lib/core/etats.dart`) : chargement, vide, erreur avec « Réessayer ».
 - Fiche poireau : cases d'équipement, emplacements libres dessinés, retrait annulable. Combats : combats restants
   annoncés avant le lancement, confirmation pour plusieurs combats.
+- Synchro (2026-12-12) : un seul bouton, dans la barre de chaque écran à côté du menu du compte (`BoutonSynchro`,
+  `lib/features/reglages/synchro.dart`). Il enchaîne `syncAccounts` (catalogue, poireaux, armes, puces, composants,
+  inventaire, équipements nommés `loadout/get-all`, combats restants `garden/get`) puis `syncFights` (combats joués).
+  Il remplace le bouton de l'écran Équipe et « Actualiser » de l'écran Combats. Après chaque synchro, l'écran Combats
+  relit combats restants et compositions (avant : lus une seule fois à l'ouverture, un achat de combats restait
+  invisible). Rangé par la synchro : `leeks.components`, `accounts.garden`, `accounts.loadouts`,
+  `accounts.inventory.components` ; noms des composants gardés 24 h dans `meta/componentNames`. Affichage : composants
+  sur la fiche poireau ; composants libres, équipements nommés et combats restants dans l'inventaire du compte.
 - Catalogue des items : une seule écoute Firestore partagée par tous les écrans (`catalog` dans
   `lib/core/items.dart`) ; corrige les « #37 » affichés à la place des noms quand plusieurs écrans le lisaient.
 

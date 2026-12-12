@@ -8,8 +8,9 @@ import 'cle_claude_dialog.dart';
 import 'depot_ia_dialog.dart';
 import 'membres_dialog.dart';
 import 'notes_version.dart';
+import 'synchro.dart';
 
-/// Menu du compte connecté, présent dans la barre de chaque écran : photo du compte Google (repli sur son
+/// Bouton de synchro avec Leek Wars ([BoutonSynchro]) puis menu du compte connecté, présents dans la barre de chaque écran : photo du compte Google (repli sur son
 /// initiale), clé Claude, dépôt d'IA, membres (administrateur), APK, version, déconnexion.
 class MenuCompte extends StatelessWidget {
   const MenuCompte({super.key});
@@ -27,7 +28,7 @@ class MenuCompte extends StatelessWidget {
       future: user?.getIdTokenResult(),
       builder: (context, snap) {
         final isAdmin = snap.data?.claims?['admin'] == true;
-        return PopupMenuButton<String>(
+        final menu = PopupMenuButton<String>(
           tooltip: user?.email ?? 'Compte',
           onSelected: (v) => switch (v) {
             'cle' => showCleClaudeDialog(context),
@@ -88,6 +89,10 @@ class MenuCompte extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: _Photo(user),
           ),
+        );
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [const BoutonSynchro(), menu],
         );
       },
     );

@@ -1,5 +1,3 @@
-import '../../core/icones.dart';
-
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -47,12 +45,6 @@ class _ComptesPageState extends State<ComptesPage> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
     }
   }
-
-  Future<void> _sync() => _run(() async {
-    final r = await callServer('syncAccounts') as Map;
-    final failed = (r['failed'] as List).join(', ');
-    return 'Synchro : ${r['ok']} compte(s) à jour${failed.isEmpty ? '' : ' — en échec : $failed'}';
-  });
 
   Future<void> _addAccount() async {
     final login = TextEditingController();
@@ -116,23 +108,7 @@ class _ComptesPageState extends State<ComptesPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Équipe'),
-        actions: [
-          ValueListenableBuilder(
-            valueListenable: _busy,
-            builder: (_, busy, _) => IconButton(
-              tooltip: 'Synchroniser avec Leek Wars',
-              onPressed: busy ? null : _sync,
-              icon: busy
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(HqIcons.actualiser),
-            ),
-          ),
-          const MenuCompte(),
-        ],
+        actions: [const MenuCompte()],
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _addAccount,
@@ -483,12 +459,16 @@ class _Inventaire extends StatelessWidget {
     final error = account['inventoryError'] as String?;
     final weapons = (inv?['weapons'] as List?) ?? [];
     final chips = (inv?['chips'] as List?) ?? [];
+    final composants = (inv?['components'] as List?) ?? [];
+    final loadouts = (account['loadouts'] as List?) ?? [];
+    final garden = account['garden'] as Map?;
     return ExpansionTile(
       leading: const Icon(Icons.inventory_2_outlined),
       title: Text(
         inv == null
             ? 'Inventaire'
-            : 'Inventaire · ${weapons.length} arme(s), ${chips.length} puce(s)',
+            : 'Inventaire · ${weapons.length} arme(s), ${chips.length} puce(s)'
+                  '${garden?['fights'] == null ? '' : ' · ${garden!['fights']} combat(s) restant(s)'}',
       ),
       subtitle: error == null
           ? null
@@ -554,6 +534,52 @@ class _Inventaire extends StatelessWidget {
                 Text('Puces', style: Theme.of(context).textTheme.titleSmall),
                 const SizedBox(height: 4),
                 group('chip', chips),
+                if (composants.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Composants libres',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final c in composants.cast<Map>())
+                        Chip(
+                          label: Text(
+                            '${c['name'] ?? '#${c['template']}'}'
+                            '${(c['quantity'] as int? ?? 1) > 1 ? ' ×${c['quantity']}' : ''}',
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+                if (loadouts.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Équipements nommés',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 4),
+                  for (final l in loadouts.cast<Map>())
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: '${l['name']}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            TextSpan(text: ' · ${_contenuLoadout(l, cat)}'),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ],
             );
           },
@@ -561,6 +587,22 @@ class _Inventaire extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Contenu d'un équipement nommé : noms des armes, puis des puces, puis des composants.
+String _contenuLoadout(Map l, Map<String, dynamic> cat) {
+  String noms(String kind, Object? ids) => ((ids as List?) ?? const [])
+      .map((id) => itemLabel(cat['${kind}_$id'] as Map?, id))
+      .join(', ');
+  final comps = ((l['components'] as List?) ?? const [])
+      .cast<Map>()
+      .map((c) => '${c['name'] ?? '#${c['template']}'}')
+      .join(', ');
+  return [
+    noms('weapon', l['weapons']),
+    noms('chip', l['chips']),
+    comps,
+  ].where((s) => s.isNotEmpty).join(' · ');
 }
 
 /// « 67 850 » : entier avec une espace fine entre les milliers.

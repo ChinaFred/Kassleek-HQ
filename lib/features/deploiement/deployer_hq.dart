@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../reglages/menu_compte.dart';
 import '../../core/etats.dart';
 import '../../core/pastilles.dart';
 import '../../core/server.dart';
@@ -646,6 +647,7 @@ class _DeployerAvecHqState extends State<DeployerAvecHq> {
             ? 'Redéployer la version $_version'
             : 'Déployer avec HQ',
       ),
+      actions: const [MenuCompte()],
     ),
     body: ValueListenableBuilder(
       valueListenable: _error,

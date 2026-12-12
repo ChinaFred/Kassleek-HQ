@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../reglages/menu_compte.dart';
 import '../../core/etats.dart';
 import '../../core/icones.dart';
 import '../../core/server.dart';
@@ -58,7 +59,10 @@ class _LecteurCombatPageState extends State<LecteurCombatPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text('Combat ${widget.f['id']}')),
+      appBar: AppBar(
+        title: Text('Combat ${widget.f['id']}'),
+        actions: const [MenuCompte()],
+      ),
       body: SafeArea(
         child: Column(
           children: [

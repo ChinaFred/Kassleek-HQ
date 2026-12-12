@@ -41,7 +41,7 @@ Les sous-agents ne lancent pas d'autres agents : la session principale enchaîne
 ```
 lib/
   core/       accès aux Functions, journalisation des erreurs
-  features/   un dossier par fonctionnalité (equipe, equipement, combats, stats, optimisation)
+  features/   un dossier par fonctionnalité (equipe, combats, stats, optimisation, deploiement, reglages)
 functions/    Cloud Functions : Leek Wars, GitHub Actions, Claude
 ```
 
@@ -62,4 +62,9 @@ données, `ValueNotifier` pour les choix locaux (compte actif, filtres). Riverpo
 - Autonomie : la session principale commite et pousse sans demander, dès que `flutter analyze` (et `npm run build`
   dans `functions/` si touché) passe. Elle avance seule de jalon en jalon (`docs/jalons.md`) et ne pose une
   question que si un choix ne peut pas se trancher par un défaut raisonnable.
+- Documentation dans le même commit que le code. Un changement d'écran, de Function, de plafond, de format ou du moteur met à
+  jour ce qui le décrit : `docs/jalons.md` (ce que fait l'app, statut des jalons), l'ADR concerné (`docs/decisions/`),
+  `moteur/README.md`, ce fichier si la structure change. Quand tu retires ou renommes un écran, un bouton ou une Function,
+  cherche son nom dans `docs/`, `moteur/README.md` et ici (`grep -rn`), et corrige chaque mention. Le message de fin de tâche
+  dit quels documents ont été mis à jour, ou « aucune doc concernée ».
 - Restent sur demande : supprimer des données, toucher aux secrets, actions dans `leekwars-ais` (issues comprises).

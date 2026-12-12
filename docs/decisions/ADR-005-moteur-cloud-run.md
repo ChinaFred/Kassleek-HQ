@@ -1,15 +1,20 @@
 # ADR-005 — Moteur de combat officiel sur Cloud Run (banc de combats, jalon M1)
 
-- **Statut** : accepté le 2026-12-11 (cadrage du banc de combats validé par l'éleveur) ; jalon M1 livré, en attente des rôles Google.
+- **Statut** : accepté le 2026-12-11 (cadrage du banc de combats validé par l'éleveur) ; M1 à M4 livrés, moteur joué sur Cloud Run depuis le 2026-12-11.
 - **Complète** ADR-001 (Functions seul serveur) : les combats simulés tournent dans un job Cloud Run, lancé par une Function.
 
 ## Décision
 
 HQ joue des combats complets avec le générateur officiel de Leek Wars
 ([leek-wars/leek-wars-generator](https://github.com/leek-wars/leek-wars-generator), licence MIT), dans un job Cloud Run
-`kassleek-moteur` (région `us-central1`). Premier usage, M1 : une **sonde** réservée à l'administrateur (carte « Sonde du
-moteur » de l'onglet Combats, en mode Test) joue 8 tâches × 5 combats (le poireau en miroir et contre `Test_Offensif` et `Test_Tank`
-du dépôt d'IA) au commit en ligne, et affiche ses mesures. Les campagnes (M3 et après) reprendront la même chaîne.
+`kassleek-moteur` (région `us-central1`). Premier usage, M1 : une **sonde** réservée à l'administrateur joue 8 tâches × 5
+combats (le poireau en miroir et contre `Test_Offensif` et `Test_Tank` du dépôt d'IA) au commit en ligne, et range ses mesures.
+Contrôle (M2), comparaison des builds (M3) et tournoi d'archétypes (M4) reprennent la même chaîne.
+
+À l'écran (Combats → Sensibilité, `lib/features/combats/tournoi_moteur.dart`), seul le tournoi se lance : la carte « Sonde du
+moteur » et ses boutons ont été retirés le 2026-12-12. Les modes `sonde`, `controle` et `builds` de `runEngineProbe` restent
+côté serveur, sans bouton ; leurs résultats se lisent par l'export `?probes=1`. Là où ce document dit « la carte » pour la
+sonde, lire « les mesures rangées dans `engineProbes/{id}` ».
 
 ## Séparation
 
@@ -183,6 +188,20 @@ code. IA jouée : commit en ligne le plus récent. Plafonds : 1 000 combats par 
 (mémoire), 8 tâches de front (`--parallelism 8` du job : invariant du plafond de dépense), délai de 60 min par vague de 8
 tâches plus 15 min, 11 h au plus (adresses signées : 30 min de plus). Le suivi ne relit que les tâches non closes ; plan et
 combats sont rangés en JSON compact dans `engineProbes/{id}`. Le lanceur accepte 240 tâches.
+
+Compléments du 2026-12-12 :
+- Bornes d'une configuration : 40 graines par duel, 8 builds, 10 profils, 8 adversaires ; caractéristiques de −1 000 à 3 000
+  (une valeur négative vient du malus d'un composant).
+- Adversaire seulement (`seul`) : un build ou un profil ainsi marqué ne fait pas de candidat ; il en faut au moins un de
+  chaque qui soit candidat. Seuls les candidats comptent dans le nombre de combats.
+- Modèles de profil proposés par `engineTournamentOptions` : robots de test `Tests/Test_<Nom>.ts` et livres des poireaux
+  `Main/<Nom>_Book.ts` du commit en ligne, gardés seulement si leurs neuf poids sont des niveaux nommés.
+- Réglages prêts (`readyConfigs`, menu « Réglages prêts » de l'écran) : le défaut (4 builds de niveau 100 × 5 profils × 4
+  adversaires × 6 graines = 480 combats) et « PT de Kassbi » (10, 13 ou 15 PT à capital égal, 15 graines).
+- Chaque tournoi enregistre la version de l'IA jouée (`version`) et ses graines (`graines`). L'écran cumule les tournois cochés
+  de mêmes builds, profils et adversaires (`tournoi_cumul.dart`), un jeu de tableaux par version, ou un seul si les versions
+  sont groupées. Un combat candidat contre lui-même (même build, même profil) mesure le bruit : compté à part (`miroirs`).
+- Écran : deux onglets, « Résultats » et « Réglages et lancement », en cartes.
 
 ## Combats archivés (2026-12-12)
 

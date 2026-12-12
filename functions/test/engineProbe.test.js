@@ -11,7 +11,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const { HttpsError } = require("firebase-functions/v2/https");
 const {
-  probeParams, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
+  probeParams, taskOfKey, findArchiveLine, MAX_ARCHIVE_LINE, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
   probeMeasures, fightRows, pvMargin, controlPlan, controlMeasures, buildVariants, buildsPlan, buildMeasures, statCapital, statValue, BUILD_SEEDS, weightLevels, profileOf, variantSource, offensiveVariant, CONTROL_BASE_FIGHTS, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
   launchFailure, failurePlan, isOwnExecution, recentExecutions, cancelConfirmed, taskAlreadyExists, URL_TTL_MS, FOLLOW_DEADLINE_MS,
   MAX_RESULT_BYTES, RESULT_RANGE_HEADER, RESULT_RANGE,
@@ -498,4 +498,29 @@ test("buildsPlan : 8 graines contre le soigneur (témoin et variantes), 8 en due
   const m = buildMeasures([r], rows);
   assert.deepStrictEqual(m.groupes.map((g) => [g.variante, g.adversaire, g.victoires, g.defaites, g.nuls, g.margeMediane]), [["temoin", "Test_Soigneur", 0, 0, 1, -10], ["magie", "Test_Soigneur", 1, 0, 0, 40], ["magie", "miroir", 0, 1, 0, -30]]);
   assert.deepStrictEqual(m.paires, [{ variante: "magie", comparees: 1, meilleures: 1, moinsBonnes: 0, ecartMoyen: 50 }]);
+});
+
+test("archives : une adresse par tâche dans l'entrée, tâche lue dans la clé du combat", () => {
+  const plan = [[{ cle: "t0-c0", tache: 0, adversaire: "x", camp: 1, jumeau: null, scenario: {} }]];
+  assert.deepStrictEqual(probeInput("s", "c", {}, plan, ["o"], ["a"]).archives, ["a"]);
+  assert.ok(!("archives" in probeInput("s", "c", {}, plan, ["o"])));
+  assert.throws(() => probeInput("s", "c", {}, plan, ["o"], []));
+  assert.strictEqual(taskOfKey("t12-c3"), 12);
+  for (const bad of ["t1-c", "../t1-c0", "t1-c0/x", 5, null, "t99999-c0"]) assert.strictEqual(taskOfKey(bad), null);
+});
+
+test("archive : la ligne du combat est trouvée dans un flux découpé n'importe où ; ligne géante refusée", async () => {
+  const text = ["t0-c0", "t0-c1", "t0-c10"].map((cle, i) => JSON.stringify({ cle, combat: { i, pad: "x".repeat(5000) } }) + "\n").join("");
+  const cut = (n) => (async function* () { for (let i = 0; i < text.length; i += n) yield Buffer.from(text.slice(i, i + n)); })();
+  for (const n of [1, 7, 4096, 1e6]) {
+    assert.strictEqual((await findArchiveLine(cut(n), "t0-c1")).i, 1);
+    assert.strictEqual((await findArchiveLine(cut(n), "t0-c10")).i, 2);
+    assert.strictEqual(await findArchiveLine(cut(n), "t0-c2"), null);
+  }
+  const huge = (async function* () { yield Buffer.from('{"cle":"t0-c0",'); for (let i = 0; i < 40; i++) yield Buffer.alloc(1e6, 120); })();
+  await assert.rejects(findArchiveLine(huge, "t0-c0"), /trop grand/);
+  assert.ok(MAX_ARCHIVE_LINE < 40e6);
+  // Une ligne géante qui n'est pas la bonne est sautée sans être gardée.
+  const other = (async function* () { yield Buffer.from('{"cle":"t0-c9",'); for (let i = 0; i < 40; i++) yield Buffer.alloc(1e6, 120); yield Buffer.from('\n{"cle":"t0-c0","combat":{"ok":1}}\n'); })();
+  assert.deepStrictEqual(await findArchiveLine(other, "t0-c0"), { ok: 1 });
 });

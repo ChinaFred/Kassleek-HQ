@@ -183,3 +183,13 @@ code. IA jouée : commit en ligne le plus récent. Plafonds : 1 000 combats par 
 (mémoire), 8 tâches de front (`--parallelism 8` du job : invariant du plafond de dépense), délai de 60 min par vague de 8
 tâches plus 15 min, 11 h au plus (adresses signées : 30 min de plus). Le suivi ne relit que les tâches non closes ; plan et
 combats sont rangés en JSON compact dans `engineProbes/{id}`. Le lanceur accepte 240 tâches.
+
+## Combats archivés (2026-12-12)
+
+Chaque combat joué par le moteur est gardé en entier : déroulé (`fight` : entités, carte, actions) et journaux des IA (`logs`),
+tels que les rend le générateur (`Outcome.toJson()`). Le lanceur écrit une archive par tâche, une ligne JSON par combat, gzip,
+à une adresse signée bornée à 20 Mo : `moteur/combats/{id}/t{tâche}.json.gz`, hors du préfixe `moteur/sondes/` et donc hors de
+sa règle de cycle de vie : rien ne les supprime. `engineProbes/{id}.archives` dit qu'une exécution en a ; `graines` porte les
+graines d'un tournoi. Lecture : `archivedFight` (flux, une ligne à la fois), sortie par l'export `?probe=<id>&combat=<clé>`.
+Les exécutions d'avant ce changement n'ont pas d'archive : un combat de tournoi se rejoue à l'identique avec sa graine, le
+commit et les builds.

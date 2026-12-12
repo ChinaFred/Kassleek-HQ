@@ -17,6 +17,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
 
 import com.leekwars.generator.Generator;
 import com.leekwars.generator.fight.Fight;
@@ -69,6 +70,14 @@ public final class Sonde {
 	 * exige qu'il soit envoyé tel quel.
 	 */
 	static final String PLAGE_SORTIE = "0,200000";
+	/**
+	 * Archive des combats d'une tâche (déroulé et journaux, `Outcome.toJson()`) : une ligne JSON par combat, chacune dans son
+	 * membre gzip, réécrite après chaque combat à l'adresse `archives[tâche]` de l'entrée (absente : rien n'est archivé).
+	 * Bornée par l'en-tête signé ; un combat qui la ferait dépasser n'est pas archivé. Une archive non écrite ne fait jamais
+	 * échouer la tâche.
+	 */
+	static final int MAX_ARCHIVE = 20_000_000;
+	static final String PLAGE_ARCHIVE = "0," + MAX_ARCHIVE;
 	static final int TEXTE = 300;
 
 	static final HttpClient HTTP = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(20)).build();
@@ -103,6 +112,10 @@ public final class Sonde {
 			String forcee = System.getenv("SORTIE");
 			adresseSortie = forcee != null && !forcee.isBlank() ? forcee : texte(sorties.get(tache));
 			if (adresseSortie == null) throw new IllegalArgumentException("adresse de sortie absente");
+			JsonNode archives = e.get("archives");
+			String adresseArchive = archives != null && archives.isArray() && archives.size() == taches.size() ? texte(archives.get(tache)) : null;
+			ByteArrayOutputStream archive = adresseArchive == null ? null : new ByteArrayOutputStream();
+			int archives_ecrites = 0;
 			JsonNode plan = taches.get(tache);
 			if (!plan.isArray() || plan.size() < 1 || plan.size() > MAX_COMBATS) throw new IllegalArgumentException("combats : 1 à " + MAX_COMBATS + " par tâche");
 
@@ -126,7 +139,18 @@ public final class Sonde {
 					System.err.println("Sonde : budget de durée atteint, " + (plan.size() - i) + " combat(s) non joué(s)");
 					break;
 				}
-				ObjectNode joue = jouer(generator, plan.get(i), travail.resolve("scenario-" + i + ".json"));
+				int avant = archive == null ? 0 : archive.size();
+				ObjectNode joue = jouer(generator, plan.get(i), travail.resolve("scenario-" + i + ".json"), archive);
+				if (archive != null && archive.size() > avant) {
+					try {
+						archiver(adresseArchive, archive.toByteArray());
+						archives_ecrites++;
+						joue.put("archive", true);
+					} catch (Exception w) {
+						System.err.println("Sonde : archive non écrite : " + w);
+					}
+					sortie.put("archives", archives_ecrites);
+				}
 				plusLong = Math.max(plusLong, joue.path("ms").asLong(0));
 				combats.add(joue);
 				memoire(sortie);
@@ -214,7 +238,7 @@ public final class Sonde {
 	}
 
 	/** Joue un combat du plan et rend sa ligne de résultat ; un échec du moteur est rangé dans la ligne, pas levé. */
-	static ObjectNode jouer(Generator generator, JsonNode c, Path fichier) throws IOException {
+	static ObjectNode jouer(Generator generator, JsonNode c, Path fichier, ByteArrayOutputStream archive) throws IOException {
 		ObjectNode r = Json.createObject();
 		r.put("cle", texte(c.get("cle")));
 		r.put("adversaire", texte(c.get("adversaire")));
@@ -275,6 +299,21 @@ public final class Sonde {
 			ops.put("nous", parCamp[nous]);
 			ops.put("eux", parCamp[eux]);
 			r.put("empreinte", sha256(f.path("actions").toString()));
+			if (archive != null) {
+				try {
+					ObjectNode ligne = Json.createObject();
+					ligne.put("cle", texte(c.get("cle")));
+					ligne.set("combat", o.toJson());
+					ByteArrayOutputStream membre = new ByteArrayOutputStream();
+					try (GZIPOutputStream gz = new GZIPOutputStream(membre)) {
+						gz.write((ligne.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+					}
+					if (archive.size() + membre.size() <= MAX_ARCHIVE) membre.writeTo(archive);
+					else System.err.println("Sonde : archive pleine, combat non archivé");
+				} catch (RuntimeException | IOException w) {
+					System.err.println("Sonde : combat non archivé : " + w);
+				}
+			}
 		}
 		return r;
 	}
@@ -400,6 +439,32 @@ public final class Sonde {
 				derniere = e;
 			}
 			Thread.sleep(2000L * essai);
+		}
+		throw derniere;
+	}
+
+	/** Écrit l'archive des combats (gzip) : PUT sur l'adresse signée, deux essais. */
+	static void archiver(String adresse, byte[] octets) throws IOException, InterruptedException {
+		URI uri = URI.create(adresse);
+		if ("file".equals(uri.getScheme())) {
+			Files.write(Path.of(uri), octets);
+			return;
+		}
+		if (!"https".equals(uri.getScheme())) throw new IOException("adresse d'archive : https ou file attendu");
+		IOException derniere = null;
+		for (int essai = 1; essai <= 2; essai++) {
+			try {
+				HttpResponse<String> res = HTTP.send(HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(60))
+						.header("Content-Type", "application/gzip").header("x-goog-content-length-range", PLAGE_ARCHIVE)
+						.PUT(HttpRequest.BodyPublishers.ofByteArray(octets)).build(),
+						HttpResponse.BodyHandlers.ofString());
+				if (res.statusCode() / 100 == 2) return;
+				derniere = new IOException("écriture de l'archive refusée (" + res.statusCode() + ")");
+				if (res.statusCode() / 100 == 4) break;
+			} catch (IOException e) {
+				derniere = e;
+			}
+			Thread.sleep(2000L);
 		}
 		throw derniere;
 	}

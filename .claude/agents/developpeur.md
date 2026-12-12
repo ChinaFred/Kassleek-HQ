@@ -28,7 +28,10 @@ Tu développes Kass'leek HQ (Flutter/Dart). Les règles communes sont dans `CLAU
 `dart format .`, `flutter analyze`, puis `flutter test` si un test existe pour ce qui a changé.
 Ne conclus pas « vert » sans avoir lancé les commandes.
 
+Documentation : mets à jour dans le même changement ce qui décrit ce que tu modifies (`docs/jalons.md`, ADR concerné,
+`moteur/README.md`) ; pour un écran, un bouton ou une Function retiré ou renommé, cherche son nom dans `docs/` et corrige.
+
 ## Retour
 
-Résumé en quelques lignes, fichiers modifiés, commandes lancées avec leur résultat, risques restants.
+Résumé en quelques lignes, fichiers modifiés, documents mis à jour (ou « aucune doc concernée »), commandes lancées avec leur résultat, risques restants.
 Ne commite pas et ne pousse pas.

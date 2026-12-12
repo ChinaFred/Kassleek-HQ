@@ -231,7 +231,7 @@ export async function readPublications(r: Repo, ref?: string): Promise<unknown> 
 }
 
 /** Publication de Garden : commit court publié, numéro lisible et date de publication (secondes). */
-type Pub = { commit: string; number: number; at: number; text: string };
+type Pub = { commit: string; number: number; build: number; at: number; text: string };
 
 /**
  * Publications numérotées (« version N », depuis le 3 décembre 2026) lues dans l'historique du dépôt d'IA, de la plus
@@ -245,6 +245,7 @@ async function publications(r: Repo, ref: string): Promise<Pub[]> {
       .filter((p) => typeof p?.commit === "string" && /^[0-9a-f]{7,40}$/.test(p.commit) && Number.isSafeInteger(p?.number) && p.number > 0)
       .map((p) => ({
         commit: p.commit.slice(0, 7), number: p.number, at: Number(p.published_at) || 0,
+        build: Number.isSafeInteger(p.build) && p.build > 0 && p.build <= 100_000 ? p.build : 0,
         // Texte de la release : ligne « Version: » du commit publié, sinon son sujet (300 caractères au plus).
         text: String((typeof p.message === "string" ? strategy(p.message) : null) ?? p.subject ?? "").slice(0, 300),
       }))
@@ -288,13 +289,19 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
   const head = await gh(r, `/commits/${enc(branch)}`);
   // Mode hq : le dernier déploiement réussi par HQ tient lieu de tag leek-* (le workflow n'est pas lancé, ni lu).
   const hq = (await getFirestore().doc(`users/${uid}`).get()).get("deployMode") === "hq";
-  let base: { ref: string; tag: string | null; number?: number | null; release?: string | null } | null = null;
+  let base: { ref: string; tag: string | null; number?: number | null; build?: number; release?: string | null } | null = null;
   if (hq) {
     // Deux égalités, sans orderBy : aucune dépendance à un index composite ; le plus récent est choisi ici.
     const oks = await getFirestore().collection("deployments").where("ownerUid", "==", uid).where("etat", "==", "ok").get();
     const at = (d: FirebaseFirestore.QueryDocumentSnapshot) => d.get("createdAt")?.toMillis?.() ?? 0;
     const last = oks.docs.sort((a, b) => at(b) - at(a))[0];
-    if (last) base = { ref: String(last.get("commit")), tag: null, number: last.get("numero") ?? null, release: last.get("titre") ?? null };
+    if (last) {
+      const b = last.get("build");
+      base = {
+        ref: String(last.get("commit")), tag: null, number: last.get("numero") ?? null, build: Number.isSafeInteger(b) && b > 0 ? b : 0,
+        release: last.get("titre") ?? null,
+      };
+    }
   } else {
     const refs = await gh<any[]>(r, "/git/matching-refs/tags/leek-");
     const lastTag = refs.map((r) => r.ref.replace("refs/tags/", "")).sort().pop() ?? null;
@@ -318,19 +325,23 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
   const secs = (iso: string | null | undefined) => (iso ? Date.parse(iso) / 1000 : undefined);
   if (deployed && hq) {
     deployed.number = base?.number ?? null;
+    deployed.build = base?.build ?? 0;
     deployed.release = base?.release ?? null;
   } else if (deployed) {
     const p = pubOf(pubs, deployed.sha, now);
     deployed.number = p?.number ?? null;
+    deployed.build = p?.build ?? 0;
     deployed.release = p?.text ?? null;
   }
-  const headNumber = hq ? (srcChanged ? null : deployed?.number ?? null) : versionOf(pubs, head.sha, srcChanged ? undefined : now);
+  const headPub = hq ? null : pubOf(pubs, head.sha, srcChanged ? undefined : now);
+  const headNumber = hq ? (srcChanged ? null : deployed?.number ?? null) : headPub?.number ?? null;
+  const headBuild = hq ? (srcChanged ? 0 : deployed?.build ?? 0) : headPub?.build ?? 0;
   return {
     repo: r.name,
     branch,
     mode: hq ? "hq" : "workflow",
     head: {
-      sha: head.sha.slice(0, 7), commit: head.sha, number: headNumber, subject: subject(head.commit.message), version: strategy(head.commit.message),
+      sha: head.sha.slice(0, 7), commit: head.sha, number: headNumber, build: headBuild, subject: subject(head.commit.message), version: strategy(head.commit.message),
       date: head.commit.committer?.date,
     },
     deployed,
@@ -343,7 +354,7 @@ export const deployStatus = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_K
       // Un run terminé a la version publiée à sa fin (la sienne, ou celle en place si le code des IA n'a pas changé).
       ...(() => {
         const p = pubOf(pubs, r.head_sha, r.status === "completed" && r.conclusion === "success" ? secs(r.updated_at) : undefined);
-        return { number: p?.number ?? null, release: p?.text ?? null };
+        return { number: p?.number ?? null, build: p?.build ?? 0, release: p?.text ?? null };
       })(),
       event: r.event,
     })),

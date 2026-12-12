@@ -144,8 +144,12 @@ List<Map<String, dynamic>> filtrer(
   return out;
 }
 
+/// Clé de version (`versionKey` du serveur) : le numéro de logique (`v46`, builds compris), sinon le commit.
 String cleVersion(Map f) {
-  final c = (f['aiVersion'] as Map?)?['commit'];
+  final v = f['aiVersion'] as Map?;
+  final n = v?['number'];
+  if (n is int) return 'v$n';
+  final c = v?['commit'];
   return c is String ? c : versionInconnue;
 }
 

@@ -299,7 +299,7 @@ class _DansLeDepot extends StatelessWidget {
         Text('Dans le dépôt', style: theme.textTheme.titleLarge),
         const SizedBox(height: 4),
         SelectableText(
-          '${s['repo']} · branche ${s['branch']} : ${libelleVersion(s['head']['number'], s['head']['sha'])} — ${s['head']['version'] ?? s['head']['subject']}',
+          '${s['repo']} · branche ${s['branch']} : ${libelleVersion(s['head']['number'], s['head']['sha'], s['head']['build'])} — ${s['head']['version'] ?? s['head']['subject']}',
         ),
         const SizedBox(height: 4),
         Text(

@@ -305,7 +305,7 @@ class _DeploiementHqInacheve extends StatelessWidget {
               Expanded(
                 child: Text(
                   [
-                    'Déploiement par HQ${numero is num ? ' de la version $numero' : ''}',
+                    'Déploiement par HQ${numero is num ? ' de la version ${numeroVersion(numero, dep['build'])}' : ''}',
                     if (createdAt is num && createdAt > 0)
                       'le ${jourHeure(DateTime.fromMillisecondsSinceEpoch(createdAt.toInt()))}',
                   ].join(' '),

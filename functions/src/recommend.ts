@@ -5,6 +5,7 @@ import { requireMember, ownedDoc } from "./access";
 import { ACCOUNTS_KEY } from "./crypto";
 import { callClaude, usageOf } from "./claude";
 import { withClaudeRun } from "./claudeRun";
+import { guardedIssue } from "./issueText";
 import { gh, encPath, repoOf, requireRepo, LEEKWARS_GITHUB_TOKEN, type Repo } from "./github";
 
 const MAX_INPUT = 40_000;
@@ -204,18 +205,14 @@ export const decideRecommendation = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, AC
     return r;
   });
   if (decision !== "issue") return { ok: true };
-  // Les @ sont neutralisés : un texte écrit par Claude ne doit notifier personne sur GitHub.
-  const quiet = (t: string) => String(t ?? "").replace(/@/g, "@\u200b");
   let issue: { html_url: string; number: number };
   try {
-    issue = await gh<{ html_url: string; number: number }>(repo!, "/issues", {
-      method: "POST",
-      body: JSON.stringify({
-        title: quiet(`${rec.leekName} — ${rec.title}`).slice(0, 200),
-        body: quiet(`${rec.issueBody}\n\n## Pourquoi\n\n**Faits.** ${rec.facts}\n\n**Hypothèse.** ${rec.hypothesis}\n\n`) +
-          `---\n_${LABELS[rec.kind]} proposée par Kass'leek HQ (Claude), validée par l'éleveur dans l'app._`,
-      }),
-    });
+    // Texte écrit par Claude : rendu inoffensif (aucune notification, balise ni renvoi croisé) et refusé s'il porte un bloc que
+    // le dépôt d'IA appliquerait sans relecture (issueText.ts). Refus : la recommandation reste à décider (voir plus bas).
+    const text = guardedIssue(`${rec.leekName} — ${rec.title}`,
+      `${rec.issueBody}\n\n## Pourquoi\n\n**Faits.** ${rec.facts}\n\n**Hypothèse.** ${rec.hypothesis}\n\n`,
+      `---\n_${LABELS[rec.kind]} proposée par Kass'leek HQ (Claude), validée par l'éleveur dans l'app._`);
+    issue = await gh<{ html_url: string; number: number }>(repo!, "/issues", { method: "POST", body: JSON.stringify(text) });
   } catch (e) {
     // GitHub a répondu par une erreur : pas de ticket, la recommandation reste à décider. Sur une erreur réseau, le
     // ticket a pu être créé : le statut reste « en cours » pour éviter un doublon, à vérifier sur GitHub.

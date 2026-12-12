@@ -1,0 +1,10 @@
+rules_version = '2';
+// Cloud Storage : aucun accès client. Les fichiers de la sonde du moteur (moteur/sondes/…, ADR-005) passent par le SDK Admin
+// des Functions et par des adresses signées propres à chaque sonde, que les règles ne concernent pas.
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

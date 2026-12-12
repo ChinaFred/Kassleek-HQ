@@ -82,6 +82,9 @@ export function cleanEntry(p: any): Publication | null {
   if (typeof p.commit !== "string" || !SHORT_SHA.test(p.commit) || !count(p.published_at)) return null;
   const out: Record<string, unknown> = { account: p.account, id: p.id, commit: p.commit, published_at: p.published_at };
   if (positive(p.number)) out.number = p.number;
+  // Build (46.1 → 1) et numéro d'avant un rangement (47 → 46.1), bornés ; un « rangement » sur lui-même est ignoré.
+  if (count(p.build) && p.build <= 100_000) out.build = p.build;
+  if (positive(p.former_number) && p.former_number <= 1_000_000 && p.former_number !== p.number) out.former_number = p.former_number;
   if (typeof p.published_at_iso === "string" && ISO_DATE.test(p.published_at_iso)) out.published_at_iso = p.published_at_iso;
   if (typeof p.subject === "string") out.subject = p.subject.slice(0, 500);
   if (typeof p.message === "string") out.message = p.message.slice(0, 10_000);
@@ -162,13 +165,18 @@ const lineOf = (message: unknown, label: RegExp) =>
 export const titleOf = (p: Publication) => String(lineOf(p.message, /^Version[ \t]*:(.*)$/) ?? p.subject ?? "").slice(0, 300);
 const strategyOf = (p: Publication) => lineOf(p.message, /^Strat[eé]gie[ \t]*:(.*)$/)?.slice(0, 1000) ?? null;
 const numberOf = (p: Publication | undefined | null) => (p && Number.isInteger(p.number) ? (p.number as number) : null);
+/** Build d'une publication (46.1 → 1), 0 sans. */
+export const buildOf = (p: Publication | undefined | null): number => {
+  const b = (p as any)?.build;
+  return Number.isSafeInteger(b) && b > 0 && b <= 100_000 ? b : 0;
+};
 
 /** Vue d'une publication pour l'app : numéro, commit, titre, date, origine, auteur et liens. `repo` : dépôt d'IA (lien du run). */
 export function pubView(p: Publication, repo: string) {
   const runId = typeof p.run_id === "number" || typeof p.run_id === "string" ? String(p.run_id) : "";
   const tag = typeof p.tag === "string" && /^[\w.-]{1,100}$/.test(p.tag) ? p.tag : null;
   return {
-    numero: numberOf(p), commit: p.commit, sha7: p.commit.slice(0, 7), titre: titleOf(p), publishedAt: p.published_at,
+    numero: numberOf(p), build: buildOf(p), commit: p.commit, sha7: p.commit.slice(0, 7), titre: titleOf(p), publishedAt: p.published_at,
     origin: originOf(p), actor: typeof p.actor === "string" ? p.actor.slice(0, 100) : null,
     ...(tag ? { tag } : {}),
     ...(typeof p.deploymentId === "string" ? { deploymentId: p.deploymentId } : {}),
@@ -179,7 +187,7 @@ export function pubView(p: Publication, repo: string) {
 }
 
 /** Déploiement par HQ résumé : id, date (ms), numéro, et état de chaque compte. */
-export type DeploySummary = { id: string; createdAt: number; numero: number | null; comptes: Record<string, { etat?: string; erreur?: string | null }> };
+export type DeploySummary = { id: string; createdAt: number; numero: number | null; build?: number; comptes: Record<string, { etat?: string; erreur?: string | null }> };
 
 /**
  * Ce qui est en ligne sur chaque compte : sa publication la plus récente (toutes origines), et l'état du dernier déploiement
@@ -193,7 +201,7 @@ export function accountsOnline(accounts: Account[], pubs: Publication[], deploym
     const dep = deps.find((d) => d.comptes?.[String(a.farmerId)]);
     const c = dep?.comptes[String(a.farmerId)];
     const deploiementHq = dep && c && c.etat !== "ok"
-      ? { id: dep.id, numero: dep.numero, etat: String(c.etat ?? "?"), erreur: typeof c.erreur === "string" ? c.erreur : null, createdAt: dep.createdAt }
+      ? { id: dep.id, numero: dep.numero, build: dep.build ?? 0, etat: String(c.etat ?? "?"), erreur: typeof c.erreur === "string" ? c.erreur : null, createdAt: dep.createdAt }
       : null;
     const base = p
       ? pubView(p, repo)
@@ -283,20 +291,27 @@ export function parseVersion(raw: unknown): number | null {
  */
 export function versionsList(pubs: Publication[], accounts: Account[]) {
   const online = latestByAccount(accounts, pubs);
-  const groups = new Map<number, Publication[]>();
+  // Une ligne par numéro et build (46, 46.1…), de la plus récente à la plus ancienne.
+  const groups = new Map<string, { numero: number; build: number; list: Publication[] }>();
   for (const p of pubs) {
     const n = numberOf(p);
     if (n === null || typeof p.commit !== "string" || !Number.isFinite(p.published_at)) continue;
-    groups.set(n, [...(groups.get(n) ?? []), p]);
+    const key = `${n}.${buildOf(p)}`;
+    const g = groups.get(key) ?? { numero: n, build: buildOf(p), list: [] };
+    g.list.push(p);
+    groups.set(key, g);
   }
-  return [...groups.entries()].sort(([a], [b]) => b - a).map(([numero, list]) => {
+  return [...groups.values()].sort((a, b) => b.numero - a.numero || b.build - a.build).map(({ numero, build, list }) => {
     const sorted = [...list].sort((a, b) => a.published_at - b.published_at);
     const last = sorted[sorted.length - 1];
     return {
-      numero, commit: last.commit, sha7: last.commit.slice(0, 7), titre: titleOf(last), strategie: strategyOf(last),
+      numero, build, commit: last.commit, sha7: last.commit.slice(0, 7), titre: titleOf(last), strategie: strategyOf(last),
       firstPublishedAt: sorted[0].published_at, lastPublishedAt: last.published_at,
       origins: [...new Set(sorted.map(originOf))],
-      comptesEnLigne: accounts.filter((a) => numberOf(online.get(a.farmerId)) === numero).map((a) => a.farmerId),
+      comptesEnLigne: accounts.filter((a) => {
+        const p = online.get(a.farmerId);
+        return numberOf(p) === numero && buildOf(p) === build;
+      }).map((a) => a.farmerId),
     };
   });
 }
@@ -337,6 +352,7 @@ export async function publicationsOf(uid: string): Promise<Publication[]> {
  */
 export async function importPublications(uid: string, entries: Publication[]): Promise<Publication[]> {
   const db = getFirestore();
+  await renumbered(uid, entries);
   const existing = await publicationsOf(uid);
   const todo = importPlan(entries, existing.map(importKey));
   if (!todo.length) return existing;
@@ -356,6 +372,36 @@ export async function importPublications(uid: string, entries: Publication[]): P
     await batch.commit();
   }
   return [...existing, ...added];
+}
+
+/** Champs de numérotation d'une publication, comparés pour reporter un rangement fait après coup (47 → 46.1). */
+const numbering = (p: any) => ({
+  number: positive(p?.number) ? p.number : null, build: count(p?.build) ? p.build : 0,
+  former_number: positive(p?.former_number) ? p.former_number : null,
+});
+
+/**
+ * Report dans Firestore d'un changement de numéro d'une publication déjà rangée (même clé `importKey`) : `number`, `build`,
+ * `former_number` seuls. Documents de `uid` seulement (les siens, et les anciens sans propriétaire pour l'administrateur,
+ * comme `publicationsOf`). Rend le nombre de publications mises à jour.
+ */
+async function renumbered(uid: string, entries: Publication[]): Promise<number> {
+  const db = getFirestore();
+  const wanted = new Map(entries.map((p) => [importKey(p), numbering(p)]));
+  const adminUid = (await db.doc("config/admin").get()).get("uid");
+  const own = (await db.collection("publications").where("ownerUid", "==", uid).get()).docs;
+  const legacy = uid === adminUid ? (await db.collection("publications").where("ownerUid", "==", null).get()).docs : [];
+  const changes = [...own, ...legacy].flatMap((d) => {
+    const w = wanted.get(importKey(d.data()));
+    const cur = numbering(d.data());
+    return w && JSON.stringify(w) !== JSON.stringify(cur) ? [{ ref: d.ref, w }] : [];
+  });
+  for (let i = 0; i < changes.length; i += 400) {
+    const batch = db.batch();
+    for (const c of changes.slice(i, i + 400)) batch.update(c.ref, c.w);
+    await batch.commit();
+  }
+  return changes.length;
 }
 
 /** Vrai si l'erreur dit que le fichier n'existe pas (404 de GitHub aux deux emplacements). */
@@ -409,6 +455,10 @@ export async function deploymentsOf(uid: string): Promise<DeploySummary[]> {
   return snap.docs.map((d) => {
     const comptes: DeploySummary["comptes"] = {};
     for (const [k, c] of Object.entries((d.get("comptes") ?? {}) as Record<string, any>)) comptes[k] = { etat: c?.etat, erreur: c?.erreur ?? null };
-    return { id: d.id, createdAt: d.get("createdAt")?.toMillis?.() ?? 0, numero: Number.isInteger(d.get("numero")) ? d.get("numero") : null, comptes };
+    const b = d.get("build");
+    return {
+      id: d.id, createdAt: d.get("createdAt")?.toMillis?.() ?? 0, numero: Number.isInteger(d.get("numero")) ? d.get("numero") : null,
+      build: Number.isSafeInteger(b) && b > 0 ? b : 0, comptes,
+    };
   });
 }

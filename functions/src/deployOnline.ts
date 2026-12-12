@@ -16,7 +16,7 @@ import { isReleaseFile, remoteTree } from "./hqDeploy";
 import { type Announced, conformity, parseDeployedVersion } from "./deployRelease";
 import { deployingMessage } from "./deployLock";
 import {
-  type Account, MAX_ACCOUNTS, accountsOf, latestByAccount, parseAccounts, publicationsOf, syncPublications, versionsList,
+  type Account, MAX_ACCOUNTS, accountsOf, buildOf, latestByAccount, parseAccounts, publicationsOf, syncPublications, versionsList,
 } from "./deployVersions";
 
 /** Publications de l'appelant à jour (dépôt d'IA relu s'il en a un). */
@@ -66,7 +66,7 @@ export const checkOnline = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KE
   // Un compte à la fois : au plus 2 requêtes Leek Wars chacun, au débit de lwSend.
   for (const a of accounts.filter((x) => ids.includes(x.farmerId))) {
     const p = online.get(a.farmerId);
-    const attendu = p ? { numero: Number.isInteger(p.number) ? (p.number as number) : null, commit: p.commit.slice(0, 7) } : null;
+    const attendu = p ? { numero: Number.isInteger(p.number) ? (p.number as number) : null, build: buildOf(p), commit: p.commit.slice(0, 7) } : null;
     const { annonce, erreur } = await announced(a.farmerId);
     comptes.push({
       farmerId: a.farmerId, name: a.name, etat: conformity(annonce, attendu), annonce, attendu, erreur,

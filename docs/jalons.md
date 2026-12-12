@@ -211,6 +211,25 @@ Stockés en champ `indicators` (~1 Ko) par combat, jamais les actions brutes.
   `docs/etude-revue-combats.md`), rangée dans `reviews` (lecture : propriétaire).
 - « Ouvrir le ticket » : `reviewIssue`, une issue par faille (réservation en transaction), avertissement « texte écrit
   par Claude, à relire », @ neutralisés, plafond commun de 20 issues par jour ; trace aussi dans `aiRequests`.
+- Revue corrigée après les tickets #101 à #103 (chiffres justes, conclusions fausses) :
+  - Journal plus complet (`reduceLogs`) : en plus, lignes `[Book] beam` (totaux), prévision à 2 tours, pertes, soins et
+    boucliers ennemis, `[Reachable]`, lignes des bulbes à part ; décimales abrégées ; priorité aux tours cités, aux 3 derniers, aux
+    plus grosses pertes, aux tours à 0 PT et aux écartés létaux ; troncature annoncée (« tours omis … »). PV et cases de chaque poireau
+    par tour, tirés du combat rangé. Budgets 20 000 / 12 000 / 7 000 caractères par combat, entrée ≤ 160 000.
+  - Vérifications mécaniques sans Claude (`reviewChecks.ts`) : plan écarté présent ou non dans le faisceau et écart de total ; danger de la
+    case finale contre perte subie au tour suivant ; fréquences par version (version et précédente). Cases atteignables sans les
+    alliés : non calculées (pas de calcul de chemin côté serveur), dit tel quel à Claude.
+  - Fiche `docs/avant-de-juger.md` du dépôt d'IA (12 000 caractères au plus, absente : la revue tourne sans) et mémoire des verdicts
+    (issues `wontfix` / `traitement-valide`, dernier commentaire, liste de `refactoring/`), données non fiables.
+  - Passe contradictoire (poste `revue-contradictoire`, réflexion élevée) : chaque faille « confirmée », « infirmée » ou « non tranchée »
+    avec motif et ligne qui tranche. Seule une faille confirmée ouvre un ticket (`reviewIssue` refuse les autres et les revues
+    antérieures) ; l'écran affiche le verdict et le motif. Délai porté à 900 s. Coût estimé par revue : 0,25–0,30 $ avant,
+    0,55–0,75 $ après (deux appels, entrée ~3 fois plus grande).
+  - Revue payée jamais perdue : rangée dès la première passe (contrôle « en cours », échéance `jusqua`), complétée après la
+    seconde ; chaque appel reçoit le temps restant moins 30 s, sans relance ; fiche et mémoire lues en parallèle en 25 s au plus.
+  - Garde des tickets (`issueText.ts`) : un texte écrit par Claude ou par un tiers qui porte une ouverture de bloc ```kassleek
+    (même déguisée) est refusé, puisque le dépôt d'IA appliquerait et déploierait ce bloc sans relecture ; commentaires et balises
+    HTML, mentions et renvois vers d'autres dépôts neutralisés. Le dialogue d'ouverture montre le ticket entier (`preview`).
 
 ## Combats complets dans HQ (2026-12-04)
 
@@ -568,3 +587,38 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   ne les ont pas depuis le détail rangé (`fightRaw`), sans appel à Leek Wars, et ne réécrit que ces champs (`withShields`) :
   la vue des statistiques ne change pas, aucun jour n'est marqué. Détail non rangé : champs à null (inconnus). Au plus les 50
   combats d'un appel, une fois par combat : ni rafale, ni planificateur.
+
+## Banc de combats : M1 à M4, moteur officiel (2026-12-11 et 12, ADR-005)
+
+| # | Jalon | Critère de réussite vérifiable | Statut |
+|---|---|---|---|
+| M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur ; carte « Sonde du moteur » retirée de l'écran le 2026-12-12, mode gardé côté serveur) joue 8 tâches × 5 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, joué sur Cloud Run les 11 et 12 décembre |
+| M2 | Contrôle de la campagne de sensibilité (phase 0) : `runEngineProbe({mode: "controle"})` (bouton retiré avec la carte, mode gardé côté serveur) ; 32 combats du profil en ligne (16 en miroir, 16 contre `Test_Soigneur`) et 8 rejeux d'une variante « plus offensif » (attaque et avance au niveau au-dessus, `Banc/Variante_offensif.ts` généré par le serveur) aux mêmes graines | 40 combats rendus ; affichés : bilan, marge de PV et tours par groupe, avantage du premier camp en miroir, paires variante/témoin (différents, meilleurs, écart moyen) | livré, joué le 2026-12-12 sur Kassbi (40 sur 40) |
+| M3 | Comparaison des builds : `runEngineProbe({mode: "builds"})` (bouton retiré avec la carte, mode gardé côté serveur) ; build en ligne, build magie (force passée en magie, Lance-flammes, Double gun, Venin) et build mixte (même capital partagé), 8 graines contre `Test_Soigneur` et 8 en duel contre le build en ligne ; recettes fixées dans `buildVariants`, niveau 90 requis | 40 combats rendus ; affichés : bilan, marge et tours par build et adversaire, paires contre le build en ligne | livré, jamais joué : remplacé par le tournoi (M4) |
+| M4 | Tournoi d'archétypes (analyse de sensibilité des profils et des builds) : `runEngineProbe({mode: "tournoi", config})`, carte « Tournoi d'archétypes » de Combats → Sensibilité ; chaque candidat (build × profil) joue chaque adversaire (build et profil choisis) sur les mêmes graines ; builds, profils (neuf poids aux niveaux nommés), adversaires et graines réglés à l'écran, validés par `tournamentConfig` ; jusqu'à 1 000 combats par tournoi (200 tâches de 5, 8 de front), 1 200 par jour | tableaux : classement des candidats, par build, par profil, build et profil contre adversaire (score, marge de PV, tours) ; export `?probes=1` | livré, premier tournoi lancé le 2026-12-12 (480 combats, version 48) |
+
+- Lanceur et script d'entrée joués hors Docker et dans l'image construite en session (base locale : même empreinte, autorité du
+  proxy de la session ajoutée) ; appel réel à Cloud Run, IAM, adresses signées et Artifact Registry non vérifiés.
+- Essai local avec le code de Kassbi (ADR-005) : 20 combats sur 20, ~2,5 min par combat, 10 combats ≈ 30 min (plafond de
+  tâche porté à 60 min) ; un jumeau coupé à froid a divergé : « même graine » peut répondre « non » sous charge.
+- Sonde du 2026-12-11 sur Cloud Run (Kassbi, horloge relâchée) : 0 coupure, graines identiques, tour le plus long 5,2 s ; mais
+  28 combats rendus sur 40, les 4 tâches arrêtées au délai (combat : médiane 158 s, max 582 s ; 29 507 vCPU-s). D'où 8 tâches
+  × 5 combats, budget de durée par tâche (arrêt propre, `nonJoues`) et PV finaux par camp (`margePv`).
+- Constats du stratège (2026-12-11) pris en compte dans M2 : adversaire soigneur (nuls au tour 64, dégâts repris par les
+  soins), attaque et avance parmi les poids qui varient, nuls et marge de PV mesurés à part.
+- Contrôle du 2026-12-12 sur Kassbi (40 sur 40, sans coupure) : 18 nuls sur 40 (9 sur 16 contre le soigneur) ; variante plus
+  offensive sur 8 paires : 4 V 1 D 3 N contre 5 V 1 D 2 N, marge meilleure 5 fois sur 8 ; marge en miroir de −82 à +74 : le
+  bruit d'un combat dépasse l'effet d'un cran de poids, le criblage de 16 profils est abandonné au profit des builds (M3).
+- Hors M2 : criblage factoriel des profils (phase 1), pool d'adversaires réels, mesure à 1 vCPU.
+- Écran Sensibilité au 2026-12-12 (`tournoi_moteur.dart`) : seul le tournoi s'y lance. Deux onglets, « Résultats » (état du
+  dernier tournoi, tournois à cumuler, tableaux) et « Réglages et lancement » (builds, profils, adversaires, graines, estimation
+  du coût, confirmation). La carte « Sonde du moteur » et ses boutons (sonde, contrôle, comparaison des builds) sont retirés.
+- Cumul : chaque tournoi enregistre la version de l'IA ; les tournois cochés de mêmes builds, profils et adversaires se cumulent
+  (`tournoi_cumul.dart`), un jeu de tableaux par version ou un seul si « Grouper les versions de l'IA » est coché.
+- Réglages : un build ou un profil peut être « Adversaire seulement (pas candidat) » ; modèles de profil tirés des robots
+  `Tests/Test_*.ts` et des livres `Main/*_Book.ts` ; menu « Réglages prêts » : défaut (4 archétypes × 5 profils, 480 combats) et
+  « PT de Kassbi » (10, 13 ou 15 PT à capital égal, build mage), « Force contre mage » (build actuel de Kassbi sous six
+  profils contre un mage, 180 combats) ; caractéristiques négatives acceptées (malus de composants).
+- Conservation : graines du tournoi dans `engineProbes/{id}.graines` ; déroulé et journaux de chaque combat archivés sans
+  expiration (`moteur/combats/{id}/t{tâche}.json.gz`), lus par l'export `?probe=<id>&combat=<clé>` (ADR-005). Reste à faire :
+  revoir un combat archivé dans le lecteur.

@@ -1,0 +1,4988 @@
+{
+ "format": "moteur-sonde/1",
+ "sonde": "sondeFixture0001",
+ "commit": "0000000000000000000000000000000000000000",
+ "sources": {
+  "DEPLOYED.ts": "// @version:5.8\nexport const DEPLOYED_VERSION = \"fixture\"\n",
+  "Toolbox/Approche.ts": "// @version:5.8\n/** Avance vers l'ennemi le plus proche et tire. */\nexport function approcheEtTire(): void {\n\tconst me = Fight.me\n\tconst enemy = Fight.getNearestEnemy()\n\tif (!enemy) return\n\tif (Fight.turn === 1 && me.weapons.length > 0) me.setWeapon(me.weapons[0])\n\tme.moveToward(enemy)\n\tme.useWeapon(enemy)\n\tme.useWeapon(enemy)\n}\n",
+  "Main/Essai_Book.ts": "// @version:5.8\n/** Livre d'essai de la sonde. */\nimport { DEPLOYED_VERSION } from \"../DEPLOYED.js\"\nimport { approcheEtTire } from \"../Toolbox/Approche.js\"\nexport function turn(): void {\n\tif (Fight.turn === 1) Debug.log(DEPLOYED_VERSION)\n\tapprocheEtTire()\n}\n",
+  "Tests/Test_Offensif.ts": "// @version:5.8\n/** Fonce et tire. */\nimport { approcheEtTire } from \"../Toolbox/Approche.js\"\nexport function turn(): void {\n\tapprocheEtTire()\n}\n",
+  "Tests/Test_Tank.ts": "// @version:5.8\n/** Reste sur place et tire à portée. */\nexport function turn(): void {\n\tconst enemy = Fight.getNearestEnemy()\n\tif (Fight.turn === 1 && Fight.me.weapons.length > 0) Fight.me.setWeapon(Fight.me.weapons[0])\n\tif (enemy) Fight.me.useWeapon(enemy)\n}\n"
+ },
+ "taches": [
+  [
+   {
+    "cle": "t0-c0",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": "A",
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 7919,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c1",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 15838,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c2",
+    "adversaire": "Test_Tank",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Tank"
+      }
+     ],
+     "random_seed": 23757,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c3",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 31676,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c4",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 39595,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c5",
+    "adversaire": "Test_Tank",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Tank"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 47514,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c6",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 55433,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c7",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 63352,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c8",
+    "adversaire": "Test_Tank",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Tank"
+      }
+     ],
+     "random_seed": 71271,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t0-c9",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 79190,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "cle": "t1-c0",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": "B",
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 87109,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c1",
+    "adversaire": "Test_Tank",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Tank"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 95028,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c2",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 102947,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c3",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 110866,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c4",
+    "adversaire": "Test_Tank",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Tank"
+      }
+     ],
+     "random_seed": 118785,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c5",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 126704,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c6",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 134623,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c7",
+    "adversaire": "Test_Tank",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Tank"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 142542,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c8",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 150461,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t1-c9",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 158380,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "cle": "t2-c0",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": "A",
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 7919,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c1",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 174218,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c2",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 182137,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c3",
+    "adversaire": "Test_Tank",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Tank"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 190056,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c4",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 197975,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c5",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 205894,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c6",
+    "adversaire": "Test_Tank",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Tank"
+      }
+     ],
+     "random_seed": 213813,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c7",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 221732,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c8",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 229651,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t2-c9",
+    "adversaire": "Test_Tank",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Tank"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 237570,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   }
+  ],
+  [
+   {
+    "cle": "t3-c0",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": "B",
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 87109,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c1",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 253408,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c2",
+    "adversaire": "Test_Tank",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Tank"
+      }
+     ],
+     "random_seed": 261327,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c3",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 269246,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c4",
+    "adversaire": "Test_Offensif",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Offensif"
+      }
+     ],
+     "random_seed": 277165,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c5",
+    "adversaire": "Test_Tank",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Tank"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 285084,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c6",
+    "adversaire": "miroir",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Miroir"
+      }
+     ],
+     "random_seed": 293003,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c7",
+    "adversaire": "Test_Offensif",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Test_Offensif"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 300922,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Test_Offensif",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Offensif.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c8",
+    "adversaire": "Test_Tank",
+    "camp": 1,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      },
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Essai"
+      },
+      {
+       "id": 2,
+       "name": "Test_Tank"
+      }
+     ],
+     "random_seed": 308841,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 1,
+        "name": "Test_Tank",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Tests/Test_Tank.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   },
+   {
+    "cle": "t3-c9",
+    "adversaire": "miroir",
+    "camp": 2,
+    "jumeau": null,
+    "scenario": {
+     "farmers": [
+      {
+       "id": 1,
+       "name": "Sonde",
+       "country": "fr"
+      },
+      {
+       "id": 98285,
+       "name": "Kassbi",
+       "country": "fr"
+      }
+     ],
+     "teams": [
+      {
+       "id": 1,
+       "name": "Miroir"
+      },
+      {
+       "id": 2,
+       "name": "Essai"
+      }
+     ],
+     "random_seed": 316760,
+     "max_turns": 64,
+     "type": 0,
+     "context": 2,
+     "entities": [
+      [
+       {
+        "id": 1,
+        "name": "Miroir",
+        "type": 0,
+        "farmer": 1,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 1
+       }
+      ],
+      [
+       {
+        "id": 98000,
+        "name": "Essai",
+        "type": 0,
+        "farmer": 98285,
+        "ai": "Main/Essai_Book.ts",
+        "level": 98,
+        "life": 1091,
+        "tp": 10,
+        "mp": 7,
+        "strength": 290,
+        "agility": 70,
+        "frequency": 150,
+        "wisdom": 80,
+        "resistance": -20,
+        "science": 0,
+        "magic": 0,
+        "cores": 7,
+        "ram": 6,
+        "weapons": [
+         60,
+         277
+        ],
+        "chips": [
+         6,
+         8,
+         30,
+         73,
+         144,
+         276
+        ],
+        "component_templates": [
+         297,
+         317,
+         321,
+         302,
+         304,
+         290
+        ],
+        "skin": 1,
+        "team": 2
+       }
+      ]
+     ]
+    }
+   }
+  ]
+ ],
+ "sorties": [
+  "https://storage.googleapis.com/exemple.firebasestorage.app/moteur/sondes/sondeFixture0001/resultat-0.json?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=exemple",
+  "https://storage.googleapis.com/exemple.firebasestorage.app/moteur/sondes/sondeFixture0001/resultat-1.json?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=exemple",
+  "https://storage.googleapis.com/exemple.firebasestorage.app/moteur/sondes/sondeFixture0001/resultat-2.json?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=exemple",
+  "https://storage.googleapis.com/exemple.firebasestorage.app/moteur/sondes/sondeFixture0001/resultat-3.json?X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Signature=exemple"
+ ]
+}

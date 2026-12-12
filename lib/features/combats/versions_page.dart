@@ -140,8 +140,8 @@ class _VersionsPageState extends State<VersionsPage> {
         }, const Duration(minutes: 2)) as Map,
       );
       if (!mounted) return;
-      final leeks = ((r['leeks'] as List?) ?? const []).cast<Map>()
-        ..sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
+      // Ordre du serveur : celui de l'onglet Équipe (comptes par nom, puis niveau décroissant).
+      final leeks = ((r['leeks'] as List?) ?? const []).cast<Map>().toList();
       if (r['history'] == null && _leekId == null && leeks.isNotEmpty) {
         _leeks = leeks;
         return await _choisir(leeks.first['id'] as int);

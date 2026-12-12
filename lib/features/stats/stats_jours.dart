@@ -11,7 +11,7 @@ library;
 /// Version du schéma des documents du jour que l'app sait lire : même valeur que `SCHEMA` (serveur,
 /// `functions/src/statsDays.ts`), vérifiée par `functions/test/fixtures/stats-days.json`. Un document d'un autre schéma
 /// est ignoré ([StatsPeriode.ignores]).
-const schemaStatsJours = 1;
+const schemaStatsJours = 2;
 
 /// Décalage de Paris sur l'UTC à l'instant [utc] : heure d'été (UTC+2) du dernier dimanche de mars à 1 h UTC au dernier
 /// dimanche d'octobre à 1 h UTC, sinon UTC+1 (règle de l'Union européenne). Aucun paquet de fuseaux : la règle suffit.

@@ -358,7 +358,7 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           for (final f in fights)
-            FightTile(f, onTap: () => _ouvrirAnalyse(context, f)),
+            FightTile(f, onTap: () => ouvrirAnalyseTest(context, f)),
         ],
       );
     },
@@ -367,7 +367,7 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
 
 /// Ouvre l'analyse d'un combat de test ; contre un de nos poireaux, demande d'abord quel camp analyser (les deux
 /// journaux sont rangés).
-Future<void> _ouvrirAnalyse(BuildContext context, Map f) async {
+Future<void> ouvrirAnalyseTest(BuildContext context, Map f) async {
   final adversaire = f['opponent'] as Map?;
   var cote = false;
   if (adversaire != null) {

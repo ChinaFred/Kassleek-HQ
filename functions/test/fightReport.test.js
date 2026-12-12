@@ -59,3 +59,16 @@ test("résumé d'un ancien rapport : listes cuts et interruptions gardées, sans
   assert.deepStrictEqual(s, { cuts: [{ who: "A", count: 2 }], interruptions: [{ who: "A", count: 1 }], tp: [] });
   assert.strictEqual(isReportSummary(null), false);
 });
+
+test("cartes de danger partielles : lignes [Threat] … TRUNCATED de nos entités, une par tour, résumé compté", () => {
+  const logs = { 98: {
+    1: [[0, 1, "[Threat] 40/120 cells, danger max 300.0 min 0.0, safest (1,2), 2 armed enemies, 80 pairs, 30 LoS, TRUNCATED"]],
+    2: [[0, 1, "[Threat] 120/120 cells, danger max 300.0 min 0.0, safest (1,2), 2 armed enemies, 80 pairs, 30 LoS"]],
+    3: [[0, 1, "[Threat] 10/120 cells, danger max 3.0 min 0.0, safest none, 1 armed enemies, 8 pairs, 3 LoS, TRUNCATED"],
+      [1, 1, "[Threat] 1/2 cells, danger max 3.0 min 0.0, safest none, 1 armed enemies, 8 pairs, 3 LoS, TRUNCATED"]],
+  } };
+  const r = fightReport(fight, logs, ["Kassbi"], {});
+  assert.deepStrictEqual(r.threatPartial, [{ turns: [1, 2], who: "Kassbi", text: "carte de danger partielle", count: 2 }]);
+  assert.deepStrictEqual(r.searchCuts, []);
+  assert.deepStrictEqual(reportSummary(r).threatPartial, [{ who: "Kassbi", count: 2 }]);
+});

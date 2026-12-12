@@ -1,7 +1,7 @@
 # Kass'leek HQ
 
 App Flutter/Dart de pilotage multi-comptes Leek Wars : déploiement des IA, équipement, combats, statistiques,
-recommandations par IA. Pas de rejeu écrit par HQ : un combat s'affiche par le lecteur officiel de Leek Wars, programme séparé sous GPL v3 dans `lecteur/` (jamais importé par l'app), servi par un second site Hosting (ADR-004). Réponses en français.
+recommandations par IA. Pas de rejeu écrit par HQ : un combat s'affiche par le lecteur officiel de Leek Wars, programme séparé sous GPL v3 dans `lecteur/` (jamais importé par l'app), servi par un second site Hosting (ADR-004). Les combats simulés sont joués par le moteur officiel, programme séparé dans `moteur/` (jamais importé), sur un job Cloud Run (ADR-005). Réponses en français.
 
 ## Plateformes et pile
 
@@ -13,7 +13,8 @@ côté serveur et jamais renvoyés. Manuel du dépôt d'IA : `docs/manuel-depot-
 
 ## Séparation des dépôts
 
-- Ici : uniquement le code de l'app, plus le lecteur de combat `lecteur/` (programme séparé, ADR-004).
+- Ici : uniquement le code de l'app, plus le lecteur de combat `lecteur/` (programme séparé, ADR-004) et l'image du moteur
+  de combat `moteur/` (programme séparé : générateur officiel cloné au build, lanceur et script d'entrée ; ADR-005).
 - Hors de ce dépôt : sources des IA (`leekwars-ais`, ou le dépôt d'IA choisi par chaque utilisateur) et scripts garden
   (Python), appelés par l'app.
 
@@ -40,7 +41,7 @@ Les sous-agents ne lancent pas d'autres agents : la session principale enchaîne
 ```
 lib/
   core/       accès aux Functions, journalisation des erreurs
-  features/   un dossier par fonctionnalité (equipe, equipement, combats, stats, optimisation)
+  features/   un dossier par fonctionnalité (equipe, combats, stats, optimisation, deploiement, reglages)
 functions/    Cloud Functions : Leek Wars, GitHub Actions, Claude
 ```
 
@@ -61,4 +62,9 @@ données, `ValueNotifier` pour les choix locaux (compte actif, filtres). Riverpo
 - Autonomie : la session principale commite et pousse sans demander, dès que `flutter analyze` (et `npm run build`
   dans `functions/` si touché) passe. Elle avance seule de jalon en jalon (`docs/jalons.md`) et ne pose une
   question que si un choix ne peut pas se trancher par un défaut raisonnable.
+- Documentation dans le même commit que le code. Un changement d'écran, de Function, de plafond, de format ou du moteur met à
+  jour ce qui le décrit : `docs/jalons.md` (ce que fait l'app, statut des jalons), l'ADR concerné (`docs/decisions/`),
+  `moteur/README.md`, ce fichier si la structure change. Quand tu retires ou renommes un écran, un bouton ou une Function,
+  cherche son nom dans `docs/`, `moteur/README.md` et ici (`grep -rn`), et corrige chaque mention. Le message de fin de tâche
+  dit quels documents ont été mis à jour, ou « aucune doc concernée ».
 - Restent sur demande : supprimer des données, toucher aux secrets, actions dans `leekwars-ais` (issues comprises).

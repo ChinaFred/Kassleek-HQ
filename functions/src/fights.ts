@@ -15,18 +15,48 @@ import { farmerTalentsOf } from "./fightSet";
 /** Erreur lisible pour l'app : refus de Leek Wars traduit, compte sans identifiants, panne. Partagé avec les combats de test. */
 export function toHttps(e: any): HttpsError {
   if (e instanceof HttpsError) return e;
-  if (e instanceof LwError) return new HttpsError("failed-precondition", LW_ERRORS[e.code] ?? `Leek Wars refuse : ${e.code}`);
+  if (e instanceof LwError) return new HttpsError("failed-precondition", LW_ERRORS[fightCode(e.code)] ?? `Leek Wars refuse : ${e.code}`);
   if (e instanceof NoCredentials) return new HttpsError("failed-precondition", e.message);
   return new HttpsError("unavailable", String(e?.message ?? e));
 }
 
+/** Code de refus sans ses préfixes : Leek Wars rend `error_fight_x`, `fight_x` ou `x` selon l'appel. */
+export const fightCode = (code: string) => code.replace(/^error_/, "").replace(/^fight_/, "");
+
+const GENERATING = "already_has_fight_in_generation";
+
+/** Refus passager : le combat précédent est encore en génération, le lancement suivant passe après une courte attente. */
+export const stillGenerating = (e: any) => e instanceof LwError && fightCode(e.code) === GENERATING;
+
+/**
+ * Adversaire proposé puis refusé par Leek Wars. Relevé le 11 déc. 2026 sur un poireau de niveau 1 : environ 9 refus sur 10,
+ * sans lien avec l'adversaire (le même, refusé deux fois, passe à la troisième) ; rien dans sa fiche ne l'annonce.
+ */
+export const targetGone = (e: any) => e instanceof LwError && ["target_not_in_garden", "enemy_not_in_arena"].includes(fightCode(e.code));
+
+// Refus « plus dans le potager » tolérés pour un même combat avant d'arrêter le lot.
+const MAX_REFUSED = 60;
+
 const LW_ERRORS: Record<string, string> = {
-  error_fight_target_not_in_garden: "Cet adversaire n'est plus disponible : recharge la liste.",
+  target_not_in_garden: "Leek Wars refuse ses propres adversaires (« plus dans le potager ») malgré plusieurs essais : relance, les combats restants partiront.",
+  enemy_not_in_arena: "Leek Wars refuse ses propres adversaires (« plus dans le potager ») malgré plusieurs essais : relance, les combats restants partiront.",
+  [GENERATING]: "Le combat précédent est encore en génération sur Leek Wars : relance dans un instant.",
   not_enough_fights: "Plus de combats disponibles aujourd'hui sur ce compte.",
+  enemy_not_valid_ai: "L'IA de cet adversaire n'est pas valide.",
+  no_such_enemy: "Cet adversaire n'existe plus.",
   no_such_leek: "Poireau introuvable.",
+  not_your_leek: "Leek Wars ne reconnaît pas ce poireau comme le tien.",
+  opponent_is_your_leek: "Leek Wars refuse un combat contre un de tes poireaux.",
+  opponent_is_your_account: "Leek Wars refuse un combat contre un autre de tes comptes.",
+  composition_no_fights: "Cette composition n'a plus de combats.",
   team_disabled: "Combats d'équipe désactivés sur ce compte.",
   farmer_disabled: "Combats de fermier désactivés sur ce compte.",
 };
+
+// Attente entre deux essais quand le combat précédent est encore en génération, et durée totale laissée au lot
+// (sous le délai d'appel de l'app, 70 s dans `lib/core/server.dart`).
+const GENERATING_WAIT_MS = 2000;
+const BATCH_BUDGET_MS = 55_000;
 
 const leekOf = (leekId: number, uid: string) => ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
 
@@ -104,7 +134,9 @@ export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =>
 
 /**
  * Lance `count` combats (1 à 20) en solo, fermier ou équipe. Avec `targetId`, contre cet adversaire (count = 1) ;
- * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés. S'arrête au premier refus.
+ * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés. S'arrête au premier refus, sauf « combat
+ * en génération » (refus passager de Leek Wars entre deux lancements rapprochés) : nouvel essai après une courte attente,
+ * et sauf adversaire que Leek Wars refuse (« plus dans le potager », refus aléatoire) : nouvel essai, 60 au plus par combat.
  */
 export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
   const uid = await requireMember(req);
@@ -121,18 +153,32 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   const db = getFirestore();
   const started: number[] = [];
   let stoppedBy: string | null = null;
+  const deadline = Date.now() + BATCH_BUDGET_MS;
   for (let i = 0; i < count; i++) {
     try {
-      let target = targetId;
-      if (target == null) {
-        const opponents = await opponentsOf(t);
-        if (!opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé.");
-        target = opponents[Math.floor(Math.random() * opponents.length)].id;
+      // Adversaires proposés, relus une fois par combat. Refus « plus dans le potager » : Leek Wars retire une poignée
+      // d'adversaires au hasard à chaque lancement, donc un adversaire refusé peut passer à l'essai suivant.
+      const opponents = targetId == null ? await opponentsOf(t) : [];
+      if (targetId == null && !opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé.");
+      let res: any;
+      for (let refused = 0; ; ) {
+        const target = targetId ?? (opponents[Math.floor(Math.random() * opponents.length)].id as number);
+        const [path, body] = t.kind === "solo" ? ["garden/start-solo-fight", { leek_id: t.leek.id, target_id: target }]
+          : t.kind === "farmer" ? ["garden/start-farmer-fight", { target_id: target }]
+          : ["garden/start-team-fight", { composition_id: t.compositionId, target_id: target }];
+        try {
+          res = await lwAuth(t.farmerId, "POST", path, body);
+          break;
+        } catch (e) {
+          if (stillGenerating(e) && Date.now() + GENERATING_WAIT_MS < deadline) {
+            await new Promise((r) => setTimeout(r, GENERATING_WAIT_MS));
+          } else if (targetGone(e) && ++refused < MAX_REFUSED && Date.now() < deadline) {
+            continue;
+          } else {
+            throw e;
+          }
+        }
       }
-      const [path, body] = t.kind === "solo" ? ["garden/start-solo-fight", { leek_id: t.leek.id, target_id: target }]
-        : t.kind === "farmer" ? ["garden/start-farmer-fight", { target_id: target }]
-        : ["garden/start-team-fight", { composition_id: t.compositionId, target_id: target }];
-      const res: any = await lwAuth(t.farmerId, "POST", path, body);
       const fightId = Number(res?.fight ?? res?.fight_id ?? res?.id);
       if (!Number.isInteger(fightId)) throw new HttpsError("internal", "Réponse inattendue de Leek Wars au lancement.");
       await db.doc(`fights/${fightId}`).set({

@@ -306,7 +306,7 @@ class _StatsPageState extends State<StatsPage> {
     } on ServerException catch (e) {
       // Déjà journalisée par callServer.
       _aForcer.addAll(lot);
-      noter('Mise à jour des totaux impossible : ${e.message}');
+      noter('Mise à jour des totaux impossible. ${e.message}');
     } catch (e, s) {
       debugPrint('Mise à jour des totaux impossible : $e\n$s');
       _aForcer.addAll(lot);
@@ -1263,15 +1263,18 @@ class _ConstatsClaudeState extends State<_ConstatsClaude>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
+            // Wrap : sur un écran étroit le bouton passe sous le titre au lieu de l'écraser.
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: Text(
-                    date == null
-                        ? 'Constats Claude'
-                        : 'Constats Claude du ${date.day}/${date.month}',
-                    style: theme.textTheme.titleMedium,
-                  ),
+                Text(
+                  date == null
+                      ? 'Constats Claude'
+                      : 'Constats Claude du ${date.day}/${date.month}',
+                  style: theme.textTheme.titleMedium,
                 ),
                 // Décryptage lancé avant l'arrivée sur l'écran (marqueur du serveur) : bouton désactivé, les constats
                 // s'affichent à leur arrivée.

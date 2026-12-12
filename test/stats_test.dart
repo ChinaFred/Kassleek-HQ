@@ -420,7 +420,7 @@ void main() {
     expect(poireauxParCombats(fights, parmi: {'A', 'B'}), ['A']);
     expect(filtrer(fights, type: 0, parmi: {'A', 'B'}).length, 1);
   });
-  test('versions par commit : une version sans numéro n\'est pas perdue', () {
+  test('versions par numéro de logique (builds ensemble) : une version sans numéro n\'est pas perdue', () {
     Map<String, dynamic> f(int date, String? commit, [int? n]) => {
       'type': 0,
       'context': 2,
@@ -432,17 +432,17 @@ void main() {
     final all = [
       f(1, 'aaa1111', 21),
       f(2, 'bbb2222', 23),
-      f(3, 'bbb2222', 23),
+      f(3, 'eee5555', 23), // build 23.1 : même logique que 23
       f(4, 'ccc3333'), // version sans numéro
       f(5, null),
     ];
-    expect(filtrer(all, type: 0, version: 'bbb2222').length, 2);
+    expect(filtrer(all, type: 0, version: 'v23').length, 2);
     expect(filtrer(all, type: 0, version: 'ccc3333').single['date'], 4);
     expect(filtrer(all, type: 0).length, 5);
     expect(versionsPresentes(all), [
       (cle: 'ccc3333', libelle: 'version ccc3333', n: 1),
-      (cle: 'bbb2222', libelle: 'version 23', n: 2),
-      (cle: 'aaa1111', libelle: 'version 21', n: 1),
+      (cle: 'v23', libelle: 'version 23', n: 2),
+      (cle: 'v21', libelle: 'version 21', n: 1),
     ]);
     expect(bilanVersions(all).map((v) => v.libelle), [
       'version ccc3333',

@@ -159,7 +159,7 @@ class _Apercu extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Aperçu de ${libelleVersion(r['numero'], r['sha7'])} — ${r['titre'] ?? r['sujet']}',
+            'Aperçu de ${libelleVersion(r['numero'], r['sha7'], r['build'])} — ${r['titre'] ?? r['sujet']}',
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: 4),
@@ -285,7 +285,7 @@ class _Compte extends StatelessWidget {
                 [
                   enLigne == null
                       ? 'En ligne : version inconnue'
-                      : 'En ligne : ${libelleVersion(enLigne['numero'], enLigne['commit'])}',
+                      : 'En ligne : ${libelleVersion(enLigne['numero'], enLigne['commit'], enLigne['build'])}',
                   if (c['versionRemplacee'] is num) 'remplacée',
                 ].join(' · '),
                 style: theme.textTheme.bodySmall,

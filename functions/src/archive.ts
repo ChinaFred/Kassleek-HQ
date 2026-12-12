@@ -53,11 +53,16 @@ export function historyIds(payload: any): number[] {
   return [...new Set<number>(ids)].sort((a, b) => b - a);
 }
 
-export type Publication = { account: string; id: string; commit: string; number?: number | null; subject?: string; message?: string; published_at: number };
+/** Publication du dépôt d'IA. `build` : 46.1 → 1 (profils ou répliques seuls) ; `former_number` : numéro d'avant un rangement (47 → 46.1). */
+export type Publication = {
+  account: string; id: string; commit: string; number?: number | null; build?: number | null; former_number?: number | null;
+  subject?: string; message?: string; published_at: number;
+};
 
 const versionLine = (p: Publication) => (p.message ?? "").split("\n").find((l) => l.startsWith("Version:"))?.slice(8).trim() || null;
 const versionOf = (p: Publication, from: "journal" | "publication") => ({
-  commit: p.commit.slice(0, 7), number: Number.isInteger(p.number) ? p.number! : null, subject: p.subject ?? null,
+  commit: p.commit.slice(0, 7), number: Number.isSafeInteger(p.number) ? p.number! : null,
+  build: Number.isSafeInteger(p.build) && p.build! > 0 ? p.build! : 0, subject: p.subject ?? null,
   version: versionLine(p), publishedAt: p.published_at, from,
 });
 /**
@@ -67,8 +72,11 @@ const versionOf = (p: Publication, from: "journal" | "publication") => ({
 export const replacesVersion = (storedFrom: unknown, next: { from: string } | null): boolean =>
   storedFrom !== "journal" || next?.from === "journal";
 
-/** Ligne de version écrite par l'IA au début du combat : « Version : 9 (38834d2) — titre » ou « Version : de569fe — titre ». */
-const LOG_VERSION = /^Version : (?:(\d+) \()?([0-9a-f]{7,40})\)? — (.*)$/;
+/**
+ * Ligne de version écrite par l'IA au début du combat : « Version : 9 (38834d2) — titre », « Version : 46.1 (fa3187a) — titre »
+ * (build) ou « Version : de569fe — titre ».
+ */
+const LOG_VERSION = /^Version : (?:(\d{1,6})(?:\.(\d{1,6}))? \()?([0-9a-f]{7,40})\)? — (.*)$/;
 
 /**
  * Version d'IA d'un combat. D'abord la ligne « Version : » écrite par l'IA dans son journal : elle fait foi, complétée par la
@@ -81,11 +89,12 @@ export function fightVersion(logs: any, pubs: Publication[], account: string, da
       for (const e of Array.isArray(entries) ? entries : []) {
         const m = LOG_VERSION.exec(String(e?.[2] ?? ""));
         if (!m) continue;
-        const p = pubs.find((x) => x.commit.startsWith(m[2]));
+        // La publication de ce commit fait foi pour le numéro (rangement 47 → 46.1 fait après coup).
+        const p = pubs.find((x) => x.commit.startsWith(m[3]));
         if (p) return versionOf(p, "journal");
         return {
-          commit: m[2].slice(0, 7), number: m[1] ? Number(m[1]) : null, subject: null, version: m[3].trim().slice(0, 300) || null,
-          publishedAt: null, from: "journal" as const,
+          commit: m[3].slice(0, 7), number: m[1] ? Number(m[1]) : null, build: m[2] ? Number(m[2]) : 0, subject: null,
+          version: m[4].trim().slice(0, 300) || null, publishedAt: null, from: "journal" as const,
         };
       }
     }
@@ -546,7 +555,7 @@ export async function repairVersions(adminUid: string, pubs: Publication[], name
   });
   const todo = all.slice(0, MAX_REPAIR);
   if (full && all.length <= MAX_REPAIR) await mark.set({ done: true, at: Date.now() });
-  let changed = 0;
+  let changed = await renumberVersions(adminUid, pubs);
   for (const d of todo) {
     try {
       const raw = await loadRaw(Number(d.id));
@@ -555,6 +564,38 @@ export async function repairVersions(adminUid: string, pubs: Publication[], name
       changed++;
     } catch (e: any) {
       console.error(`Archivage : version du combat ${d.id} non corrigée`, e?.message ?? e);
+    }
+  }
+  return changed;
+}
+
+/**
+ * Combats d'une version rangée avec une autre (`former_number`, ex. 47 → 46.1) : numéro et build repris de la publication de leur
+ * commit. Combats de l'administrateur seul (ses publications) ; peu de combats, une fois (ensuite plus aucun ne porte l'ancien numéro). Les jours des statistiques
+ * concernés sont remis à recalculer par `markStatsDays`.
+ */
+export async function renumberVersions(ownerUid: string, pubs: Publication[]): Promise<number> {
+  const db = getFirestore();
+  let changed = 0;
+  const formers = new Map<number, Publication[]>();
+  for (const p of pubs) {
+    if (!Number.isSafeInteger(p.former_number) || p.former_number === p.number) continue;
+    formers.set(p.former_number!, [...(formers.get(p.former_number!) ?? []), p]);
+  }
+  // 20 numéros rangés par passage au plus, MAX_REPAIR combats chacun : un combat déjà renuméroté ne ressort plus.
+  for (const [former, list] of [...formers].slice(-20)) {
+    const snap = await db.collection("fights").where("ownerUid", "==", ownerUid).where("aiVersion.number", "==", former)
+      .select("aiVersion").limit(MAX_REPAIR).get();
+    for (const d of snap.docs) {
+      const commit = String(d.get("aiVersion.commit") ?? "");
+      const p = list.find((x) => commit.length >= 7 && x.commit.startsWith(commit));
+      if (!p || (p.number === former)) continue;
+      try {
+        await d.ref.update({ aiVersion: { ...d.get("aiVersion"), ...versionOf(p, d.get("aiVersion.from") === "journal" ? "journal" : "publication") } });
+        changed++;
+      } catch (e: any) {
+        console.error(`Archivage : combat ${d.id} non renuméroté (version ${former})`, e?.message ?? e);
+      }
     }
   }
   return changed;

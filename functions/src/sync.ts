@@ -48,7 +48,7 @@ export const addAccount = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
 /** Traductions françaises publiques du front officiel (leek-wars/leek-wars, `src/lang/fr/{file}.json`), jamais copiées
  * dans ce dépôt : noms des objets (lus à chaque synchro ; en cas d'échec, l'app affiche le nom anglais du jeu) et
  * libellés des effets (recommandations, J9). Échec journalisé, rend un objet vide. */
-export async function frenchTexts(file: "weapon" | "chip" | "effect" | "leekscript" | "entity"): Promise<Record<string, string>> {
+export async function frenchTexts(file: "weapon" | "chip" | "effect" | "leekscript" | "entity" | "component"): Promise<Record<string, string>> {
   try {
     const r = await fetch(`https://raw.githubusercontent.com/leek-wars/leek-wars/master/src/lang/fr/${file}.json`,
       { signal: AbortSignal.timeout(10_000) });
@@ -107,10 +107,58 @@ export async function syncCatalog() {
   await getFirestore().doc("meta/catalog").set({ items, templates, syncedAt: FieldValue.serverTimestamp() }, { merge: true });
 }
 
+/**
+ * Noms des composants par id d'objet (`item/get-all`, type 8 ; nom français du front officiel quand il existe), gardés 24 h
+ * dans `meta/componentNames`. Relecture en échec : derniers noms rangés, sinon objet vide (composant affiché par numéro).
+ */
+const COMPONENT_TYPE = 8;
+export function componentNames(): Promise<Record<string, string>> {
+  return cached("meta/componentNames", 24 * 3600 * 1000, async () => {
+    try {
+      const [items, fr] = await Promise.all([lwGet<Record<string, any>>("item/get-all"), frenchTexts("component")]);
+      const value: Record<string, string> = {};
+      for (const it of Object.values(items ?? {})) {
+        if (it?.type === COMPONENT_TYPE && typeof it.name === "string") value[String(it.id)] = typeof fr[it.name] === "string" ? fr[it.name] : it.name;
+      }
+      return { value, keep: Object.keys(value).length > 0 };
+    } catch (e: any) {
+      console.error("Noms des composants illisibles", e?.message ?? e);
+      return { value: {}, keep: false };
+    }
+  });
+}
+
+/** Composants posés (`leek/get`, cases vides `null`) ou d'un équipement nommé : modèle et nom. */
+export function componentsOf(list: unknown, names: Record<string, string>): { template: number; name: string | null }[] {
+  return (Array.isArray(list) ? list : []).filter((c: any) => c && Number.isInteger(c.template))
+    .map((c: any) => ({ template: c.template as number, name: names[String(c.template)] ?? null }));
+}
+
+const ints = (l: unknown): number[] => (Array.isArray(l) ? l : []).filter((x): x is number => Number.isInteger(x));
+
+/** Équipements nommés du compte (`loadout/get-all`) : armes et puces par id d'objet, composants, caractéristiques. */
+export function loadoutsOf(payload: any, names: Record<string, string>) {
+  const list = Array.isArray(payload?.loadouts) ? payload.loadouts : [];
+  return list.filter((l: any) => l && Number.isInteger(l.id)).map((l: any) => ({
+    id: l.id as number, name: String(l.name ?? `Équipement ${l.id}`), weapons: ints(l.weapons), chips: ints(l.chips),
+    components: componentsOf(l.components, names),
+    stats: l.stats && typeof l.stats === "object" && !Array.isArray(l.stats) ? l.stats : {},
+  }));
+}
+
+/** Combats restants du compte (`garden/get`) ; null si la réponse ne porte pas de nombre. */
+export function gardenOf(garden: any): { fights: number; maxFights: number | null } | null {
+  if (!garden || typeof garden.fights !== "number") return null;
+  return { fights: garden.fights, maxFights: typeof garden.max_fights === "number" ? garden.max_fights : null };
+}
+
 const owned = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template }));
 const stock = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x.id, template: x.template, quantity: x.quantity ?? 1 }));
 
-/** Synchronise un compte : équipe, poireaux (public) puis inventaire (session). Lève en cas d'échec de la partie publique. */
+/**
+ * Synchronise un compte : équipe, poireaux et leurs composants (public), puis, avec la session, inventaire, combats restants
+ * (`garden/get`) et équipements nommés (`loadout/get-all`). Lève en cas d'échec de la partie publique.
+ */
 export async function syncOne(farmerId: number) {
   const db = getFirestore();
   const ref = db.doc(`accounts/${farmerId}`);
@@ -128,11 +176,24 @@ export async function syncOne(farmerId: number) {
   let privateLeeks: Record<string, any> | null = null;
   // Mot de passe refusé par Leek Wars : la relecture planifiée ne retente pas ce compte (éviter de le faire bloquer).
   let credentialsRefused = false;
+  const names = await componentNames();
+  // Combats restants et équipements nommés : lus avec la session ; un échec garde la valeur rangée (journalisé).
+  let garden: ReturnType<typeof gardenOf> = null;
+  let loadouts: ReturnType<typeof loadoutsOf> | null = null;
   try {
     const self = await lwAuth<{ farmer: any }>(farmerId, "GET", "farmer/get-from-token");
     privateLeeks = self.farmer.leeks ?? {};
-    inventory = { weapons: stock(self.farmer.weapons), chips: stock(self.farmer.chips), fights: self.farmer.fights ?? null };
+    inventory = {
+      weapons: stock(self.farmer.weapons), chips: stock(self.farmer.chips), fights: self.farmer.fights ?? null,
+      components: stock(self.farmer.components).map((c) => ({ ...c, name: names[String(c.template)] ?? null })),
+    };
     habs = typeof self.farmer.habs === "number" ? self.farmer.habs : null;
+    // Repli des combats restants : le fermier vu par lui-même porte aussi `fights`.
+    garden = gardenOf({ fights: self.farmer.fights });
+    await lwAuth<{ garden: any }>(farmerId, "GET", "garden/get").then((g) => { garden = gardenOf(g.garden) ?? garden; })
+      .catch((e: any) => console.error(`Potager du fermier ${farmerId} illisible`, e?.message ?? e));
+    await lwAuth<any>(farmerId, "GET", "loadout/get-all").then((l) => { loadouts = loadoutsOf(l, names); })
+      .catch((e: any) => console.error(`Équipements nommés du fermier ${farmerId} illisibles`, e?.message ?? e));
   } catch (e: any) {
     if (!(e instanceof NoCredentials)) console.error(`Inventaire du fermier ${farmerId} illisible`, e?.message);
     inventoryError = String(e?.message ?? e);
@@ -152,6 +213,7 @@ export async function syncOne(farmerId: number) {
       farmerId, ownerUid, farmerName: farmer.name, teamId: team?.id ?? null, teamName: team?.name ?? null,
       skin: leek.skin ?? null, // numéro de skin (avatar) ; `hat` ignoré
       stats, baseStats, weapons: owned(leek.weapons), chips: owned(leek.chips),
+      components: componentsOf(leek.components, names), xp: leek.xp ?? null, upXp: leek.up_xp ?? null,
       maxWeapons: leek.max_weapons, maxChips: leek.max_chips,
       victories: leek.victories, defeats: leek.defeats, draws: leek.draws,
       syncedAt: FieldValue.serverTimestamp(),
@@ -160,6 +222,8 @@ export async function syncOne(farmerId: number) {
   batch.set(ref, {
     name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,
     ...(inventory ? { inventory, habs, inventoryAt: FieldValue.serverTimestamp() } : {}),
+    ...(garden ? { garden, gardenAt: FieldValue.serverTimestamp() } : {}),
+    ...(loadouts ? { loadouts } : {}),
     inventoryError, credentialsRefused, syncedAt: FieldValue.serverTimestamp(), lastError: null,
   }, { merge: true });
   await batch.commit();

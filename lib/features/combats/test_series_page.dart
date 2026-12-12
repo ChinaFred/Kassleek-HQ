@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../reglages/menu_compte.dart';
 import '../../core/access.dart';
 import '../../core/etats.dart';
 import '../../core/items.dart';
@@ -164,7 +165,10 @@ class _TestSeriesPageState extends State<TestSeriesPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Série de test')),
+      appBar: AppBar(
+        title: const Text('Série de test'),
+        actions: const [MenuCompte()],
+      ),
       body: StreamBuilder(
         key: ValueKey(_essai),
         stream: FirebaseFirestore.instance

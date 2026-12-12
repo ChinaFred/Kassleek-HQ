@@ -461,7 +461,7 @@ class _PoireauPageState extends State<PoireauPage> {
                   ),
                   const SizedBox(height: 16),
                 ];
-                final equipement = [
+                final equipement = <Widget>[
                   if (accSnap.hasError)
                     EtatErreur(
                       'Lecture du compte impossible : inventaire inconnu.',
@@ -507,6 +507,33 @@ class _PoireauPageState extends State<PoireauPage> {
                       ),
                     ),
                 ];
+                final composants = ((l['components'] as List?) ?? const [])
+                    .cast<Map>();
+                if (composants.isNotEmpty) {
+                  equipement.add(
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _Titre('Composants (${composants.length})'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final c in composants)
+                                Chip(
+                                  label: Text(
+                                    '${c['name'] ?? '#${c['template']}'}',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
                 final plusLoin = [
                   _Titre('Comprendre'),
                   _Comprendre(leek: l),

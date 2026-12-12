@@ -1,3 +1,4 @@
+import '../reglages/menu_compte.dart';
 import '../../core/icones.dart';
 
 import 'dart:async';
@@ -417,7 +418,10 @@ class FilQuestionsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Questions à Claude')),
+    appBar: AppBar(
+      title: const Text('Questions à Claude'),
+      actions: const [MenuCompte()],
+    ),
     body: FilQuestions(ctrl: ctrl, courant: courant, ids: ids),
   );
 }

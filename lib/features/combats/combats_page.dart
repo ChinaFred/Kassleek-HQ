@@ -57,13 +57,14 @@ class _CombatsPageState extends State<CombatsPage> {
 
   /// Après une synchro (bouton de la barre) : combats restants et compositions relus pour chaque compte affiché (un
   /// achat de combats fait sur le site apparaît), et suivi des combats encore en cours repris.
-  void _apresSynchro() {
+  Future<void> _apresSynchro() async {
     if (!mounted || synchro.passages == _synchroVue) return;
     _synchroVue = synchro.passages;
+    // Un compte après l'autre : des lectures simultanées font refuser des requêtes par Leek Wars (`rate_limit`).
     for (final f in _garden.value.keys.toList()) {
-      _loadRemaining(f);
+      await _loadRemaining(f);
     }
-    if (synchro.enAttente > 0) _refresh();
+    if (mounted && synchro.enAttente > 0) _refresh();
   }
 
   @override

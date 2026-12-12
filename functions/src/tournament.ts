@@ -268,13 +268,27 @@ export function readyConfigs(presets: TProfile[]): { nom: string; detail: string
     weapons: [45, 277, 60], chips: [8, 6, 73, 30, 10, 144],
   };
   const soin = DEFAULT_BUILDS.find((b) => b.nom === "Soin") as TBuild;
+  const actuel = { nom: "A actuel 10 PT", ...base, tp: 10, strength: 330, life: 1403 };
+  const typed = ["Equilibre", "Fonceur", "Offensif", "Prudent", "Soigneur"].map((n) => presets.find((p) => p.nom === n));
+  const magie = DEFAULT_BUILDS.find((b) => b.nom === "Magie") as TBuild;
+  // Force contre mage : le build actuel de Kassbi sous six profils, contre le seul archétype mage (10 % au premier tournoi).
+  const mage = typed.every((p) => p) ? [{
+    nom: "Force contre mage",
+    detail: "Le build actuel de Kassbi sous six profils (les cinq typés et le sien) contre un mage, 30 graines",
+    config: {
+      graines: 30,
+      builds: [actuel, { ...magie, seul: true }],
+      profils: [...(typed as TProfile[]).map((p) => ({ nom: p.nom, poids: p.poids })), { nom: "Kassbi", poids: kassbi.poids }],
+      adversaires: [{ build: "Magie", profil: "Equilibre" }],
+    },
+  }] : [];
   return [{
     nom: "PT de Kassbi",
     detail: "10, 13 ou 15 PT et un build mage, à capital égal, contre son build actuel et contre un soigneur",
     config: {
       graines: 15,
       builds: [
-        { nom: "A actuel 10 PT", ...base, tp: 10, strength: 330, life: 1403 },
+        actuel,
         { nom: "B 13 PT par la vie", ...base, tp: 13, strength: 330, life: 1043 },
         { nom: "C 13 PT par la force", ...base, tp: 13, strength: 240, life: 1403 },
         { nom: "D 15 PT mixte", ...base, tp: 15, strength: 255, life: 963 },
@@ -285,5 +299,5 @@ export function readyConfigs(presets: TProfile[]): { nom: string; detail: string
       profils: [{ nom: "Kassbi", poids: kassbi.poids }, { nom: "Soigneur", seul: true, poids: healer.poids }],
       adversaires: [{ build: "A actuel 10 PT", profil: "Kassbi" }, { build: "Soin", profil: "Soigneur" }],
     },
-  }];
+  }, ...mage];
 }

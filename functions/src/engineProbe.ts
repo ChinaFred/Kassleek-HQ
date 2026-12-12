@@ -48,7 +48,7 @@ export const URL_TTL_MS = (TASK_TIMEOUT_S + 30 * 60) * 1000;
 /** Au-delà, le suivi annule l'exécution et clôt la sonde (délai d'une tâche, démarrage compris, plus une marge). */
 export const FOLLOW_DEADLINE_MS = (TASK_TIMEOUT_S + 15 * 60) * 1000;
 /** Sondes lancées par jour (UTC), pour tout HQ. */
-export const DAILY_PROBES = 5;
+export const DAILY_PROBES = 10;
 export const REGION = "us-central1";
 export const JOB = "kassleek-moteur";
 /** IA de test du dépôt d'IA jouées contre le poireau (profils contrastés de son livre). */
@@ -987,7 +987,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
       throw new HttpsError("failed-precondition", "Une sonde du moteur tourne déjà : attends sa fin.", { id: l.get("id") ?? null });
     }
     const used = Number(q.get("count") ?? 0);
-    if (used >= DAILY_PROBES) throw new HttpsError("resource-exhausted", `Limite de ${DAILY_PROBES} sondes par jour atteinte.`);
+    if (used >= DAILY_PROBES) throw new HttpsError("resource-exhausted", `Limite de ${DAILY_PROBES} lancements par jour atteinte.`);
     const fought = Number(q.get("combatsTournoi") ?? 0);
     if (config && fought + fightCount > T_DAILY_FIGHTS) {
       throw new HttpsError("resource-exhausted", `Limite de ${T_DAILY_FIGHTS} combats de tournoi par jour : ${fought} déjà lancés aujourd'hui.`);

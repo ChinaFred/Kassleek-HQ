@@ -6,7 +6,7 @@ name: Moteur de combat
 on:
   push:
     branches: [main]
-    paths: ['moteur/**', 'storage.rules', '.github/workflows/moteur.yml']
+    paths: ['moteur/**', '!moteur/**/*.md', 'storage.rules', '.github/workflows/moteur.yml']
   workflow_dispatch:
 
 concurrency:

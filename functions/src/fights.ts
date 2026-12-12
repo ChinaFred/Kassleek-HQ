@@ -110,20 +110,50 @@ export async function targetOf(uid: string, data: any): Promise<{ kind: Kind; fa
   return { kind, farmerId, leek: null, compositionId, label: `${comp.name} (équipe)` };
 }
 
-async function opponentsOf(t: Awaited<ReturnType<typeof targetOf>>): Promise<any[]> {
+/** Nos poireaux, nos comptes et nos équipes (tous les comptes de l'appelant) : jamais pris pour adversaires. */
+export type Ours = { leeks: Set<number>; farmers: Set<number>; teams: Set<number> };
+
+/**
+ * Adversaires proposés sans les nôtres : en solo, nos poireaux (des deux comptes) ; en fermier, nos comptes ; en équipe, une
+ * composition de nos équipes ou de nos comptes. Le tirage au hasard se fait sur le reste.
+ */
+export function withoutOurs(opponents: any[], kind: Kind, ours: Ours): any[] {
+  const has = (set: Set<number>, v: unknown) => v != null && set.has(Number(v));
+  return (opponents ?? []).filter((o) => {
+    if (!o) return false;
+    if (kind === "solo") return !has(ours.leeks, o.id) && !has(ours.farmers, o.farmer ?? o.farmer_id);
+    if (kind === "farmer") return !has(ours.farmers, o.id);
+    return !has(ours.teams, o.team_id ?? o.team) && !has(ours.farmers, o.farmer ?? o.farmer_id);
+  });
+}
+
+async function oursOf(uid: string): Promise<Ours> {
+  const db = getFirestore();
+  const [leeks, accounts] = await Promise.all([
+    db.collection("leeks").where("ownerUid", "==", uid).select().get(),
+    db.collection("accounts").where("ownerUid", "==", uid).select("farmerId", "teamId").get(),
+  ]);
+  return {
+    leeks: new Set(leeks.docs.map((d) => Number(d.id))),
+    farmers: new Set(accounts.docs.map((d) => Number(d.get("farmerId") ?? d.id))),
+    teams: new Set(accounts.docs.map((d) => Number(d.get("teamId"))).filter((n) => Number.isInteger(n) && n > 0)),
+  };
+}
+
+async function opponentsOf(t: Awaited<ReturnType<typeof targetOf>>, ours: Ours): Promise<any[]> {
   const path = t.kind === "solo" ? `garden/get-leek-opponents/${t.leek.id}`
     : t.kind === "farmer" ? "garden/get-farmer-opponents"
     : `garden/get-composition-opponents/${t.compositionId}`;
   const { opponents } = await lwAuth<{ opponents: any[] }>(t.farmerId, "GET", path);
-  return opponents ?? [];
+  return withoutOurs(opponents ?? [], t.kind, ours);
 }
 
-/** Adversaires proposés par Leek Wars : pour un poireau, le compte (fermier) ou une composition (équipe). */
+/** Adversaires proposés par Leek Wars, sans les nôtres : pour un poireau, le compte (fermier) ou une composition (équipe). */
 export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) => {
   const uid = await requireMember(req);
   try {
     const t = await targetOf(uid, req.data);
-    return (await opponentsOf(t)).map((o) => ({
+    return (await opponentsOf(t, await oursOf(uid))).map((o) => ({
       id: o.id, name: o.team_name ? `${o.team_name} · ${o.name}` : o.name,
       level: o.level ?? o.total_level ?? null, talent: o.talent, leekCount: o.leek_count ?? null,
     }));
@@ -134,7 +164,8 @@ export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =>
 
 /**
  * Lance `count` combats (1 à 20) en solo, fermier ou équipe. Avec `targetId`, contre cet adversaire (count = 1) ;
- * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés. S'arrête au premier refus, sauf « combat
+ * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés, nos propres poireaux et comptes écartés
+ * (`withoutOurs`). S'arrête au premier refus, sauf « combat
  * en génération » (refus passager de Leek Wars entre deux lancements rapprochés) : nouvel essai après une courte attente,
  * et sauf adversaire que Leek Wars refuse (« plus dans le potager », refus aléatoire) : nouvel essai, 60 au plus par combat.
  */
@@ -151,6 +182,10 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   const targetId = req.data?.targetId == null ? null : Number(req.data.targetId);
   const count = targetId != null ? 1 : Math.min(20, Math.max(1, Number(req.data?.count) || 1));
   const db = getFirestore();
+  const ours = await oursOf(uid);
+  if (targetId != null && withoutOurs([{ id: targetId }], t.kind, ours).length === 0) {
+    throw new HttpsError("failed-precondition", "Cet adversaire est l'un de tes poireaux ou de tes comptes.");
+  }
   const started: number[] = [];
   let stoppedBy: string | null = null;
   const deadline = Date.now() + BATCH_BUDGET_MS;
@@ -158,8 +193,8 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
     try {
       // Adversaires proposés, relus une fois par combat. Refus « plus dans le potager » : Leek Wars retire une poignée
       // d'adversaires au hasard à chaque lancement, donc un adversaire refusé peut passer à l'essai suivant.
-      const opponents = targetId == null ? await opponentsOf(t) : [];
-      if (targetId == null && !opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé.");
+      const opponents = targetId == null ? await opponentsOf(t, ours) : [];
+      if (targetId == null && !opponents.length) throw new HttpsError("failed-precondition", "Aucun adversaire proposé hors de tes propres poireaux.");
       let res: any;
       for (let refused = 0; ; ) {
         const target = targetId ?? (opponents[Math.floor(Math.random() * opponents.length)].id as number);

@@ -196,12 +196,45 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   return { started, stoppedBy };
 });
 
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** Gains d'un poireau lus dans le rapport de fin de combat ; tout à null quand le rapport ne le porte pas. */
+export type XpGain = { xp: number | null; talentBonus: number | null; talentGain: number | null; dead: boolean | null; xpLocked: boolean | null };
+const NO_XP: XpGain = { xp: null, talentBonus: null, talentGain: null, dead: null, xpLocked: null };
+
+/**
+ * Gains par poireau (clé : id, et nom en secours), lus dans le rapport que Leek Wars calcule après le combat : XP gagnée (`xp`),
+ * bonus de talent en % appliqué à cette XP (`tb`, celui du fermier en combat d'éleveur), talent gagné ou perdu, mort, XP bloquée.
+ * Rien de tout cela n'est lisible par l'IA pendant le combat (ni dans `afterFight`) : seul le rapport le donne.
+ */
+export function xpByLeek(f: any): Map<number | string, XpGain> {
+  const out = new Map<number | string, XpGain>();
+  for (const n of [1, 2]) {
+    for (const l of f?.report?.[`leeks${n}`] ?? []) {
+      const g: XpGain = {
+        xp: num(l.xp), talentBonus: num(l.tb), talentGain: num(l.talent_gain),
+        dead: typeof l.dead === "boolean" ? l.dead : null, xpLocked: typeof l.xp_locked === "boolean" ? l.xp_locked : null,
+      };
+      if (l.id != null) out.set(l.id, g);
+      if (l.name != null && !out.has(l.name)) out.set(l.name, g);
+    }
+  }
+  return out;
+}
+
+/** Camp d'un résumé déjà rangé (`us` ou `them`) complété des gains du rapport : reprise des combats rangés avant ces champs. */
+export function withXp(side: any[], f: any): any[] {
+  const gains = xpByLeek(f);
+  return (side ?? []).map((l: any) => ({ ...l, ...(gains.get(l.id) ?? gains.get(l.name) ?? NO_XP) }));
+}
+
 /** Résumé d'un combat du point de vue de nos comptes. Exporté pour l'import de l'historique (J5). */
 export function summarizeFight(f: any, ourFarmers: Set<number>) {
   const sideOf = (n: 1 | 2) => Object.keys(f[`farmers${n}`] ?? {}).some((id) => ourFarmers.has(Number(id)));
   const our: 1 | 2 | null = sideOf(1) ? 1 : sideOf(2) ? 2 : null;
   const other = our === 1 ? 2 : 1;
   const before = (n: number) => new Map((f.report?.[`leeks${n}`] ?? []).map((l: any) => [l.id ?? l.name, l.talent]));
+  const gains = xpByLeek(f);
   // data.leeks : ids d'entités du combat (0, 1…), pas ids de poireaux ; on apparie par nom (hors invocations).
   const atFight = new Map((f.data?.leeks ?? []).filter((l: any) => !l.summon).map((l: any) => [l.name, l]));
   const side = (n: number) => (f[`leeks${n}`] ?? []).map((l: any) => {
@@ -210,6 +243,7 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
     return {
       id: l.id, name: l.name, level: l.level, farmerId: l.farmer ?? null,
       talent: b.get(l.id) ?? b.get(l.name) ?? l.talent ?? null,
+      ...(gains.get(l.id) ?? gains.get(l.name) ?? NO_XP),
       stats: d.life == null ? null : { life: d.life, strength: d.strength, wisdom: d.wisdom, agility: d.agility, resistance: d.resistance,
         science: d.science, magic: d.magic, frequency: d.frequency, tp: d.tp, mp: d.mp },
       equipment: d.equipment ? { weapons: d.equipment.weapons ?? [], chips: d.equipment.chips ?? [] } : null,
@@ -220,6 +254,8 @@ export function summarizeFight(f: any, ourFarmers: Set<number>) {
     id: f.id, date: f.date, type: f.type, context: f.context, winner: f.winner, duration: f.report?.duration ?? null,
     // Graine du combat : un combat solo se rejoue en défi à l'identique (`replay.ts`).
     seed: Number.isInteger(f.seed) ? f.seed : null,
+    // Multiplicateur d'XP du combat (1 au potager, 2 à 10 selon le tour en tournoi) ; null sans rapport.
+    xpBonus: num(f.report?.bonus),
     result, us: our ? side(our) : [], them: our ? side(other) : [],
     usNames: our ? side(our).map((l: any) => l.name) : [], // historique d'un poireau (requête array-contains)
     // Combat fermier : talent des fermiers avant le combat (classé ; null en défi), base du score attendu (`fightSet.tally`).

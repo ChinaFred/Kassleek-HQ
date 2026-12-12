@@ -85,3 +85,22 @@ test("talents des fermiers : rangés depuis report.farmer1/farmer2 selon notre c
   assert.strictEqual(ourSide(classe, [{ id: 2 }]), 2);
   assert.strictEqual(ourSide(classe, []), null);
 });
+
+test("résumé : XP, bonus de talent et multiplicateur lus dans le rapport ; null sans rapport", () => {
+  const { withXp } = require("../lib/fights.js");
+  const f = {
+    id: 9, type: 0, context: 2, winner: 2, farmers1: { 11: {} }, farmers2: { 22: {} },
+    leeks1: [{ id: 1, name: "A", farmer: 11, level: 99 }], leeks2: [{ id: 2, name: "B", farmer: 22, level: 102 }],
+    report: { duration: 18, bonus: 1, leeks1: [{ id: 1, name: "A", talent: 600, talent_gain: -14, xp: 326, tb: 193, td: 279, dead: true, xp_locked: false }],
+      leeks2: [{ id: 2, name: "B", talent: 690, talent_gain: 14, xp: 1806, tb: 233, td: 399, dead: false, xp_locked: false }] },
+  };
+  const s = summarizeFight(f, new Set([22]));
+  assert.strictEqual(s.xpBonus, 1);
+  assert.deepStrictEqual([s.us[0].xp, s.us[0].talentBonus, s.us[0].talentGain, s.us[0].dead, s.us[0].xpLocked], [1806, 233, 14, false, false]);
+  assert.deepStrictEqual([s.them[0].xp, s.them[0].talentBonus, s.them[0].dead], [326, 193, true]);
+  // Rapport réduit (combat ancien) : champs présents et nuls, jamais undefined (Firestore le refuse).
+  const vide = summarizeFight({ ...f, report: { duration: 3 } }, new Set([22]));
+  assert.deepStrictEqual([vide.xpBonus, vide.us[0].xp, vide.us[0].talentBonus, vide.us[0].dead], [null, null, null, null]);
+  // Reprise d'un résumé déjà rangé : les autres champs du poireau restent.
+  assert.deepStrictEqual(withXp([{ id: 2, name: "B", talent: 690 }], f)[0], { id: 2, name: "B", talent: 690, xp: 1806, talentBonus: 233, talentGain: 14, dead: false, xpLocked: false });
+});

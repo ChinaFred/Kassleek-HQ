@@ -115,6 +115,7 @@ class FightTile extends StatelessWidget {
                       Text(
                         [
                           if (done) '${f['duration'] ?? '?'} tours',
+                          if (done) ?gainsCombat(f),
                           if (done) _date(f['date']),
                         ].where((s) => s.isNotEmpty).join(' · '),
                         style: Theme.of(context).textTheme.bodySmall
@@ -330,6 +331,8 @@ class FicheCombattant extends StatelessWidget {
                   '${x['name']} · niveau ${x['level']} · talent ${x['talent'] ?? '?'}',
                   style: theme.textTheme.titleSmall,
                 ),
+                if (gainsPoireau(x) case final gains?)
+                  Text(gains, style: theme.textTheme.bodySmall),
                 if (stats.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
@@ -379,6 +382,31 @@ class FicheCombattant extends StatelessWidget {
 }
 
 /// Talent total d'un camp (somme des talents connus), null si un talent manque.
+/// Gains d'un poireau lus dans le rapport de fin de combat (rangés par le serveur : `xp`, `talentBonus`, `talentGain`), ex.
+/// « +1806 XP · bonus de talent 233 % · talent +14 ». Null pour un combat rangé avant ces champs.
+String? gainsPoireau(Map x) {
+  final xp = x['xp'], bonus = x['talentBonus'], gain = x['talentGain'];
+  final parts = [
+    if (xp is num) x['xpLocked'] == true ? 'XP bloquée' : '+${xp.toInt()} XP',
+    if (bonus is num) 'bonus de talent ${bonus.toInt()} %',
+    if (gain is num) 'talent ${gain >= 0 ? '+' : ''}${gain.toInt()}',
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+/// XP gagnée par notre camp sur le combat, avec le multiplicateur du tournoi s'il y en a un (ex. « +3612 XP (×3) »).
+/// Null tant que le combat ne porte pas l'XP.
+String? gainsCombat(Map f) {
+  final ours = ((f['us'] as List?) ?? [])
+      .whereType<Map>()
+      .map((x) => x['xp'])
+      .whereType<num>();
+  if (ours.isEmpty) return null;
+  final total = ours.fold<int>(0, (n, xp) => n + xp.toInt());
+  final mult = f['xpBonus'];
+  return '+$total XP${mult is num && mult > 1 ? ' (×${mult.toInt()})' : ''}';
+}
+
 int? talentTotal(List<Map> camp) {
   if (camp.isEmpty || camp.any((x) => x['talent'] is! num)) return null;
   return camp.fold<int>(0, (n, x) => n + (x['talent'] as num).toInt());

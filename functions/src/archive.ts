@@ -5,9 +5,9 @@ import { lwAuth, LwError, NoCredentials, CredentialsRefused } from "./session";
 import { ACCOUNTS_KEY } from "./crypto";
 import { requireMember, ownedDoc } from "./access";
 import { readPublications, DEFAULT_REPO, LEEKWARS_GITHUB_TOKEN } from "./github";
-import { summarizeFight, refreshPending } from "./fights";
+import { summarizeFight, refreshPending, withXp } from "./fights";
 import { loadCostOf, safeIndicators } from "./analysis";
-import { saveFightRaw, saveLogsRaw, saveTestRaw, unpack, loadRaw } from "./rawStore";
+import { saveFightRaw, saveLogsRaw, saveTestRaw, unpack, loadRaw, loadRawFight } from "./rawStore";
 import type { CostOf } from "./indicators";
 import { fileEntries, importPublications, publicationsOf } from "./deployVersions";
 
@@ -319,6 +319,42 @@ export async function archiveAll() {
   }
   const names = new Map(docs.map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
   console.log(`Archivage : ${await repairVersions(adminUid, pubs, names)} versions de combat revues`);
+  try {
+    console.log(`Archivage : XP et bonus de talent repris sur ${await backfillXp()} combats`);
+  } catch (e: any) {
+    console.error("Archivage : reprise de l'XP impossible", e?.message ?? e);
+  }
+}
+
+/**
+ * Reprise des combats rangés avant que le résumé porte l'XP (`xpBonus` absent) : gains relus dans le détail déjà rangé
+ * (`fightRaw`), sans aucun appel à Leek Wars (quota de lecture des combats). 300 combats par passage ; tous les combats sont lus
+ * (champ `xpBonus` seul) tant que la reprise n'est pas finie, puis plus rien (`config/xpBackfill.done`).
+ */
+export async function backfillXp(max = MAX_REPAIR): Promise<number> {
+  const db = getFirestore();
+  const mark = db.doc("config/xpBackfill");
+  if ((await mark.get()).get("done")) return 0;
+  const snap = await db.collection("fights").where("status", "==", "done").select("xpBonus").get();
+  const todo = snap.docs.filter((d) => d.get("xpBonus") === undefined);
+  let changed = 0;
+  for (const d of todo.slice(0, max)) {
+    try {
+      const f = await loadRawFight(Number(d.id));
+      // Détail absent (combat purgé avant son rangement) : marqué null pour ne plus ressortir.
+      if (!f?.report) { await d.ref.update({ xpBonus: null }); continue; }
+      const full = await d.ref.get();
+      await d.ref.update({
+        xpBonus: typeof f.report.bonus === "number" ? f.report.bonus : null,
+        us: withXp(full.get("us") ?? [], f), them: withXp(full.get("them") ?? [], f),
+      });
+      changed++;
+    } catch (e: any) {
+      console.error(`Archivage : XP du combat ${d.id} non reprise`, e?.message ?? e);
+    }
+  }
+  if (todo.length <= max) await mark.set({ done: true, at: Date.now() });
+  return changed;
 }
 
 /**

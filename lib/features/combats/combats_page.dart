@@ -15,6 +15,7 @@ import 'fight_tile.dart';
 import 'indicateurs.dart';
 import 'releve.dart';
 import 'sonde_moteur.dart';
+import 'tournoi_moteur.dart';
 import 'test_series_page.dart';
 import 'test_sheet.dart';
 import 'versions_page.dart';
@@ -318,6 +319,7 @@ class _CombatsPageState extends State<CombatsPage> {
                           ),
                         ),
                         const SizedBox(height: 12),
+                        if (_sensibilite) const TournoiMoteur(),
                         if (_sensibilite) const SondeMoteur(),
                         if (!_sensibilite)
                           for (final f in farmers.entries)

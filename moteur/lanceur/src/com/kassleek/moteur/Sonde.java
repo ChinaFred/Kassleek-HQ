@@ -50,7 +50,7 @@ public final class Sonde {
 	static final String FORMAT_ENTREE = "moteur-sonde/1";
 	static final String FORMAT_SORTIE = "moteur-sonde-resultat/1";
 	/** Plafonds durs, repris de la Function (`functions/src/engineProbe.ts`) : une entrée qui les dépasse est refusée. */
-	static final int MAX_TACHES = 8;
+	static final int MAX_TACHES = 240;
 	static final int MAX_COMBATS = 5;
 	/**
 	 * Budget de durée d'une tâche, compté depuis le script d'entrée (`BUDGET_TACHE_MS`, 55 min par défaut, sous le délai de

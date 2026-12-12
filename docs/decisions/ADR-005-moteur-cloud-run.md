@@ -171,3 +171,15 @@ plan : le profil en ligne contre son miroir et contre `Test_Soigneur`, puis une 
 La variante est une copie du livre générée par la Function (`variantSource`) : seul un poids déjà déclaré dans
 `new LeekProfile({...})` change, vers un niveau nommé de `WeightLevels.ts` du même commit ; aucun texte venu de l'appelant
 n'entre dans le code joué. L'appelant ne choisit que le poireau et le mode.
+
+## Tournoi d'archétypes (M4, 2026-12-12)
+
+But : savoir quel profil et quel build conviennent à quelle situation, sans dépendre d'un poireau. Chaque candidat (un build
+× un profil) joue chaque adversaire (un build et un profil) sur les mêmes graines, camp alterné par graine. Tout se règle à
+l'écran : c'est la seule entrée du moteur qui vient de l'appelant, validée et bornée par `tournamentConfig`
+(`functions/src/tournament.ts`). Un profil devient une IA `Banc/Profil_<i>.ts`, copie de `Tests/Test_Equilibre.ts` dont les
+neuf poids prennent des niveaux nommés de `WeightLevels.ts` du commit (`variantSource`) : aucun texte libre n'entre dans le
+code. IA jouée : commit en ligne le plus récent. Plafonds : 1 000 combats par tournoi, 1 200 par jour, 5 combats par tâche
+(mémoire), 8 tâches de front (`--parallelism 8` du job : invariant du plafond de dépense), délai de 60 min par vague de 8
+tâches plus 15 min, 11 h au plus (adresses signées : 30 min de plus). Le suivi ne relit que les tâches non closes ; plan et
+combats sont rangés en JSON compact dans `engineProbes/{id}`. Le lanceur accepte 240 tâches.

@@ -442,3 +442,15 @@ class _CaracteristiquesState extends State<Caracteristiques> {
     );
   }
 }
+
+/// Capital que coûte un build sans composants (caractéristiques au-dessus de la base de son niveau) : repère
+/// d'équité entre les builds d'un tournoi (même calcul que `buildCapital`, `functions/src/tournament.ts`).
+int capitalBuild(Map build) {
+  final level = (build['level'] as num?)?.toInt() ?? 1;
+  var total = 0;
+  for (final s in _costs.keys) {
+    final base = _base(s, level);
+    total += capitalDepense(s, ((build[s] as num?)?.toInt() ?? base) - base);
+  }
+  return total;
+}

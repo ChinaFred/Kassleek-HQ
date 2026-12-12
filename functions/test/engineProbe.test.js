@@ -26,9 +26,9 @@ const horlogeApres = require("./fixtures/moteur-resultat-horloge-apres.json");
 const keysOf = (t) => entree.taches[t].map((c) => c.cle);
 
 test("probeParams : leekId entier positif seulement ; taille et durée ne viennent jamais de l'appelant", () => {
-  assert.deepStrictEqual(probeParams({ leekId: 136654 }), { leekId: 136654, mode: "sonde" });
-  assert.deepStrictEqual(probeParams({ leekId: 5, taches: 100, combats: 1000, timeout: 99999 }), { leekId: 5, mode: "sonde" });
-  assert.deepStrictEqual(probeParams({ leekId: 5, mode: "controle" }), { leekId: 5, mode: "controle" });
+  assert.deepStrictEqual(probeParams({ leekId: 136654 }), { leekId: 136654, mode: "sonde", config: null });
+  assert.deepStrictEqual(probeParams({ leekId: 5, taches: 100, combats: 1000, timeout: 99999 }), { leekId: 5, mode: "sonde", config: null });
+  assert.deepStrictEqual(probeParams({ leekId: 5, mode: "controle" }), { leekId: 5, mode: "controle", config: null });
   assert.strictEqual(probeParams({ leekId: 5, mode: "autre" }).mode, "sonde");
   for (const bad of [null, undefined, {}, { leekId: "5" }, { leekId: 0 }, { leekId: -3 }, { leekId: 1.5 }, { leekId: 2 ** 60 }, [5]]) {
     assert.throws(() => probeParams(bad), (e) => e instanceof HttpsError && e.code === "invalid-argument");

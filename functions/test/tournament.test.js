@@ -132,14 +132,14 @@ test("réglage prêt « PT de Kassbi » : valide, builds candidats au même capi
   assert.strictEqual(readyConfigs([{ nom: "Kassbi", poids: poids() }, { nom: "Soigneur", poids: poids() }]).length, 1);
   assert.deepStrictEqual(readyConfigs(presets), []);
   const c = tournamentConfig(ready[0].config);
-  assert.strictEqual(tournamentFights(c), 5 * 1 * 2 * 15);
+  assert.strictEqual(tournamentFights(c), 6 * 1 * 2 * 15);
   // B, C et D dépensent en plus les 15 points de capital libre de Kassbi.
-  const [A, ...autres] = c.builds.filter((b) => !b.seul).map(buildCapital);
+  const [A, ...autres] = c.builds.filter((b) => !b.seul && !b.nom.startsWith("R ")).map(buildCapital);
   // E : même capital acheté ; l'écart de 10 vient des bonus de composants comptés dans des paliers moins chers.
   assert.deepStrictEqual(autres, [A + 15, A + 15, A + 15, A + 5]);
   const plan = tournamentPlan(c, c.profils.map((_, i) => `Banc/Profil_${i}.ts`), Array.from({ length: 15 }, (_, i) => i + 1)).flat();
-  assert.strictEqual(plan.length, 150);
-  assert.ok(plan.every((f) => f.b < 5 && f.p === 0));
+  assert.strictEqual(plan.length, 180);
+  assert.ok(plan.every((f) => f.b < 6 && f.p === 0));
   const them = plan.find((f) => f.a === 1).scenario.entities.flat().find((e) => e.name === "Adversaire");
   assert.deepStrictEqual([them.wisdom, them.ai, "seul" in them], [300, "Banc/Profil_1.ts", false]);
   assert.throws(() => tournamentConfig({ ...c, builds: c.builds.map((b) => ({ ...b, seul: true })) }), (e) => e instanceof HttpsError);
@@ -154,5 +154,5 @@ test("réglage prêt « Force contre mage » : un build candidat, six profils, u
   assert.strictEqual(plan.length, 180);
   assert.ok(plan.every((f) => f.b === 0 && f.a === 0));
   const [us, them] = ["Candidat", "Adversaire"].map((n) => plan[0].scenario.entities.flat().find((e) => e.name === n));
-  assert.deepStrictEqual([us.strength, us.tp, them.magic, them.ai], [330, 10, 320, "Banc/Profil_0.ts"]);
+  assert.deepStrictEqual([us.strength, us.tp, us.life, us.weapons, them.magic, them.ai], [330, 14, 1066, [277, 40, 60], 320, "Banc/Profil_0.ts"]);
 });

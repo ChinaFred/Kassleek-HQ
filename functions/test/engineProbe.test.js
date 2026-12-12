@@ -12,7 +12,7 @@ const assert = require("node:assert");
 const { HttpsError } = require("firebase-functions/v2/https");
 const {
   probeParams, engineFiles, buildOf, probePlan, probeInput, runBody, runRefusal, executionState, checkTaskResult, median,
-  probeMeasures, fightRows, pvMargin, controlPlan, controlMeasures, weightLevels, profileOf, variantSource, offensiveVariant, CONTROL_BASE_FIGHTS, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
+  probeMeasures, fightRows, pvMargin, controlPlan, controlMeasures, buildVariants, buildsPlan, buildMeasures, statCapital, statValue, BUILD_SEEDS, weightLevels, profileOf, variantSource, offensiveVariant, CONTROL_BASE_FIGHTS, TASKS, FIGHTS_PER_TASK, TASK_TIMEOUT_S, VCPU_PER_TASK, PROBE_FORMAT, RESULT_FORMAT, TEST_OPPONENTS,
   launchFailure, failurePlan, isOwnExecution, recentExecutions, cancelConfirmed, taskAlreadyExists, URL_TTL_MS, FOLLOW_DEADLINE_MS,
   MAX_RESULT_BYTES, RESULT_RANGE_HEADER, RESULT_RANGE,
 } = require("../lib/engineProbe.js");
@@ -454,4 +454,48 @@ test("controlMeasures : groupes, avantage du premier camp en miroir, paires vari
   assert.deepStrictEqual(m.miroir, { camp1: 1, decides: 2 });
   assert.deepStrictEqual(m.paires, { comparees: 1, differents: 1, meilleures: 1, moinsBonnes: 0, egales: 0, ecartMoyen: 70 });
   assert.deepStrictEqual(controlMeasures([null], plan).paires, { comparees: 0, differents: 0, meilleures: 0, moinsBonnes: 0, egales: 0, ecartMoyen: null });
+});
+
+test("builds : capital d'une caractéristique, variantes magie et mixte au même capital, objets échangés à nombre égal", () => {
+  assert.deepStrictEqual([0, 200, 330, 400, 500, 660].map(statCapital), [0, 100, 230, 300, 500, 880]);
+  for (const v of [0, 37, 200, 215, 330, 400, 520, 700]) assert.strictEqual(statValue(statCapital(v)), v);
+  const base = { level: 101, life: 1400, tp: 10, mp: 6, strength: 330, agility: 60, frequency: 100, wisdom: 120, resistance: -30, science: 0, magic: 0, cores: 3, ram: 6, weapons: [45, 277, 60], chips: [8, 6, 73, 30, 10, 144], component_templates: [], skin: 1 };
+  const [magie, mixte] = buildVariants(base);
+  assert.deepStrictEqual([magie.nom, magie.build.strength, magie.build.magic, magie.build.weapons, magie.build.chips], ["magie", 0, 330, [46, 39, 60], [97, 6, 73, 30, 10, 144]]);
+  assert.deepStrictEqual([mixte.nom, mixte.build.strength, mixte.build.magic, mixte.build.weapons], ["mixte", 215, 215, [46, 45, 60]]);
+  assert.ok(statCapital(215) * 2 <= statCapital(330));
+  assert.deepStrictEqual(base.weapons, [45, 277, 60]);
+  // Autre équipement : même nombre d'objets, les premiers cèdent la place.
+  const other = buildVariants({ ...base, weapons: [1, 2], chips: [5] })[0].build;
+  assert.deepStrictEqual([other.weapons, other.chips], [[46, 39], [97]]);
+  assert.throws(() => buildVariants({ ...base, level: 52 }), /niveau 90/);
+  assert.throws(() => buildVariants({ ...base, strength: 0 }), /pas assez de force/);
+});
+
+test("buildsPlan : 8 graines contre le soigneur (témoin et variantes), 8 en duel contre le build en ligne ; buildMeasures", () => {
+  const base = { level: 101, life: 1400, tp: 10, mp: 6, strength: 330, agility: 0, frequency: 100, wisdom: 0, resistance: 0, science: 0, magic: 0, cores: 3, ram: 6, weapons: [45, 277, 60], chips: [8], component_templates: [], skin: 1 };
+  const ours = { id: 42, name: "K", farmerId: 7, farmerName: "F", ai: "Main/K_Book.ts", build: base };
+  const variants = buildVariants(base);
+  const plan = buildsPlan(ours, { name: "Test_Soigneur", ai: "Tests/Test_Soigneur.ts" }, variants, Array.from({ length: BUILD_SEEDS }, (_, i) => 50 + i));
+  const all = plan.flat();
+  assert.ok(plan.length === TASKS && plan.every((t) => t.length === FIGHTS_PER_TASK));
+  const count = (v, a) => all.filter((c) => c.variante === v && c.adversaire === a).length;
+  assert.deepStrictEqual([count("temoin", "Test_Soigneur"), count("magie", "Test_Soigneur"), count("mixte", "Test_Soigneur"), count("magie", "miroir"), count("mixte", "miroir"), count("temoin", "miroir")], [8, 8, 8, 8, 8, 0]);
+  for (const c of all) {
+    const us = c.scenario.entities[c.camp - 1][0], them = c.scenario.entities[2 - c.camp][0];
+    assert.deepStrictEqual([us.id, us.ai, them.strength, them.magic, them.weapons], [42, "Main/K_Book.ts", 330, 0, [45, 277, 60]]);
+    assert.strictEqual(us.magic, c.variante === "magie" ? 330 : c.variante === "mixte" ? 215 : 0);
+    const same = all.filter((o) => o.paire === c.paire);
+    assert.ok(same.every((o) => o.scenario.random_seed === c.scenario.random_seed && o.camp === c.camp && o.adversaire === c.adversaire));
+  }
+  assert.throws(() => buildsPlan(ours, { name: "S", ai: "s" }, variants.slice(1), Array.from({ length: BUILD_SEEDS }, (_, i) => 50 + i)), /variantes/);
+  const rows = [
+    { cle: "t0-c0", adversaire: "Test_Soigneur", variante: "temoin", paire: 0 }, { cle: "t0-c1", adversaire: "Test_Soigneur", variante: "magie", paire: 0 },
+    { cle: "t0-c2", adversaire: "miroir", variante: "magie", paire: 8 },
+  ];
+  const f = (cle, vainqueur, nous, eux) => ({ cle, vainqueur, tours: 30, ms: 1, pv: { nous, eux }, pvMax: { nous: 1000, eux: 1000 } });
+  const r = checkTaskResult({ format: RESULT_FORMAT, tache: 0, etat: "fini", combats: [f("t0-c0", "nul", 500, 600), f("t0-c1", "nous", 400, 0), f("t0-c2", "eux", 0, 300)] }, 0, rows.map((p) => p.cle)).result;
+  const m = buildMeasures([r], rows);
+  assert.deepStrictEqual(m.groupes.map((g) => [g.variante, g.adversaire, g.victoires, g.defaites, g.nuls, g.margeMediane]), [["temoin", "Test_Soigneur", 0, 0, 1, -10], ["magie", "Test_Soigneur", 1, 0, 0, 40], ["magie", "miroir", 0, 1, 0, -30]]);
+  assert.deepStrictEqual(m.paires, [{ variante: "magie", comparees: 1, meilleures: 1, moinsBonnes: 0, ecartMoyen: 50 }]);
 });

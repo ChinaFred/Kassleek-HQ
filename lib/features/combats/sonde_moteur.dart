@@ -39,17 +39,29 @@ class _SondeState extends State<_Sonde> {
   // Sans orderBy : aucun index composite (filtre ownerUid seul), la plus récente est choisie ici.
   late final _sondes = mine('engineProbes').snapshots();
 
-  Future<void> _lancer(int leekId, String nom, {bool controle = false}) async {
+  Future<void> _lancer(
+    int leekId,
+    String nom, {
+    bool controle = false,
+    bool builds = false,
+  }) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(
-          controle
+          builds
+              ? 'Lancer la comparaison des builds ?'
+              : controle
               ? 'Lancer le contrôle de la campagne ?'
               : 'Lancer la sonde du moteur ?',
         ),
         content: Text(
-          controle
+          builds
+              ? '40 combats de $nom au commit en ligne, avec son IA actuelle : son build actuel, un build magie (toute la '
+                    'force en magie, Lance-flammes, Double gun, Venin) et un build mixte (force et magie à parts égales), '
+                    'contre Test_Soigneur aux mêmes graines, puis chaque variante en duel contre le build actuel. Rien '
+                    'n\'est changé sur Leek Wars. Même coût et mêmes plafonds qu\'une sonde (moins de 1 \$).'
+              : controle
               ? '40 combats de $nom au commit en ligne : 32 avec son profil actuel (16 contre son miroir, 16 contre '
                     'Test_Soigneur), puis 8 avec un profil plus offensif (attaque et avance au niveau au-dessus) '
                     'rejoués contre Test_Soigneur aux mêmes graines. Même coût et mêmes plafonds qu\'une sonde '
@@ -78,6 +90,7 @@ class _SondeState extends State<_Sonde> {
       await callServer('runEngineProbe', {
         'leekId': leekId,
         if (controle) 'mode': 'controle',
+        if (builds) 'mode': 'builds',
       }, const Duration(minutes: 5));
     } on ServerException catch (e) {
       _erreur.value = e.texte;
@@ -175,6 +188,18 @@ class _SondeState extends State<_Sonde> {
                         ),
                       ),
                     ),
+                    ValueListenableBuilder(
+                      valueListenable: _busy,
+                      builder: (_, busy, _) => OutlinedButton.icon(
+                        onPressed: busy || !noms.containsKey(id)
+                            ? null
+                            : () => _lancer(id, noms[id]!, builds: true),
+                        icon: const Icon(Icons.fitness_center),
+                        label: const Text(
+                          'Comparaison des builds (40 combats)',
+                        ),
+                      ),
+                    ),
                   ],
                 );
               },
@@ -264,7 +289,11 @@ class _Resultat extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          controle ? 'Dernier contrôle de la campagne' : 'Dernière sonde',
+          s['mode'] == 'builds'
+              ? 'Dernière comparaison des builds'
+              : controle
+              ? 'Dernier contrôle de la campagne'
+              : 'Dernière sonde',
           style: theme.textTheme.titleMedium,
         ),
         Text(entete, style: theme.textTheme.bodySmall),
@@ -381,7 +410,7 @@ class _Resultat extends StatelessWidget {
                 : 'Erreurs des IA (hors coupures) · échecs du moteur',
             '${m['erreursIA'] ?? 0} · ${m['echecsMoteur'] ?? 0}',
           ),
-          if (!controle)
+          if (!controle && s['mode'] != 'builds')
             _ligne(
               context,
               'Même graine deux fois → même résultat',
@@ -396,8 +425,45 @@ class _Resultat extends StatelessWidget {
             ),
         ],
         if (controle && c.isNotEmpty) ..._controle(context, c),
+        if (s['builds'] is Map) ..._builds(context, s['builds'] as Map),
       ],
     );
+  }
+
+  /// Comparaison des builds : un bilan par build et par adversaire, puis chaque variante contre le build actuel à même graine.
+  List<Widget> _builds(BuildContext context, Map b) {
+    final details = {
+      for (final v in (s['variantes'] as List? ?? const []))
+        if (v is Map) '${v['nom']}': '${v['detail']}',
+    };
+    String nom(Object? v) => v == 'temoin' ? 'Build actuel' : 'Build $v';
+    return [
+      const SizedBox(height: 12),
+      Text('Builds', style: Theme.of(context).textTheme.titleSmall),
+      for (final e in details.entries)
+        Text(
+          '${e.key} : ${e.value}',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      for (final g in (b['groupes'] as List? ?? const []))
+        if (g is Map)
+          _ligne(
+            context,
+            '${nom(g['variante'])} contre '
+                '${g['adversaire'] == 'miroir' ? 'le build actuel' : g['adversaire']}',
+            '${g['victoires'] ?? 0} V · ${g['defaites'] ?? 0} D · ${g['nuls'] ?? 0} N'
+                '${g['margeMediane'] is num ? ' · marge ${_pts(g['margeMediane'] as num)}' : ''}'
+                '${g['toursMedians'] is num ? ' · ${(g['toursMedians'] as num).round()} tours' : ''}',
+          ),
+      for (final p in (b['paires'] as List? ?? const []))
+        if (p is Map && (p['comparees'] ?? 0) != 0)
+          _ligne(
+            context,
+            '${nom(p['variante'])}, mêmes graines que le build actuel (soigneur)',
+            'marge meilleure ${p['meilleures']}, moins bonne ${p['moinsBonnes']} sur ${p['comparees']}'
+                '${p['ecartMoyen'] is num ? ' · écart moyen ${_pts(p['ecartMoyen'] as num)}' : ''}',
+          ),
+    ];
   }
 
   /// Contrôle de la campagne : profil actuel contre le miroir et le soigneur, variante contre le soigneur, paires.

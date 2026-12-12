@@ -586,6 +586,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 |---|---|---|---|
 | M1 | Un combat sur Google Cloud : image `moteur/` construite par le workflow, job Cloud Run `kassleek-moteur`, `runEngineProbe` (administrateur, carte « Sonde du moteur » de l'onglet Combats, entrée « Sensibilité ») joue 8 tâches × 5 combats (poireau en miroir et contre `Test_Offensif`, `Test_Tank`) au commit en ligne, résultat dans `engineProbes/{id}` | 40 combats rendus avec vainqueur, tours, opérations ; affichés : durée d'un combat (médiane, max), transpilation, mémoire max, démarrage d'une tâche, vCPU-secondes, coupures au temps, même graine rejouée → même résultat | livré, en attente des rôles Google |
 | M2 | Contrôle de la campagne de sensibilité (phase 0) : `runEngineProbe({mode: "controle"})`, bouton « Contrôle de la campagne » de la carte ; 32 combats du profil en ligne (16 en miroir, 16 contre `Test_Soigneur`) et 8 rejeux d'une variante « plus offensif » (attaque et avance au niveau au-dessus, `Banc/Variante_offensif.ts` généré par le serveur) aux mêmes graines | 40 combats rendus ; affichés : bilan, marge de PV et tours par groupe, avantage du premier camp en miroir, paires variante/témoin (différents, meilleurs, écart moyen) | livré, non encore joué sur Cloud Run |
+| M3 | Comparaison des builds : `runEngineProbe({mode: "builds"})`, bouton « Comparaison des builds » ; build en ligne, build magie (force passée en magie, Lance-flammes, Double gun, Venin) et build mixte (même capital partagé), 8 graines contre `Test_Soigneur` et 8 en duel contre le build en ligne ; recettes fixées dans `buildVariants`, niveau 90 requis | 40 combats rendus ; affichés : bilan, marge et tours par build et adversaire, paires contre le build en ligne | livré, non encore joué sur Cloud Run |
 
 - Lanceur et script d'entrée joués hors Docker et dans l'image construite en session (base locale : même empreinte, autorité du
   proxy de la session ajoutée) ; appel réel à Cloud Run, IAM, adresses signées et Artifact Registry non vérifiés.
@@ -596,4 +597,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   × 5 combats, budget de durée par tâche (arrêt propre, `nonJoues`) et PV finaux par camp (`margePv`).
 - Constats du stratège (2026-12-11) pris en compte dans M2 : adversaire soigneur (nuls au tour 64, dégâts repris par les
   soins), attaque et avance parmi les poids qui varient, nuls et marge de PV mesurés à part.
+- Contrôle du 2026-12-12 sur Kassbi (40 sur 40, sans coupure) : 18 nuls sur 40 (9 sur 16 contre le soigneur) ; variante plus
+  offensive sur 8 paires : 4 V 1 D 3 N contre 5 V 1 D 2 N, marge meilleure 5 fois sur 8 ; marge en miroir de −82 à +74 : le
+  bruit d'un combat dépasse l'effet d'un cran de poids, le criblage de 16 profils est abandonné au profit des builds (M3).
 - Hors M2 : criblage factoriel des profils (phase 1), variantes choisies à l'écran, pool d'adversaires réels, mesure à 1 vCPU.

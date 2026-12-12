@@ -984,6 +984,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     const ours = { id: leekId ?? 0, name: leekName, farmerId, farmerName: String(leek?.farmerName ?? "Kassleek"), ai, build };
     let plan: PlannedFight[][];
     let tournament: TFight[][] | null = null;
+    let tournamentSeeds: number[] = [];
     let variante: { nom: string; poids: Record<string, string>; temoin: Record<string, string> } | null = null;
     let variantes: { nom: string; detail: string }[] | null = null;
     if (config) {
@@ -1001,7 +1002,8 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
           }
           return path;
         });
-        tournament = tournamentPlan(config, ais, Array.from({ length: config.graines }, seed));
+        tournamentSeeds = Array.from({ length: config.graines }, seed);
+        tournament = tournamentPlan(config, ais, tournamentSeeds);
       } catch (e: any) {
         throw new HttpsError("failed-precondition", `Tournoi impossible : ${String(e?.message ?? e)}.`);
       }
@@ -1075,7 +1077,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
       launchedAt: Timestamp.fromMillis(launchedAt),
       // Tournoi : plan et combats en JSON compact (jusqu'à 1 000 lignes : pas de tableau d'objets indexé par Firestore).
       ...(tournament
-        ? { planJson: JSON.stringify(tournament.flat().map(({ cle, b, p, a, g }): TPlanRow => [cle, b, p, a, g])), combatsJson: "[]" }
+        ? { planJson: JSON.stringify(tournament.flat().map(({ cle, b, p, a, g }): TPlanRow => [cle, b, p, a, g])), combatsJson: "[]", graines: tournamentSeeds }
         : {
           plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau, variante: v, paire }) => ({
             cle, tache, adversaire, camp, jumeau, ...(v !== undefined ? { variante: v, paire: paire ?? null } : {}),
@@ -1184,6 +1186,12 @@ async function followTournament(id: string, s: FirebaseFirestore.DocumentData): 
   const previous: any[] = Array.isArray(s.taches) ? s.taches : [];
   const taches = Array.from({ length: count }, (_, t) => previous[t] ?? { tache: t, etat: null, combats: 0, erreur: null });
   let rows = parseRows<TRow>(s.combatsJson);
+  // Graines du tournoi par indice (4e champ du plan) : avec le commit et les builds, elles suffisent à rejouer un combat à
+  // l'identique. Un tournoi lancé avant leur rangement les retrouve dans les résultats des tâches.
+  const seedOf = new Map(plan.map((p) => [p[0], p[4]]));
+  const graines: (number | null)[] = Array.from({ length: Math.max(0, ...plan.map((p) => p[4] + 1)) }, (_, g) => int(s.graines?.[g], 1, 2 ** 31) ?? null);
+  const before = JSON.stringify(graines);
+  const learn = (cs: FightResult[]) => { for (const c of cs) { const g = seedOf.get(c.cle); if (g !== undefined && c.graine) graines[g] = c.graine; } };
   const [files] = await bucket().getFiles({ prefix: `${objectPrefix(id)}/resultat-`, maxResults: 1000 });
   const present = new Set(files.map((f) => Number(/resultat-(\d+)\.json$/.exec(f.name)?.[1] ?? -1)));
   const todo = taches.filter((t) => present.has(t.tache) && t.etat !== "fini" && t.etat !== "echec").map((t) => t.tache as number);
@@ -1195,9 +1203,19 @@ async function followTournament(id: string, s: FirebaseFirestore.DocumentData): 
       if (r && "error" in r) errors.push(r.error);
       if (!r || !("result" in r)) continue;
       taches[t] = tournamentTask(r.result, now);
+      learn(r.result.combats);
       const own = new Set(keys.get(t) ?? []);
       rows = rows.filter((x) => !own.has(x[0])).concat(r.result.combats.map(tournamentRow));
     }
+  }
+  // Graines encore inconnues : relire une tâche déjà close qui en a joué une (8 lectures au plus par relevé).
+  const missing = graines.flatMap((v, g) => (v === null ? [g] : [])).flatMap((g) => {
+    const t = [...keys.entries()].find(([task, ks]) => present.has(task) && !todo.includes(task) && ks.some((k) => seedOf.get(k) === g))?.[0];
+    return t === undefined ? [] : [t];
+  }).slice(0, 8);
+  for (const t of new Set(missing)) {
+    const r = await readTask(id, t, keys.get(t) ?? []);
+    if (r && "result" in r) learn(r.result.combats);
   }
   const state = executionState(await cloudRun(String(s.execution)));
   const late = Date.now() - launchedAt > (int(s.delaiMs, 1, 24 * 3600_000) ?? FOLLOW_DEADLINE_MS);
@@ -1213,11 +1231,11 @@ async function followTournament(id: string, s: FirebaseFirestore.DocumentData): 
     ? (stopped ? "Délai dépassé : exécution annulée, les combats rendus sont gardés." : "Délai dépassé, annulation non confirmée : exécution recherchée et annulée.")
     : [...errors, ...failed].slice(0, 6).join(" ") || null;
   // Rien de neuf (aucune tâche relue, même état d'exécution) : pas d'écriture, l'écran n'est pas rafraîchi pour rien.
-  if (!done && !todo.length && JSON.stringify(state) === JSON.stringify(s.execution_etat ?? null)) return { fini: false, leverVerrou: false };
+  if (!done && !todo.length && before === JSON.stringify(graines) && JSON.stringify(state) === JSON.stringify(s.execution_etat ?? null)) return { fini: false, leverVerrou: false };
   await ref.update({
     taches, execution_etat: state, mesures: tournamentProgress(taches, rows, plan.length),
     tournoi: tournamentMeasures(plan, rows, s.config ?? { builds: [], profils: [], adversaires: [] }),
-    combatsJson: JSON.stringify(rows), error,
+    combatsJson: JSON.stringify(rows), graines, error,
     ...(done ? { status: "terminee", endedAt: FieldValue.serverTimestamp() } : {}),
     ...(done && !stopped ? { chercherDepuis: Timestamp.fromMillis(launchedAt) } : {}),
   });

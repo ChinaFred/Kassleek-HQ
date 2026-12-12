@@ -9,6 +9,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import '../deploiement/textes.dart';
 import '../equipe/caracteristiques.dart';
+import 'tournoi_cumul.dart';
 
 /// « Tournoi d'archétypes » (administrateur, ADR-005) : analyse de sensibilité des profils et des builds sur le moteur
 /// officiel. Chaque candidat (un build × un profil) joue chaque adversaire (un build et un profil choisis) sur les mêmes
@@ -101,6 +102,10 @@ class _TournoiState extends State<_Tournoi> {
 
   /// Adversaires : indices `[build, profil]` dans les listes ci-dessus.
   static List<List<int>> _adversaires = [];
+
+  /// Tournois cochés pour le cumul (identifiants ; vide : le dernier) et versions groupées ou séparées.
+  static Set<String> _choisis = {};
+  static bool _grouper = false;
 
   final _rev = ValueNotifier<int>(0);
   final _busy = ValueNotifier<bool>(false);
@@ -375,13 +380,104 @@ class _TournoiState extends State<_Tournoi> {
                 style: theme.textTheme.bodySmall,
               );
             }
-            return _ResultatTournoi(docs.first.data());
+            return _resultats(context, [
+              for (final d in docs) {...d.data(), 'id': d.id},
+            ]);
           },
         ),
         const SizedBox(height: 8),
       ],
     );
   }
+
+  /// État du dernier tournoi, choix des tournois à cumuler, puis tableaux : un jeu par version, ou un seul si groupées.
+  Widget _resultats(
+    BuildContext context,
+    List<Map<String, dynamic>> docs,
+  ) => ValueListenableBuilder(
+    valueListenable: _rev,
+    builder: (context, _, _) {
+      final ids = {for (final d in docs) '${d['id']}'};
+      _choisis.retainAll(ids);
+      if (_choisis.isEmpty) _choisis.add('${docs.first['id']}');
+      final reference = signatureTournoi(
+        docs.firstWhere((d) => _choisis.contains('${d['id']}')),
+      );
+      final pris = [
+        for (final d in docs)
+          if (_choisis.contains('${d['id']}') &&
+              signatureTournoi(d) == reference)
+            d,
+      ];
+      final versions = <String, List<Map>>{};
+      for (final d in pris) {
+        (versions[versionTournoi(d)] ??= []).add(d);
+      }
+      final groupes = _grouper || versions.length < 2
+          ? {versions.keys.join(' + '): pris}
+          : versions;
+      String combats(List<Map> l) =>
+          '${l.fold<int>(0, (s, d) => s + _n((d['mesures'] as Map?)?['rendus']))} combats';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _ResultatTournoi(docs.first),
+          const SizedBox(height: 12),
+          Text(
+            'Tournois pris en compte',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          Text(
+            'Coche plusieurs tournois pour cumuler leurs combats. Seuls des tournois aux mêmes builds, profils '
+            'et adversaires se cumulent : en cocher un autre repart de lui.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              for (final d in docs.take(12))
+                FilterChip(
+                  selected: _choisis.contains('${d['id']}'),
+                  label: Text(
+                    '${jourHeure(_date(d))} · ${versionTournoi(d)} · ${combats([d])}'
+                    '${signatureTournoi(d) == reference ? '' : ' · autres réglages'}',
+                  ),
+                  onSelected: (v) => _change(() {
+                    final id = '${d['id']}';
+                    if (signatureTournoi(d) != reference) {
+                      _choisis = {id};
+                    } else if (v) {
+                      _choisis.add(id);
+                    } else if (_choisis.length > 1) {
+                      _choisis.remove(id);
+                    }
+                  }),
+                ),
+            ],
+          ),
+          if (versions.length > 1)
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: const Text('Grouper les versions de l\'IA'),
+              subtitle: const Text(
+                'Séparées : un jeu de tableaux par version, pour voir l\'effet d\'un changement d\'IA.',
+              ),
+              value: _grouper,
+              onChanged: (v) => _change(() => _grouper = v),
+            ),
+          for (final g in groupes.entries)
+            _ResultatTournoi(
+              Map<String, dynamic>.from(g.value.first),
+              cumul: cumulTournois(g.value),
+              titre:
+                  'Résultats ${g.key} · ${g.value.length} tournoi(s) · ${combats(g.value)}',
+            ),
+        ],
+      );
+    },
+  );
 
   Widget _reglages(BuildContext context) {
     final theme = Theme.of(context);
@@ -861,8 +957,12 @@ class _ProfilDialogState extends State<_ProfilDialog> {
 
 /// Dernier tournoi : état, avancement, puis tableaux (provisoires tant qu'il tourne).
 class _ResultatTournoi extends StatelessWidget {
-  const _ResultatTournoi(this.s);
+  const _ResultatTournoi(this.s, {this.cumul, this.titre});
   final Map<String, dynamic> s;
+
+  /// Tableaux seuls, d'après un cumul de tournois (`cumulTournois`) et sous ce titre ; sinon l'état du tournoi `s`.
+  final Map? cumul;
+  final String? titre;
 
   @override
   Widget build(BuildContext context) {
@@ -870,7 +970,8 @@ class _ResultatTournoi extends StatelessWidget {
     final lw = LwColors.of(context);
     final status = s['status'];
     final m = s['mesures'] as Map? ?? const {};
-    final t = s['tournoi'] as Map? ?? const {};
+    final t = cumul ?? s['tournoi'] as Map? ?? const {};
+    final entete = cumul == null;
     final c = s['config'] as Map? ?? const {};
     final d = (s['createdAt'] as Timestamp?)?.toDate();
     final enCours = status == 'preparation' || status == 'en_cours';
@@ -898,51 +999,56 @@ class _ResultatTournoi extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text('Dernier tournoi', style: theme.textTheme.titleMedium),
-        Text(
-          [
-            '${builds.length} build(s) × ${profils.length} profil(s) × ${adversaires.length} adversaire(s) × '
-                '${_n(c['graines'])} graine(s)',
-            if (s['sha7'] != null) 'commit ${s['sha7']}',
-            if (d != null) 'lancé le ${jourHeure(d)}',
-          ].join(' · '),
-          style: theme.textTheme.bodySmall,
-        ),
-        const SizedBox(height: 4),
-        Text(
-          switch (status) {
-            'preparation' => 'Préparation (lecture du dépôt d\'IA)…',
-            'en_cours' =>
-              'En cours sur Cloud Run : $rendus combats rendus sur $attendus, tableaux provisoires.',
-            'terminee' => 'Terminé : $rendus combats rendus sur $attendus.',
-            'echec' => 'En échec.',
-            _ => 'État inconnu ($status).',
-          },
-          style: TextStyle(
-            color: status == 'echec'
-                ? lw.lossText
-                : enCours
-                ? lw.gold
-                : lw.winText,
-          ),
-        ),
-        if (enCours) ...[
-          const SizedBox(height: 4),
-          LinearProgressIndicator(
-            value: attendus > 0 && status == 'en_cours'
-                ? rendus / attendus
-                : null,
-          ),
+        if (titre != null) ...[
+          const SizedBox(height: 12),
+          Text(titre!, style: theme.textTheme.titleMedium),
         ],
-        if (s['error'] != null) ...[
-          const SizedBox(height: 4),
-          SelectableText(
-            '${s['error']}',
-            style: TextStyle(color: theme.colorScheme.error),
+        if (entete) ...[
+          Text('Dernier tournoi', style: theme.textTheme.titleMedium),
+          Text(
+            [
+              '${builds.length} build(s) × ${profils.length} profil(s) × ${adversaires.length} adversaire(s) × '
+                  '${_n(c['graines'])} graine(s)',
+              if (s['sha7'] != null) 'commit ${s['sha7']}',
+              if (d != null) 'lancé le ${jourHeure(d)}',
+            ].join(' · '),
+            style: theme.textTheme.bodySmall,
           ),
-        ],
-        if (rendus > 0) ...[
           const SizedBox(height: 4),
+          Text(
+            switch (status) {
+              'preparation' => 'Préparation (lecture du dépôt d\'IA)…',
+              'en_cours' =>
+                'En cours sur Cloud Run : $rendus combats rendus sur $attendus, tableaux provisoires.',
+              'terminee' => 'Terminé : $rendus combats rendus sur $attendus.',
+              'echec' => 'En échec.',
+              _ => 'État inconnu ($status).',
+            },
+            style: TextStyle(
+              color: status == 'echec'
+                  ? lw.lossText
+                  : enCours
+                  ? lw.gold
+                  : lw.winText,
+            ),
+          ),
+          if (enCours) ...[
+            const SizedBox(height: 4),
+            LinearProgressIndicator(
+              value: attendus > 0 && status == 'en_cours'
+                  ? rendus / attendus
+                  : null,
+            ),
+          ],
+          if (s['error'] != null) ...[
+            const SizedBox(height: 4),
+            SelectableText(
+              '${s['error']}',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ],
+        ],
+        if (entete && rendus > 0)
           Text(
             [
               if (duree is num) 'combat médian ${(duree / 1000).round()} s',
@@ -960,6 +1066,7 @@ class _ResultatTournoi extends StatelessWidget {
             ].join(' · '),
             style: theme.textTheme.bodySmall,
           ),
+        if (!entete) ...[
           Text(
             'Score : victoire 1, nul ½, en % des combats rendus. Marge : part de PV restants du candidat moins '
             'celle de l\'adversaire, médiane en points.',

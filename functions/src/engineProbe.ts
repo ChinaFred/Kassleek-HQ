@@ -1071,7 +1071,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     if (!isOwnExecution(name, jobPath())) throw new HttpsError("internal", "Cloud Run n'a pas rendu l'exécution lancée.");
     execution = name;
     await ref.update({
-      status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), repo: repo.name, combatSource: fightId, execution,
+      status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), version: Number.isInteger(online.number) ? online.number : null, repo: repo.name, combatSource: fightId, execution,
       launchedAt: Timestamp.fromMillis(launchedAt),
       // Tournoi : plan et combats en JSON compact (jusqu'à 1 000 lignes : pas de tableau d'objets indexé par Firestore).
       ...(tournament

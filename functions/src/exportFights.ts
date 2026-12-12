@@ -5,6 +5,7 @@ import { defineSecret } from "firebase-functions/params";
 import { getFirestore } from "firebase-admin/firestore";
 import { publicationsOf } from "./archive";
 import { loadRaw } from "./rawStore";
+import { archivedFight } from "./engineProbe";
 
 /**
  * Export en lecture seule des combats rangés des comptes de l'administrateur (`config/admin`, écrit par le workflow),
@@ -38,7 +39,7 @@ function authorized(header: string | undefined): boolean {
   return timingSafeEqual(h(given), h(token));
 }
 
-const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "builds", "variantes", "combats", "plan", "config", "tournoi", "delaiMs", "version", "graines", "commit"] as const;
+const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "builds", "variantes", "combats", "plan", "config", "tournoi", "delaiMs", "version", "graines", "commit", "archives"] as const;
 const millis = (v: any): number | null => (typeof v?.toMillis === "function" ? v.toMillis() : null);
 
 /** Exécution du moteur telle qu'elle sort de l'export : résultat et plan (clé, adversaire, camp, variante), dates en millisecondes. */
@@ -87,6 +88,16 @@ export const exportFights = onRequest(
       if (req.query.publications) {
         // Publications de l'administrateur seulement : celles des autres membres (déploiements par HQ) ne sortent pas.
         body = { publications: (await publicationsOf(adminUid)).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
+      } else if (req.query.probe) {
+        // Combat archivé d'une exécution du moteur de l'administrateur : déroulé et journaux (`?probe=<id>&combat=<clé>`).
+        const id = String(req.query.probe), cle = String(req.query.combat ?? "");
+        const doc = /^[A-Za-z0-9]{10,40}$/.test(id) ? await db.doc(`engineProbes/${id}`).get() : null;
+        const combat = doc?.exists && doc.get("ownerUid") === adminUid ? await archivedFight(id, cle) : null;
+        if (!combat) {
+          res.status(404).json({ error: "Combat non archivé" });
+          return;
+        }
+        body = { probe: id, cle, combat };
       } else if (req.query.probes) {
         // Sans orderBy : aucun index composite (filtre ownerUid seul), tri ici.
         const docs = (await db.collection("engineProbes").where("ownerUid", "==", adminUid).get()).docs

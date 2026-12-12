@@ -1,5 +1,5 @@
 import { randomInt } from "node:crypto";
-import { gzipSync } from "node:zlib";
+import { createGunzip, gzipSync } from "node:zlib";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { onTaskDispatched } from "firebase-functions/v2/tasks";
 import { applicationDefault } from "firebase-admin/app";
@@ -60,6 +60,18 @@ export const MAX_RESULT_BYTES = 200_000;
 /** En-tête signé dans les adresses d'écriture ; le lanceur l'envoie tel quel (`moteur/lanceur`, `Sonde.PLAGE_SORTIE`). */
 export const RESULT_RANGE_HEADER = "x-goog-content-length-range";
 export const RESULT_RANGE = `0,${MAX_RESULT_BYTES}`;
+/**
+ * Archive des combats d'une tâche (déroulé et journaux de chaque combat, écrite par le lanceur : `Sonde.PLAGE_ARCHIVE`) : une
+ * ligne JSON par combat, gzip. Rangée hors de `moteur/sondes/` (règle de cycle de vie de 2 jours) : elle est gardée.
+ */
+export const MAX_ARCHIVE_BYTES = 20_000_000;
+export const ARCHIVE_RANGE = `0,${MAX_ARCHIVE_BYTES}`;
+const ARCHIVE_PREFIX = "moteur/combats";
+/** Tâche d'une clé de combat (`t12-c3` → 12), null si la clé est illisible. */
+export const taskOfKey = (cle: unknown): number | null => {
+  const m = typeof cle === "string" ? /^t(\d{1,4})-c\d{1,3}$/.exec(cle) : null;
+  return m ? Number(m[1]) : null;
+};
 /** Recherche des exécutions d'une sonde abandonnée : au plus 15 min après son lancement. */
 export const SEARCH_MS = 15 * 60_000;
 const FOLLOW_EVERY_S = 30;
@@ -366,12 +378,14 @@ export function probePlan(
 }
 
 /** Entrée du conteneur (`moteur-sonde/1`), lue par `moteur/lanceur` : sources par chemin, combats et adresse de sortie par tâche. */
-export function probeInput(id: string, commit: string, sources: Record<string, string>, plan: PlannedFight[][], outputs: string[]) {
+export function probeInput(id: string, commit: string, sources: Record<string, string>, plan: PlannedFight[][], outputs: string[], archives?: string[]) {
   if (outputs.length !== plan.length) throw new Error("une adresse de sortie par tâche");
+  if (archives && archives.length !== plan.length) throw new Error("une adresse d'archive par tâche");
   return {
     format: PROBE_FORMAT, sonde: id, commit, sources,
     taches: plan.map((fights) => fights.map(({ cle, adversaire, camp, jumeau, scenario }) => ({ cle, adversaire, camp, jumeau, scenario }))),
     sorties: outputs,
+    ...(archives ? { archives } : {}),
   };
 }
 
@@ -804,6 +818,72 @@ const bucket = () => getStorage().bucket();
 const objectPrefix = (id: string) => `${BUCKET_PREFIX}/${id}`;
 const resultObject = (id: string, t: number) => `${objectPrefix(id)}/resultat-${t}.json`;
 const inputObject = (id: string) => `${objectPrefix(id)}/entree.json.gz`;
+const archiveObject = (id: string, t: number) => `${ARCHIVE_PREFIX}/${id}/t${t}.json.gz`;
+
+/**
+ * Combat archivé d'une exécution du moteur : `{fight, logs, winner, duration…}` (`Outcome.toJson()` du générateur), ou null
+ * s'il n'est pas archivé. L'archive de la tâche est lue en flux, ligne par ligne (une ligne par combat), sans la tenir
+ * entière en mémoire ; lecture bornée par la taille maximale d'une archive.
+ */
+export async function archivedFight(id: string, cle: string): Promise<unknown | null> {
+  const t = taskOfKey(cle);
+  if (t === null || !/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
+  const file = bucket().file(archiveObject(id, t));
+  if (!(await file.exists())[0]) return null;
+  const source = file.createReadStream({ start: 0, end: MAX_ARCHIVE_BYTES });
+  const gunzip = createGunzip();
+  source.on("error", (e) => gunzip.destroy(e));
+  source.pipe(gunzip);
+  try {
+    return await findArchiveLine(gunzip, cle);
+  } catch (e: any) {
+    console.error(`Sonde ${id} : archive de la tâche ${t} illisible`, e?.message ?? e);
+    return null;
+  } finally {
+    source.destroy();
+    gunzip.destroy();
+  }
+}
+
+/** Bornes de lecture d'une archive décompressée (contenu écrit par le conteneur, non fiable) : total et ligne d'un combat. */
+export const MAX_ARCHIVE_UNZIPPED = 300_000_000;
+export const MAX_ARCHIVE_LINE = 30_000_000;
+
+/**
+ * Combat de clé `cle` dans le flux décompressé d'une archive (une ligne JSON par combat, `{"cle":…,"combat":…}`), ou null.
+ * Seule la ligne cherchée est gardée en mémoire : les autres sont sautées sans être accumulées. Erreur au-delà des bornes.
+ */
+export async function findArchiveLine(stream: AsyncIterable<Buffer>, cle: string): Promise<unknown | null> {
+  const head = Buffer.from(`{"cle":${JSON.stringify(cle)},`, "utf8");
+  let total = 0, start = Buffer.alloc(0), kept: Buffer[] | null = null, size = 0, skipping = false;
+  for await (const chunk of stream) {
+    total += chunk.length;
+    if (total > MAX_ARCHIVE_UNZIPPED) throw new Error("archive décompressée trop grande");
+    let rest: Buffer = chunk;
+    while (rest.length) {
+      const nl = rest.indexOf(10);
+      const piece = nl < 0 ? rest : rest.subarray(0, nl);
+      rest = nl < 0 ? Buffer.alloc(0) : rest.subarray(nl + 1);
+      if (!skipping && !kept) {
+        // Début de ligne : on attend assez d'octets pour reconnaître la clé.
+        start = Buffer.concat([start, piece]);
+        if (start.length >= head.length || nl >= 0) {
+          if (start.subarray(0, head.length).equals(head)) { kept = [start]; size = start.length; } else skipping = true;
+          start = Buffer.alloc(0);
+        }
+      } else if (kept) {
+        kept.push(piece);
+        size += piece.length;
+        if (size > MAX_ARCHIVE_LINE) throw new Error("combat archivé trop grand");
+      }
+      if (nl >= 0) {
+        if (kept) return JSON.parse(Buffer.concat(kept).toString("utf8"))?.combat ?? null;
+        skipping = false;
+      }
+    }
+  }
+  return kept ? JSON.parse(Buffer.concat(kept).toString("utf8"))?.combat ?? null : null;
+}
 
 /** Graine d'un combat : entier de 1 à 2^31 − 1, tiré au hasard (crypto). */
 const seed = () => randomInt(1, 2 ** 31 - 1);
@@ -1042,12 +1122,16 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     // bornée par Cloud Storage : l'en-tête signé `x-goog-content-length-range` refuse plus de MAX_RESULT_BYTES octets.
     const b = bucket();
     const expires = Date.now() + (config ? deadlineMs + 30 * 60_000 : URL_TTL_MS);
-    let inputUrl: string, outputs: string[];
+    let inputUrl: string, outputs: string[], archives: string[];
     try {
       outputs = await Promise.all(plan.map((_, t) => b.file(resultObject(ref.id, t)).getSignedUrl({
         version: "v4", action: "write", expires, contentType: "application/json", extensionHeaders: { [RESULT_RANGE_HEADER]: RESULT_RANGE },
       }).then(([u]) => u)));
-      const input = gzipSync(Buffer.from(JSON.stringify(probeInput(ref.id, online.commit, sources, plan, outputs)), "utf8"));
+      // Archive des combats de chaque tâche (déroulé et journaux), gardée : écriture bornée de la même façon.
+      archives = await Promise.all(plan.map((_, t) => b.file(archiveObject(ref.id, t)).getSignedUrl({
+        version: "v4", action: "write", expires, contentType: "application/gzip", extensionHeaders: { [RESULT_RANGE_HEADER]: ARCHIVE_RANGE },
+      }).then(([u]) => u)));
+      const input = gzipSync(Buffer.from(JSON.stringify(probeInput(ref.id, online.commit, sources, plan, outputs, archives)), "utf8"));
       const entree = b.file(inputObject(ref.id));
       await entree.save(input, { contentType: "application/gzip", resumable: false });
       [inputUrl] = await entree.getSignedUrl({ version: "v4", action: "read", expires });
@@ -1074,7 +1158,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     execution = name;
     await ref.update({
       status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), version: Number.isInteger(online.number) ? online.number : null, repo: repo.name, combatSource: fightId, execution,
-      launchedAt: Timestamp.fromMillis(launchedAt),
+      launchedAt: Timestamp.fromMillis(launchedAt), archives: true,
       // Tournoi : plan et combats en JSON compact (jusqu'à 1 000 lignes : pas de tableau d'objets indexé par Firestore).
       ...(tournament
         ? { planJson: JSON.stringify(tournament.flat().map(({ cle, b, p, a, g }): TPlanRow => [cle, b, p, a, g])), combatsJson: "[]", graines: tournamentSeeds }

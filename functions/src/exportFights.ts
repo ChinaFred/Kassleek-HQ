@@ -19,7 +19,9 @@ import { loadRaw } from "./rawStore";
  *   un second de nos comptes), chacun avec `logs` (contenu de `logs.json`) et `meta` (contenu de `meta.json`). Le détail est
  *   celui de la première lecture (`fetched_at`) : talents et vues de ce moment-là. Un combat de test porte `test: true`, aussi
  *   dans `meta` et dans le `meta` de chaque dossier ;
- * - `?publications=1` : publications (champs de `publications.json`).
+ * - `?publications=1` : publications (champs de `publications.json`) ;
+ * - `?probes=1` : les 5 dernières exécutions du moteur de l'administrateur (`engineProbes` : sonde ou contrôle de la campagne),
+ *   champs de résultat seulement (`probeExport`) : ni adresse signée, ni code d'IA, ni nom d'exécution.
  * Réponse JSON, compressée si le client l'accepte.
  */
 export const EXPORT_TOKEN = defineSecret("EXPORT_TOKEN");
@@ -34,6 +36,16 @@ function authorized(header: string | undefined): boolean {
   if (token.length < 32) return false;
   const h = (s: string) => createHash("sha256").update(s, "utf8").digest();
   return timingSafeEqual(h(given), h(token));
+}
+
+const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "combats", "plan"] as const;
+const millis = (v: any): number | null => (typeof v?.toMillis === "function" ? v.toMillis() : null);
+
+/** Exécution du moteur telle qu'elle sort de l'export : résultat et plan (clé, adversaire, camp, variante), dates en millisecondes. */
+export function probeExport(id: string, d: Record<string, any>) {
+  const out: Record<string, unknown> = { id, createdAt: millis(d.createdAt), launchedAt: millis(d.launchedAt), endedAt: millis(d.endedAt) };
+  for (const k of PROBE_FIELDS) out[k] = d[k] ?? null;
+  return out;
 }
 
 const versionOf = (v: any) =>
@@ -66,6 +78,11 @@ export const exportFights = onRequest(
       if (req.query.publications) {
         // Publications de l'administrateur seulement : celles des autres membres (déploiements par HQ) ne sortent pas.
         body = { publications: (await publicationsOf(adminUid)).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
+      } else if (req.query.probes) {
+        // Sans orderBy : aucun index composite (filtre ownerUid seul), tri ici.
+        const docs = (await db.collection("engineProbes").where("ownerUid", "==", adminUid).get()).docs
+          .sort((a, b) => (millis(b.get("createdAt")) ?? 0) - (millis(a.get("createdAt")) ?? 0)).slice(0, 5);
+        body = { probes: docs.map((d) => probeExport(d.id, d.data())) };
       } else if (req.query.list) {
         const since = Number(req.query.since ?? 0) || 0;
         const wanted = req.query.version != null ? Number(req.query.version) : null;
@@ -131,7 +148,7 @@ export const exportFights = onRequest(
         }
         body = { fights };
       } else {
-        res.status(400).json({ error: "Paramètre attendu : list, fights ou publications" });
+        res.status(400).json({ error: "Paramètre attendu : list, fights, publications ou probes" });
         return;
       }
     } catch (e) {

@@ -129,8 +129,11 @@ class _SondeState extends State<_Sonde> {
                     choisi ??
                     noms.entries
                         .firstWhere(
-                          (e) => e.value == 'Kassbi',
-                          orElse: () => noms.entries.first,
+                          (e) => e.value == 'GrosPoivreau',
+                          orElse: () => noms.entries.firstWhere(
+                            (e) => e.value == 'Kassbi',
+                            orElse: () => noms.entries.first,
+                          ),
                         )
                         .key;
                 return Wrap(

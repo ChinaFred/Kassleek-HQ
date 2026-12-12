@@ -101,6 +101,10 @@
   invisible). Rangé par la synchro : `leeks.components`, `accounts.garden`, `accounts.loadouts`,
   `accounts.inventory.components` ; noms des composants gardés 24 h dans `meta/componentNames`. Affichage : composants
   sur la fiche poireau ; composants libres, équipements nommés et combats restants dans l'inventaire du compte.
+- Débit des appels à Leek Wars (2026-12-12, `functions/src/leekwars.ts`) : le site refuse au-delà de 5 requêtes par
+  seconde (`429 rate_limit`, `retry_after`). Chaque instance met ses requêtes en file, 350 ms entre deux (même lancées
+  ensemble), et rejoue une requête refusée après l'attente demandée, 3 fois au plus. L'écran Combats relit les
+  combats restants un compte après l'autre.
 - Catalogue des items : une seule écoute Firestore partagée par tous les écrans (`catalog` dans
   `lib/core/items.dart`) ; corrige les « #37 » affichés à la place des noms quand plusieurs écrans le lisaient.
 

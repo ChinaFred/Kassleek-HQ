@@ -131,13 +131,14 @@ test("réglage prêt « PT de Kassbi » : valide, builds candidats au même capi
   assert.strictEqual(ready.length, 1);
   assert.deepStrictEqual(readyConfigs(presets), []);
   const c = tournamentConfig(ready[0].config);
-  assert.strictEqual(tournamentFights(c), 4 * 1 * 2 * 15);
+  assert.strictEqual(tournamentFights(c), 5 * 1 * 2 * 15);
   // B, C et D dépensent en plus les 15 points de capital libre de Kassbi.
   const [A, ...autres] = c.builds.filter((b) => !b.seul).map(buildCapital);
-  assert.deepStrictEqual(autres, [A + 15, A + 15, A + 15]);
+  // E : même capital acheté ; l'écart de 10 vient des bonus de composants comptés dans des paliers moins chers.
+  assert.deepStrictEqual(autres, [A + 15, A + 15, A + 15, A + 5]);
   const plan = tournamentPlan(c, c.profils.map((_, i) => `Banc/Profil_${i}.ts`), Array.from({ length: 15 }, (_, i) => i + 1)).flat();
-  assert.strictEqual(plan.length, 120);
-  assert.ok(plan.every((f) => f.b < 4 && f.p === 0));
+  assert.strictEqual(plan.length, 150);
+  assert.ok(plan.every((f) => f.b < 5 && f.p === 0));
   const them = plan.find((f) => f.a === 1).scenario.entities.flat().find((e) => e.name === "Adversaire");
   assert.deepStrictEqual([them.wisdom, them.ai, "seul" in them], [300, "Banc/Profil_1.ts", false]);
   assert.throws(() => tournamentConfig({ ...c, builds: c.builds.map((b) => ({ ...b, seul: true })) }), (e) => e instanceof HttpsError);

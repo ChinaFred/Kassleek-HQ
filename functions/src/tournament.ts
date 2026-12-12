@@ -257,7 +257,8 @@ export function defaultConfig(presets: TProfile[]): TConfig {
  * Réglages tout prêts proposés par l'écran, en plus de ceux par défaut. « PT de Kassbi » (demande du 2026-12-12 : nos poireaux
  * jouent à 10 PT quand leurs adversaires en ont 12 à 14) : son build actuel et trois builds à 13 ou 15 PT payés par la vie ou la
  * force, à capital égal plus ses 15 points libres (un PT acheté coûte 30, 35, 40, 45, 50), valeurs totales avec ses composants, son profil ; contre son
- * build actuel et contre le build Soin au profil Soigneur. Laissé de côté si le profil de Kassbi ou Soigneur manque au dépôt.
+ * build actuel et contre le build Soin au profil Soigneur. Build E : mage après une potion de restat (magie 300, 12 PT,
+ * Lance-flammes, Double gun, Venin), même capital acheté. Laissé de côté si le profil de Kassbi ou Soigneur manque au dépôt.
  */
 export function readyConfigs(presets: TProfile[]): { nom: string; detail: string; config: TConfig }[] {
   const kassbi = presets.find((p) => p.nom === "Kassbi"), healer = presets.find((p) => p.nom === "Soigneur");
@@ -269,7 +270,7 @@ export function readyConfigs(presets: TProfile[]): { nom: string; detail: string
   const soin = DEFAULT_BUILDS.find((b) => b.nom === "Soin") as TBuild;
   return [{
     nom: "PT de Kassbi",
-    detail: "10, 13 ou 15 PT à capital égal, contre son build actuel et contre un soigneur",
+    detail: "10, 13 ou 15 PT et un build mage, à capital égal, contre son build actuel et contre un soigneur",
     config: {
       graines: 15,
       builds: [
@@ -277,6 +278,8 @@ export function readyConfigs(presets: TProfile[]): { nom: string; detail: string
         { nom: "B 13 PT par la vie", ...base, tp: 13, strength: 330, life: 1043 },
         { nom: "C 13 PT par la force", ...base, tp: 13, strength: 240, life: 1403 },
         { nom: "D 15 PT mixte", ...base, tp: 15, strength: 255, life: 963 },
+        // Mage après une potion : magie 300 achetée, force à 0 (20 par les composants), 12 PT, vie et sagesse réduites.
+        { nom: "E Mage 12 PT", ...base, tp: 12, strength: 20, magic: 300, wisdom: 140, life: 1203, weapons: [46, 39, 60], chips: [97, 10, 4, 11, 144, 73] },
         { ...soin, seul: true },
       ],
       profils: [{ nom: "Kassbi", poids: kassbi.poids }, { nom: "Soigneur", seul: true, poids: healer.poids }],

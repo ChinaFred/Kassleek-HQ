@@ -107,6 +107,15 @@ class _TournoiState extends State<_Tournoi> {
   static Set<String> _choisis = {};
   static bool _grouper = false;
 
+  /// Onglet affiché : 0 résultats, 1 réglages et lancement.
+  static final _onglet = ValueNotifier<int>(0);
+
+  @override
+  void initState() {
+    super.initState();
+    _charger();
+  }
+
   final _rev = ValueNotifier<int>(0);
   final _busy = ValueNotifier<bool>(false);
   final _erreur = ValueNotifier<String?>(null);
@@ -237,6 +246,7 @@ class _TournoiState extends State<_Tournoi> {
         'mode': 'tournoi',
         'config': _config(),
       }, const Duration(minutes: 5));
+      _onglet.value = 0;
     } on ServerException catch (e) {
       _erreur.value = e.texte;
     } finally {
@@ -305,17 +315,59 @@ class _TournoiState extends State<_Tournoi> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ExpansionTile(
-      tilePadding: EdgeInsets.zero,
-      initiallyExpanded: _options != null,
-      onExpansionChanged: (ouvert) {
-        if (ouvert) _charger();
-      },
-      title: Text('Tournoi d\'archétypes', style: theme.textTheme.titleLarge),
-      subtitle: const Text(
-        'Administrateur : quels builds et quels profils gagnent contre qui, réglages modifiables ici',
-      ),
-      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Analyse de sensibilité', style: theme.textTheme.titleLarge),
+        Text(
+          'Quels builds et quels profils gagnent contre qui, sur le moteur officiel. Tout se règle ici.',
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        ValueListenableBuilder(
+          valueListenable: _onglet,
+          builder: (context, onglet, _) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<int>(
+                  segments: const [
+                    ButtonSegment(
+                      value: 0,
+                      icon: Icon(Icons.leaderboard_outlined),
+                      label: Text('Résultats'),
+                    ),
+                    ButtonSegment(
+                      value: 1,
+                      icon: Icon(Icons.tune),
+                      label: Text('Réglages et lancement'),
+                    ),
+                  ],
+                  selected: {onglet},
+                  onSelectionChanged: (v) => _onglet.value = v.first,
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (onglet == 1) _carte(_ongletReglages(context)),
+              if (onglet == 0) _ongletResultats(context),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+      ],
+    );
+  }
+
+  static Widget _carte(Widget child) => Card(
+    margin: const EdgeInsets.only(bottom: 12),
+    child: Padding(padding: const EdgeInsets.all(16), child: child),
+  );
+
+  Widget _ongletReglages(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ValueListenableBuilder(
           valueListenable: _chargement,
@@ -358,35 +410,43 @@ class _TournoiState extends State<_Tournoi> {
                   ),
                 ),
         ),
-        const SizedBox(height: 12),
-        StreamBuilder(
-          stream: _tournois,
-          builder: (context, snap) {
-            if (snap.hasError) {
-              return Text(
-                'Tournois illisibles : ${snap.error}',
-                style: TextStyle(color: theme.colorScheme.error),
-              );
-            }
-            if (snap.data == null) return const LinearProgressIndicator();
-            final docs =
-                snap.data!.docs
-                    .where((d) => d.data()['mode'] == 'tournoi')
-                    .toList()
-                  ..sort((a, b) => _date(b.data()).compareTo(_date(a.data())));
-            if (docs.isEmpty) {
-              return Text(
-                'Aucun tournoi lancé.',
-                style: theme.textTheme.bodySmall,
-              );
-            }
-            return _resultats(context, [
-              for (final d in docs) {...d.data(), 'id': d.id},
-            ]);
-          },
-        ),
-        const SizedBox(height: 8),
       ],
+    );
+  }
+
+  Widget _ongletResultats(BuildContext context) {
+    final theme = Theme.of(context);
+    return StreamBuilder(
+      stream: _tournois,
+      builder: (context, snap) {
+        if (snap.hasError) {
+          return Text(
+            'Tournois illisibles : ${snap.error}',
+            style: TextStyle(color: theme.colorScheme.error),
+          );
+        }
+        if (snap.data == null) return const LinearProgressIndicator();
+        final docs =
+            snap.data!.docs.where((d) => d.data()['mode'] == 'tournoi').toList()
+              ..sort((a, b) => _date(b.data()).compareTo(_date(a.data())));
+        if (docs.isEmpty) {
+          return _carte(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Aucun tournoi lancé pour l\'instant.'),
+                TextButton(
+                  onPressed: () => _onglet.value = 1,
+                  child: const Text('Régler et lancer un tournoi'),
+                ),
+              ],
+            ),
+          );
+        }
+        return _resultats(context, [
+          for (final d in docs) {...d.data(), 'id': d.id},
+        ]);
+      },
     );
   }
 
@@ -421,58 +481,66 @@ class _TournoiState extends State<_Tournoi> {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _ResultatTournoi(docs.first),
-          const SizedBox(height: 12),
-          Text(
-            'Tournois pris en compte',
-            style: Theme.of(context).textTheme.titleSmall,
-          ),
-          Text(
-            'Coche plusieurs tournois pour cumuler leurs combats. Seuls des tournois aux mêmes builds, profils '
-            'et adversaires se cumulent : en cocher un autre repart de lui.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              for (final d in docs.take(12))
-                FilterChip(
-                  selected: _choisis.contains('${d['id']}'),
-                  label: Text(
-                    '${jourHeure(_date(d))} · ${versionTournoi(d)} · ${combats([d])}'
-                    '${signatureTournoi(d) == reference ? '' : ' · autres réglages'}',
-                  ),
-                  onSelected: (v) => _change(() {
-                    final id = '${d['id']}';
-                    if (signatureTournoi(d) != reference) {
-                      _choisis = {id};
-                    } else if (v) {
-                      _choisis.add(id);
-                    } else if (_choisis.length > 1) {
-                      _choisis.remove(id);
-                    }
-                  }),
+          _carte(_ResultatTournoi(docs.first)),
+          _carte(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Tournois pris en compte',
+                  style: Theme.of(context).textTheme.titleSmall,
                 ),
-            ],
-          ),
-          if (versions.length > 1)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('Grouper les versions de l\'IA'),
-              subtitle: const Text(
-                'Séparées : un jeu de tableaux par version, pour voir l\'effet d\'un changement d\'IA.',
-              ),
-              value: _grouper,
-              onChanged: (v) => _change(() => _grouper = v),
+                Text(
+                  'Coche plusieurs tournois pour cumuler leurs combats. Seuls des tournois aux mêmes builds, profils '
+                  'et adversaires se cumulent : en cocher un autre repart de lui.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    for (final d in docs.take(12))
+                      FilterChip(
+                        selected: _choisis.contains('${d['id']}'),
+                        label: Text(
+                          '${jourHeure(_date(d))} · ${versionTournoi(d)} · ${combats([d])}'
+                          '${signatureTournoi(d) == reference ? '' : ' · autres réglages'}',
+                        ),
+                        onSelected: (v) => _change(() {
+                          final id = '${d['id']}';
+                          if (signatureTournoi(d) != reference) {
+                            _choisis = {id};
+                          } else if (v) {
+                            _choisis.add(id);
+                          } else if (_choisis.length > 1) {
+                            _choisis.remove(id);
+                          }
+                        }),
+                      ),
+                  ],
+                ),
+                if (versions.length > 1)
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text('Grouper les versions de l\'IA'),
+                    subtitle: const Text(
+                      'Séparées : un jeu de tableaux par version, pour voir l\'effet d\'un changement d\'IA.',
+                    ),
+                    value: _grouper,
+                    onChanged: (v) => _change(() => _grouper = v),
+                  ),
+              ],
             ),
+          ),
           for (final g in groupes.entries)
-            _ResultatTournoi(
-              Map<String, dynamic>.from(g.value.first),
-              cumul: cumulTournois(g.value),
-              titre:
-                  'Résultats ${g.key} · ${g.value.length} tournoi(s) · ${combats(g.value)}',
+            _carte(
+              _ResultatTournoi(
+                Map<String, dynamic>.from(g.value.first),
+                cumul: cumulTournois(g.value),
+                titre:
+                    'Résultats ${g.key} · ${g.value.length} tournoi(s) · ${combats(g.value)}',
+              ),
             ),
         ],
       );
@@ -1000,7 +1068,6 @@ class _ResultatTournoi extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (titre != null) ...[
-          const SizedBox(height: 12),
           Text(titre!, style: theme.textTheme.titleMedium),
         ],
         if (entete) ...[

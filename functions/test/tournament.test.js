@@ -8,7 +8,7 @@ const assert = require("node:assert");
 const fs = require("node:fs");
 const { HttpsError } = require("firebase-functions/v2/https");
 const {
-  tournamentConfig, tournamentFights, tournamentPlan, tournamentMeasures, tournamentProgress, tournamentDeadlineMs, defaultConfig,
+  tournamentConfig, tournamentFights, tournamentPlan, tournamentMeasures, tournamentProgress, tournamentDeadlineMs, defaultConfig, readyConfigs,
   buildCapital, DEFAULT_BUILDS, WEIGHTS, T_MAX_FIGHTS, T_FIGHTS_PER_TASK, T_MAX_DEADLINE_MS,
 } = require("../lib/tournament.js");
 const { probeParams, variantSource, weightLevels, profileOf, tournamentRow, runBody } = require("../lib/engineProbe.js");
@@ -124,4 +124,21 @@ test("profil d'un tournoi : les neuf poids du gabarit réécrits, niveau inconnu
     : poids("fort");
   assert.deepStrictEqual(profileOf(variantSource(book, wanted, levels)), wanted);
   assert.throws(() => variantSource(book, { ...wanted, attack: "inexistant" }, levels), /niveau inconnu/);
+});
+
+test("réglage prêt « PT de Kassbi » : valide, builds candidats au même capital, adversaires seuls hors candidats", () => {
+  const ready = readyConfigs([...presets, { nom: "Kassbi", poids: poids() }]);
+  assert.strictEqual(ready.length, 1);
+  assert.deepStrictEqual(readyConfigs(presets), []);
+  const c = tournamentConfig(ready[0].config);
+  assert.strictEqual(tournamentFights(c), 4 * 1 * 2 * 15);
+  // B, C et D dépensent en plus les 15 points de capital libre de Kassbi.
+  const [A, ...autres] = c.builds.filter((b) => !b.seul).map(buildCapital);
+  assert.deepStrictEqual(autres, [A + 15, A + 15, A + 15]);
+  const plan = tournamentPlan(c, c.profils.map((_, i) => `Banc/Profil_${i}.ts`), Array.from({ length: 15 }, (_, i) => i + 1)).flat();
+  assert.strictEqual(plan.length, 120);
+  assert.ok(plan.every((f) => f.b < 4 && f.p === 0));
+  const them = plan.find((f) => f.a === 1).scenario.entities.flat().find((e) => e.name === "Adversaire");
+  assert.deepStrictEqual([them.wisdom, them.ai, "seul" in them], [300, "Banc/Profil_1.ts", false]);
+  assert.throws(() => tournamentConfig({ ...c, builds: c.builds.map((b) => ({ ...b, seul: true })) }), (e) => e instanceof HttpsError);
 });

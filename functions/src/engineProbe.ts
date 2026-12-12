@@ -16,7 +16,7 @@ import { loadRawFight } from "./rawStore";
 import { cutText } from "./turnReplay";
 import {
   type TConfig, type TFight, type TPlanRow, type TRow, DEFAULT_SEEDS, PARALLELISM, T_DAILY_FIGHTS, T_FIGHTS_PER_TASK, T_FIGHT_COST,
-  T_MAX_BUILDS, T_MAX_FIGHTS, T_MAX_OPPONENTS, T_MAX_PROFILES, T_MAX_SEEDS, T_TEMPLATE, WEIGHTS, defaultConfig, tournamentConfig,
+  T_MAX_BUILDS, T_MAX_FIGHTS, T_MAX_OPPONENTS, T_MAX_PROFILES, T_MAX_SEEDS, T_TEMPLATE, WEIGHTS, defaultConfig, readyConfigs, tournamentConfig,
   tournamentDeadlineMs, tournamentFights, tournamentMeasures, tournamentPlan, tournamentProgress,
 } from "./tournament";
 
@@ -1350,7 +1350,7 @@ export const engineTournamentOptions = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN,
   const tree = await gh(repo, `/git/trees/${enc(String(commit?.commit?.tree?.sha ?? ""))}?recursive=1`);
   let files;
   try {
-    files = engineFiles(tree?.tree ?? []).filter((f) => f.path === WEIGHT_LEVELS_PATH || /^Tests\/Test_[A-Za-z0-9]{1,24}\.ts$/.test(f.path)).slice(0, 30);
+    files = engineFiles(tree?.tree ?? []).filter((f) => f.path === WEIGHT_LEVELS_PATH || /^(Tests\/Test_[A-Za-z0-9]{1,24}|Main\/[A-Za-z0-9]{1,24}_Book)\.ts$/.test(f.path)).slice(0, 40);
   } catch (e: any) {
     throw new HttpsError("failed-precondition", String(e?.message ?? e));
   }
@@ -1358,7 +1358,8 @@ export const engineTournamentOptions = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN,
   const levels = weightLevels(sources[WEIGHT_LEVELS_PATH] ?? "");
   const niveaux = Object.fromEntries(WEIGHTS.map((k) => [k, levels[PROFILE_TABLES[k]] ?? []]));
   const profils = Object.entries(sources).flatMap(([path, source]) => {
-    const nom = /^Tests\/Test_([A-Za-z0-9]+)\.ts$/.exec(path)?.[1];
+    // Modèles de profil : robots de test (`Tests/Test_<Nom>.ts`) et livres des poireaux (`Main/<Nom>_Book.ts`).
+    const nom = /^Tests\/Test_([A-Za-z0-9]+)\.ts$/.exec(path)?.[1] ?? /^Main\/([A-Za-z0-9]+)_Book\.ts$/.exec(path)?.[1];
     const poids = nom ? profileOf(source) : null;
     return nom && poids && WEIGHTS.every((k) => niveaux[k].includes(poids[k])) ? [{ nom, poids }] : [];
   }).sort((a, b) => a.nom.localeCompare(b.nom));
@@ -1366,7 +1367,7 @@ export const engineTournamentOptions = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN,
     throw new HttpsError("failed-precondition", `src/${T_TEMPLATE} ou src/${WEIGHT_LEVELS_PATH} illisible au commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
   }
   return {
-    sha7: online.commit.slice(0, 7), niveaux, profils, defaut: defaultConfig(profils),
+    sha7: online.commit.slice(0, 7), niveaux, profils, defaut: defaultConfig(profils), reglages: readyConfigs(profils),
     plafonds: {
       combats: T_MAX_FIGHTS, combatsParJour: T_DAILY_FIGHTS, graines: T_MAX_SEEDS, builds: T_MAX_BUILDS, profils: T_MAX_PROFILES,
       adversaires: T_MAX_OPPONENTS, combatsParTache: T_FIGHTS_PER_TASK, tachesEnParallele: PARALLELISM, coutCombat: T_FIGHT_COST,

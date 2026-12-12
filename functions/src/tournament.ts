@@ -29,12 +29,13 @@ export const T_TEMPLATE = "Tests/Test_Equilibre.ts";
 export const WEIGHTS = ["attack", "kill", "defense", "shield", "selfHeal", "allyHeal", "allyBoost", "progress", "survival"] as const;
 
 const STATS = {
-  level: [1, 301], life: [1, 20_000], tp: [1, 40], mp: [0, 20], strength: [0, 3000], agility: [0, 3000], wisdom: [0, 3000],
-  resistance: [0, 3000], science: [0, 3000], magic: [0, 3000], frequency: [0, 3000], cores: [1, 20], ram: [1, 20],
+  level: [1, 301], life: [1, 20_000], tp: [1, 40], mp: [0, 20], strength: [-1000, 3000], agility: [-1000, 3000], wisdom: [-1000, 3000],
+  resistance: [-1000, 3000], science: [-1000, 3000], magic: [-1000, 3000], frequency: [0, 3000], cores: [1, 20], ram: [1, 20],
 } as const;
 type Stat = keyof typeof STATS;
-export type TBuild = { nom: string } & Record<Stat, number> & { weapons: number[]; chips: number[] };
-export type TProfile = { nom: string; poids: Record<string, string> };
+/** `seul` : build ou profil d'adversaire seulement, qui ne fait pas de candidat. */
+export type TBuild = { nom: string; seul?: boolean } & Record<Stat, number> & { weapons: number[]; chips: number[] };
+export type TProfile = { nom: string; seul?: boolean; poids: Record<string, string> };
 export type TConfig = { graines: number; builds: TBuild[]; profils: TProfile[]; adversaires: { build: string; profil: string }[] };
 
 const NAME = /^[\p{L}\p{N}][\p{L}\p{N} _+.-]{0,23}$/u;
@@ -72,7 +73,7 @@ export function tournamentConfig(raw: unknown): TConfig {
     const stats = Object.fromEntries((Object.keys(STATS) as Stat[]).map((k) => [
       k, int(b[k], STATS[k][0], STATS[k][1]) ?? bad(`Build ${nom} : ${k} entre ${STATS[k][0]} et ${STATS[k][1]} attendu.`),
     ])) as Record<Stat, number>;
-    return { nom, ...stats, weapons: ids(b.weapons, 1, 6, `Armes du build ${nom}`), chips: ids(b.chips, 0, 20, `Puces du build ${nom}`) };
+    return { nom, ...(b.seul === true ? { seul: true } : {}), ...stats, weapons: ids(b.weapons, 1, 6, `Armes du build ${nom}`), chips: ids(b.chips, 0, 20, `Puces du build ${nom}`) };
   });
   const profils = list(o.profils, T_MAX_PROFILES, "Profils").map((p) => {
     const nom = name(p.nom, profileNames, "Profil");
@@ -82,8 +83,9 @@ export function tournamentConfig(raw: unknown): TConfig {
       if (typeof level !== "string" || !LEVEL.test(level)) bad(`Profil ${nom} : niveau du poids ${k} attendu.`);
       return [k, level as string];
     }));
-    return { nom, poids };
+    return { nom, ...(p.seul === true ? { seul: true } : {}), poids };
   });
+  if (!builds.some((b) => !b.seul) || !profils.some((p) => !p.seul)) bad("Il faut au moins un build et un profil candidats (pas seulement d'adversaire).");
   const seen = new Set<string>();
   const adversaires = list(o.adversaires, T_MAX_OPPONENTS, "Adversaires").map((a) => {
     const build = String(a.build ?? ""), profil = String(a.profil ?? "");
@@ -92,13 +94,13 @@ export function tournamentConfig(raw: unknown): TConfig {
     seen.add(`${build}|${profil}`);
     return { build, profil };
   });
-  const total = builds.length * profils.length * adversaires.length * graines;
+  const total = builds.filter((b) => !b.seul).length * profils.filter((p) => !p.seul).length * adversaires.length * graines;
   if (total > T_MAX_FIGHTS) bad(`${total} combats demandés : ${T_MAX_FIGHTS} au plus par tournoi (moins de graines, de builds, de profils ou d'adversaires).`);
   return { graines, builds, profils, adversaires };
 }
 
 /** Nombre de combats d'une configuration validée. */
-export const tournamentFights = (c: TConfig) => c.builds.length * c.profils.length * c.adversaires.length * c.graines;
+export const tournamentFights = (c: TConfig) => c.builds.filter((b) => !b.seul).length * c.profils.filter((p) => !p.seul).length * c.adversaires.length * c.graines;
 
 /** Délai d'un tournoi de `tasks` tâches : 60 min par vague de `PARALLELISM` tâches, plus 15 min, borné. */
 export const tournamentDeadlineMs = (tasks: number) => Math.min(T_MAX_DEADLINE_MS, (Math.ceil(tasks / PARALLELISM) * 60 + 15) * 60_000);
@@ -120,7 +122,7 @@ export function buildCapital(b: TBuild): number {
 export type TFight = { cle: string; tache: number; b: number; p: number; a: number; g: number; camp: 1 | 2; scenario: Record<string, unknown> };
 
 const entity = (id: number, nom: string, ai: string, b: TBuild) => {
-  const { nom: _n, ...stats } = b;
+  const { nom: _n, seul: _s, ...stats } = b;
   return { id, name: nom, type: 0, farmer: id, ai, ...stats, component_templates: [], skin: 1 };
 };
 
@@ -139,6 +141,7 @@ export function tournamentPlan(c: TConfig, ais: string[], seeds: number[]): TFig
   for (let g = 0; g < c.graines; g++) {
     const camp: 1 | 2 = g % 2 === 0 ? 1 : 2;
     for (let b = 0; b < c.builds.length; b++) for (let p = 0; p < c.profils.length; p++) for (let a = 0; a < c.adversaires.length; a++) {
+      if (c.builds[b].seul || c.profils[p].seul) continue;
       const rb = bi.get(c.adversaires[a].build) as number, rp = pi.get(c.adversaires[a].profil) as number;
       const us = entity(1, "Candidat", ais[p], c.builds[b]), them = entity(2, "Adversaire", ais[rp], c.builds[rb]);
       const [t1, t2] = camp === 1 ? [us, them] : [them, us];
@@ -248,4 +251,36 @@ export function defaultConfig(presets: TProfile[]): TConfig {
     graines: DEFAULT_SEEDS, builds: DEFAULT_BUILDS, profils,
     adversaires: adversaires.length || !profils.length ? adversaires : [{ build: DEFAULT_BUILDS[0].nom, profil: profils[0].nom }],
   };
+}
+
+/**
+ * Réglages tout prêts proposés par l'écran, en plus de ceux par défaut. « PT de Kassbi » (demande du 2026-12-12 : nos poireaux
+ * jouent à 10 PT quand leurs adversaires en ont 12 à 14) : son build actuel et trois builds à 13 ou 15 PT payés par la vie ou la
+ * force, à capital égal plus ses 15 points libres (un PT acheté coûte 30, 35, 40, 45, 50), valeurs totales avec ses composants, son profil ; contre son
+ * build actuel et contre le build Soin au profil Soigneur. Laissé de côté si le profil de Kassbi ou Soigneur manque au dépôt.
+ */
+export function readyConfigs(presets: TProfile[]): { nom: string; detail: string; config: TConfig }[] {
+  const kassbi = presets.find((p) => p.nom === "Kassbi"), healer = presets.find((p) => p.nom === "Soigneur");
+  if (!kassbi || !healer) return [];
+  const base = {
+    level: 102, mp: 6, agility: 60, wisdom: 120, resistance: -30, science: 0, magic: 0, frequency: 140, cores: 7, ram: 6,
+    weapons: [45, 277, 60], chips: [8, 6, 73, 30, 10, 144],
+  };
+  const soin = DEFAULT_BUILDS.find((b) => b.nom === "Soin") as TBuild;
+  return [{
+    nom: "PT de Kassbi",
+    detail: "10, 13 ou 15 PT à capital égal, contre son build actuel et contre un soigneur",
+    config: {
+      graines: 15,
+      builds: [
+        { nom: "A actuel 10 PT", ...base, tp: 10, strength: 330, life: 1403 },
+        { nom: "B 13 PT par la vie", ...base, tp: 13, strength: 330, life: 1043 },
+        { nom: "C 13 PT par la force", ...base, tp: 13, strength: 240, life: 1403 },
+        { nom: "D 15 PT mixte", ...base, tp: 15, strength: 255, life: 963 },
+        { ...soin, seul: true },
+      ],
+      profils: [{ nom: "Kassbi", poids: kassbi.poids }, { nom: "Soigneur", seul: true, poids: healer.poids }],
+      adversaires: [{ build: "A actuel 10 PT", profil: "Kassbi" }, { build: "Soin", profil: "Soigneur" }],
+    },
+  }];
 }

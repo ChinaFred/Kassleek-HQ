@@ -185,8 +185,12 @@ class _TournoiState extends State<_Tournoi> {
   Map<String, dynamic> get _plafonds =>
       Map<String, dynamic>.from(_options?['plafonds'] as Map? ?? const {});
 
+  /// Builds et profils candidats : ceux qui ne sont pas réservés aux adversaires (`seul`).
+  int get _candidatsBuilds => _builds.where((b) => b['seul'] != true).length;
+  int get _candidatsProfils => _profils.where((p) => p['seul'] != true).length;
+
   int get _combats =>
-      _builds.length * _profils.length * _adversaires.length * _graines;
+      _candidatsBuilds * _candidatsProfils * _adversaires.length * _graines;
 
   Map<String, dynamic> _config() => {
     'graines': _graines,
@@ -221,7 +225,7 @@ class _TournoiState extends State<_Tournoi> {
       builder: (ctx) => AlertDialog(
         title: const Text('Lancer le tournoi ?'),
         content: Text(
-          '$combats combats sur Google Cloud : ${_builds.length} build(s) × ${_profils.length} profil(s) contre '
+          '$combats combats sur Google Cloud : $_candidatsBuilds build(s) × $_candidatsProfils profil(s) contre '
           '${_adversaires.length} adversaire(s), sur $_graines graine(s). Coût et durée estimés : '
           '${_estimation(combats)}. Facturé sur le projet Google. Rien n\'est changé sur Leek Wars. Un seul '
           'tournoi ou une seule sonde à la fois ; les résultats arrivent au fil de l\'eau.',
@@ -584,7 +588,9 @@ class _TournoiState extends State<_Tournoi> {
           children: [
             for (var i = 0; i < _builds.length; i++)
               InputChip(
-                label: Text('${_builds[i]['nom']}'),
+                label: Text(
+                  '${_builds[i]['nom']}${_builds[i]['seul'] == true ? ' (adversaire)' : ''}',
+                ),
                 tooltip:
                     '${_resumeBuild(_builds[i])} · capital ${capitalBuild(_builds[i])}',
                 onPressed: () => _editerBuild(i),
@@ -608,7 +614,9 @@ class _TournoiState extends State<_Tournoi> {
           children: [
             for (var i = 0; i < _profils.length; i++)
               InputChip(
-                label: Text('${_profils[i]['nom']}'),
+                label: Text(
+                  '${_profils[i]['nom']}${_profils[i]['seul'] == true ? ' (adversaire)' : ''}',
+                ),
                 tooltip: [
                   for (final k in _poids.keys.take(7))
                     '${_poids[k]} ${(_profils[i]['poids'] as Map?)?[k]}',
@@ -716,7 +724,7 @@ class _TournoiState extends State<_Tournoi> {
         ),
         const SizedBox(height: 8),
         Text(
-          '${_builds.length} build(s) × ${_profils.length} profil(s) × ${_adversaires.length} adversaire(s) × '
+          '$_candidatsBuilds build(s) × $_candidatsProfils profil(s) × ${_adversaires.length} adversaire(s) × '
           '$_graines graine(s) = $combats combats · ${_estimation(combats)}'
           '${combats > plafond ? ' · au plus $plafond par tournoi' : ''}',
           style: TextStyle(
@@ -743,10 +751,25 @@ class _TournoiState extends State<_Tournoi> {
                 ),
               ),
             ),
-            TextButton(
-              onPressed: () =>
-                  _prendre(_options?['defaut'] as Map? ?? const {}),
-              child: const Text('Réglages par défaut'),
+            PopupMenuButton<Map>(
+              tooltip: 'Remplacer les réglages par un jeu tout prêt',
+              onSelected: _prendre,
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: _options?['defaut'] as Map? ?? const {},
+                  child: const Text('Par défaut : 4 archétypes × 5 profils'),
+                ),
+                for (final r in (_options?['reglages'] as List? ?? const []))
+                  if (r is Map && r['config'] is Map)
+                    PopupMenuItem(
+                      value: r['config'] as Map,
+                      child: Text('${r['nom']} : ${r['detail']}'),
+                    ),
+              ],
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                child: Text('Réglages prêts ▾'),
+              ),
             ),
           ],
         ),
@@ -878,9 +901,13 @@ class _BuildDialogState extends State<_BuildDialog> {
                         width: 96,
                         child: TextField(
                           controller: _champs[e.key],
-                          keyboardType: TextInputType.number,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            signed: true,
+                          ),
                           inputFormatters: [
-                            FilteringTextInputFormatter.digitsOnly,
+                            FilteringTextInputFormatter.allow(
+                              RegExp(r'^-?\d*'),
+                            ),
                             LengthLimitingTextInputFormatter(5),
                           ],
                           decoration: InputDecoration(
@@ -898,7 +925,16 @@ class _BuildDialogState extends State<_BuildDialog> {
                   'composants compris : à capital égal, la comparaison des builds est équitable.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
-                const SizedBox(height: 12),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('Adversaire seulement (pas candidat)'),
+                  value: b['seul'] == true,
+                  onChanged: (v) => setState(
+                    () => v == true ? b['seul'] = true : b.remove('seul'),
+                  ),
+                ),
                 Text('Armes', style: Theme.of(context).textTheme.titleSmall),
                 _objets('weapon', 'weapons', items),
                 const SizedBox(height: 8),
@@ -939,6 +975,7 @@ class _ProfilDialogState extends State<_ProfilDialog> {
   late final _nom = TextEditingController(
     text: '${widget.profil['nom'] ?? ''}',
   );
+  late bool _seul = widget.profil['seul'] == true;
   late final Map<String, dynamic> _valeurs = {
     ...(widget.profil['poids'] as Map? ?? const {}).map(
       (k, v) => MapEntry('$k', v),
@@ -975,6 +1012,14 @@ class _ProfilDialogState extends State<_ProfilDialog> {
                   errorText: erreur,
                 ),
                 onChanged: (_) => setState(() {}),
+              ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Adversaire seulement (pas candidat)'),
+                value: _seul,
+                onChanged: (v) => setState(() => _seul = v == true),
               ),
               Text(
                 'Niveaux du plus faible au plus fort, comme dans WeightLevels.ts.',
@@ -1014,6 +1059,7 @@ class _ProfilDialogState extends State<_ProfilDialog> {
               ? null
               : () => Navigator.pop(context, <String, dynamic>{
                   'nom': _nom.text.trim(),
+                  if (_seul) 'seul': true,
                   'poids': {for (final k in _poids.keys) k: _valeurs[k]},
                 }),
           child: const Text('Valider'),

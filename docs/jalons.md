@@ -105,6 +105,9 @@
   seconde (`429 rate_limit`, `retry_after`). Chaque instance met ses requêtes en file, 350 ms entre deux (même lancées
   ensemble), et rejoue une requête refusée après l'attente demandée, 3 fois au plus. L'écran Combats relit les
   combats restants un compte après l'autre.
+- Adversaires (2026-12-12, `withoutOurs` dans `functions/src/fights.ts`) : `startFights` et `fightOpponents` écartent
+  des adversaires proposés par le potager les poireaux, comptes et équipes de l'appelant (tous ses comptes) ; le
+  tirage au hasard se fait sur le reste. Plus de combat entre nos propres poireaux.
 - Catalogue des items : une seule écoute Firestore partagée par tous les écrans (`catalog` dans
   `lib/core/items.dart`) ; corrige les « #37 » affichés à la place des noms quand plusieurs écrans le lisaient.
 

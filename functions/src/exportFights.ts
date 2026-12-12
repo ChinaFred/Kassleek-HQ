@@ -38,7 +38,7 @@ function authorized(header: string | undefined): boolean {
   return timingSafeEqual(h(given), h(token));
 }
 
-const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "combats", "plan"] as const;
+const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "builds", "variantes", "combats", "plan"] as const;
 const millis = (v: any): number | null => (typeof v?.toMillis === "function" ? v.toMillis() : null);
 
 /** Exécution du moteur telle qu'elle sort de l'export : résultat et plan (clé, adversaire, camp, variante), dates en millisecondes. */

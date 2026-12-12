@@ -84,7 +84,8 @@ const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "
 export function probeParams(data: unknown): { leekId: number; mode: ProbeMode } {
   const leekId = int(obj(data)?.leekId, 1, Number.MAX_SAFE_INTEGER);
   if (leekId === null) throw new HttpsError("invalid-argument", "Poireau attendu (leekId entier).");
-  return { leekId, mode: obj(data)?.mode === "controle" ? "controle" : "sonde" };
+  const mode = obj(data)?.mode;
+  return { leekId, mode: mode === "controle" || mode === "builds" ? mode : "sonde" };
 }
 
 /**
@@ -92,7 +93,55 @@ export function probeParams(data: unknown): { leekId: number; mode: ProbeMode } 
  * profils : profil en ligne contre son miroir et contre le robot soigneur, plus une variante « plus offensif » rejouée aux
  * mêmes graines). Mêmes plafonds, même verrou, même plafond du jour.
  */
-export type ProbeMode = "sonde" | "controle";
+export type ProbeMode = "sonde" | "controle" | "builds";
+
+/**
+ * Mode `builds` : le poireau joue d'autres répartitions de capital et d'autres objets que les siens (le scénario du moteur
+ * prend caractéristiques, armes par `item` et puces par `id`, sans contrôle de possession), avec son IA en ligne. Sert à choisir
+ * avant de dépenser une potion. Recettes fixées ici, jamais lues de l'appelant :
+ * - `magie` : toute la force passe en magie ; Lance-flammes et Double gun remplacent Magnum et Épée, Venin remplace Protéine ;
+ * - `mixte` : le capital de la force est partagé entre force et magie ; Lance-flammes remplace l'Épée, Venin remplace Protéine.
+ * Niveau 90 requis (Lance-flammes). Adversaires toujours au build en ligne.
+ */
+export const BUILD_MIN_LEVEL = 90;
+const ITEM = { magnum: 45, sword: 277, flameThrower: 46, doubleGun: 39, protein: 8, venom: 97 };
+/** Capital d'une caractéristique (force, magie…) : 2 points par capital jusqu'à 200, 1 jusqu'à 400, 1 pour 2 jusqu'à 600, puis 1 pour 3. */
+export function statCapital(value: number): number {
+  const v = Math.max(0, value);
+  return Math.min(v, 200) / 2 + Math.max(0, Math.min(v, 400) - 200) + Math.max(0, Math.min(v, 600) - 400) * 2 + Math.max(0, v - 600) * 3;
+}
+/** Valeur de caractéristique qu'achète `capital` (inverse de `statCapital`, arrondie en dessous). */
+export function statValue(capital: number): number {
+  const c = Math.max(0, capital);
+  if (c <= 100) return Math.floor(c * 2);
+  if (c <= 300) return Math.floor(200 + (c - 100));
+  if (c <= 700) return Math.floor(400 + (c - 300) / 2);
+  return Math.floor(600 + (c - 700) / 3);
+}
+/** `current` sans `remove`, plus `add` (absents), au même nombre d'objets : les premiers de `current` cèdent la place. */
+function swapItems(current: number[], remove: number[], add: number[]): number[] {
+  const kept = current.filter((x) => !remove.includes(x) && !add.includes(x));
+  const extra = Math.max(0, kept.length + add.length - current.length);
+  return [...add, ...kept.slice(extra)].slice(0, Math.max(current.length, 1));
+}
+/** Variantes de build du mode `builds` pour le build en ligne ; erreur sous le niveau requis ou sans force à déplacer. */
+export function buildVariants(build: Build): { nom: string; detail: string; build: Build }[] {
+  if (build.level < BUILD_MIN_LEVEL) throw new Error(`niveau ${BUILD_MIN_LEVEL} requis pour comparer les builds (Lance-flammes)`);
+  if (build.strength < 50) throw new Error("pas assez de force à déplacer vers la magie");
+  const capital = statCapital(build.strength) + statCapital(Math.max(0, build.magic));
+  const half = statValue(capital / 2);
+  const chips = swapItems(build.chips, [ITEM.protein], [ITEM.venom]);
+  return [
+    {
+      nom: "magie", detail: `force 0, magie ${build.strength + Math.max(0, build.magic)} ; Lance-flammes, Double gun, Venin`,
+      build: { ...build, strength: 0, magic: build.strength + Math.max(0, build.magic), weapons: swapItems(build.weapons, [ITEM.magnum, ITEM.sword], [ITEM.flameThrower, ITEM.doubleGun]), chips },
+    },
+    {
+      nom: "mixte", detail: `force ${half}, magie ${half} ; Lance-flammes, Venin`,
+      build: { ...build, strength: half, magic: half, weapons: swapItems(build.weapons, [ITEM.sword], [ITEM.flameThrower]), chips },
+    },
+  ];
+}
 /** Robot soigneur du contrôle : c'est contre les soigneurs que les combats finissent en nul au tour 64. */
 export const CONTROL_HEALER = "Test_Soigneur";
 /** Combats du profil en ligne (témoin) dans un contrôle ; le reste (`TASKS × FIGHTS_PER_TASK` − témoins) rejoue une variante. */
@@ -215,8 +264,8 @@ export type PlannedFight = {
 type Ours = { id: number; name: string; farmerId: number; farmerName: string; ai: string; build: Build };
 
 /** Scénario 1 contre 1 du moteur : notre poireau (IA `ai`, par défaut la sienne) contre `rival` au même build, à la graine donnée. */
-function scenarioOf(ours: Ours, rival: { name: string; ai: string }, camp: 1 | 2, seed: number, ai = ours.ai): Record<string, unknown> {
-  const us = { id: ours.id, name: ours.name, type: 0, farmer: ours.farmerId, ai, ...ours.build };
+function scenarioOf(ours: Ours, rival: { name: string; ai: string }, camp: 1 | 2, seed: number, ai = ours.ai, ourBuild = ours.build): Record<string, unknown> {
+  const us = { id: ours.id, name: ours.name, type: 0, farmer: ours.farmerId, ai, ...ourBuild };
   const them = { id: 1, name: rival.name === "miroir" ? "Miroir" : rival.name, type: 0, farmer: 1, ai: rival.ai, ...ours.build };
   const [t1, t2] = camp === 1 ? [us, them] : [them, us];
   return {
@@ -245,6 +294,33 @@ export function controlPlan(ours: Ours, healer: { name: string; ai: string }, va
   for (let g = 1; fights.length < total; g += 2) {
     const base = fights[g];
     fights.push({ adversaire: healer.name, camp: base.camp, jumeau: null, variante: variant.name, paire: g, scenario: scenarioOf(ours, healer, base.camp, seeds[g], variant.ai) });
+  }
+  const plan: PlannedFight[][] = Array.from({ length: TASKS }, () => []);
+  fights.forEach((f, i) => { const t = i % TASKS; plan[t].push({ cle: `t${t}-c${plan[t].length}`, tache: t, ...f }); });
+  return plan;
+}
+
+/** Graines du mode `builds` : la moitié contre le soigneur (build en ligne et chaque variante), l'autre en duel contre le build en ligne. */
+export const BUILD_SEEDS = 16;
+
+/**
+ * Plan du mode `builds` (2 variantes) : sur `BUILD_SEEDS / 2` graines, le build en ligne (témoin) puis chaque variante contre
+ * `healer` ; sur les autres, chaque variante en duel contre le build en ligne (même IA). Même graine et même camp dans un groupe
+ * (`paire`) : seul le build diffère. Combats répartis en `TASKS` tâches.
+ */
+export function buildsPlan(ours: Ours, healer: { name: string; ai: string }, variants: { nom: string; build: Build }[], seeds: number[]): PlannedFight[][] {
+  const half = BUILD_SEEDS / 2;
+  if (seeds.length !== BUILD_SEEDS || seeds.some((s) => int(s, 1, 2 ** 31 - 1) === null)) throw new Error("graines invalides");
+  if (half * (1 + variants.length) + half * variants.length !== TASKS * FIGHTS_PER_TASK) throw new Error("nombre de variantes inattendu");
+  const mirror = { name: "miroir", ai: ours.ai };
+  const fights: Omit<PlannedFight, "cle" | "tache">[] = [];
+  for (let g = 0; g < BUILD_SEEDS; g++) {
+    const camp: 1 | 2 = g % 2 === 0 ? 1 : 2;
+    const rival = g < half ? healer : mirror;
+    if (g < half) fights.push({ adversaire: rival.name, camp, jumeau: null, variante: "temoin", paire: g, scenario: scenarioOf(ours, rival, camp, seeds[g]) });
+    for (const v of variants) {
+      fights.push({ adversaire: rival.name, camp, jumeau: null, variante: v.nom, paire: g, scenario: scenarioOf(ours, rival, camp, seeds[g], ours.ai, v.build) });
+    }
   }
   const plan: PlannedFight[][] = Array.from({ length: TASKS }, () => []);
   fights.forEach((f, i) => { const t = i % TASKS; plan[t].push({ cle: `t${t}-c${plan[t].length}`, tache: t, ...f }); });
@@ -614,6 +690,41 @@ export function controlMeasures(tasks: (TaskResult | null)[], plan: PlanRow[]) {
   };
 }
 
+/**
+ * Mesures du mode `builds` : `groupes` (bilan, marge et tours par variante et adversaire, dans l'ordre du plan) et `paires`
+ * (chaque variante contre le témoin de même graine, face au soigneur : marge meilleure, moins bonne, écart moyen en points).
+ */
+export function buildMeasures(tasks: (TaskResult | null)[], plan: PlanRow[]) {
+  const rows = new Map(plan.map((p) => [p.cle, p]));
+  const all = tasks.flatMap((t) => t?.combats ?? []).filter((c) => rows.has(c.cle));
+  const keys = [...new Set(plan.map((p) => `${p.variante ?? ""}|${p.adversaire ?? ""}`))];
+  const groupes = keys.map((k) => {
+    const [variante, adversaire] = k.split("|");
+    return { variante, adversaire, ...tally(all.filter((c) => { const p = rows.get(c.cle) as PlanRow; return p.variante === variante && p.adversaire === adversaire; })) };
+  });
+  const base = new Map<number, FightResult>();
+  for (const c of all) {
+    const p = rows.get(c.cle) as PlanRow;
+    if (p.variante === "temoin" && typeof p.paire === "number" && rendered(c)) base.set(p.paire, c);
+  }
+  const names = [...new Set(plan.map((p) => p.variante).filter((v): v is string => typeof v === "string" && v !== "temoin"))];
+  const paires = names.map((variante) => {
+    let compared = 0, better = 0, worse = 0, sum = 0;
+    for (const c of all) {
+      const p = rows.get(c.cle) as PlanRow;
+      const b = typeof p.paire === "number" ? base.get(p.paire) : undefined;
+      if (p.variante !== variante || !b || !rendered(c)) continue;
+      const mb = pvMargin(b), mv = pvMargin(c);
+      if (mb === null || mv === null) continue;
+      compared++;
+      sum += mv - mb;
+      if (mv > mb) better++; else if (mv < mb) worse++;
+    }
+    return { variante, comparees: compared, meilleures: better, moinsBonnes: worse, ecartMoyen: compared ? Math.round((sum / compared) * 10) / 10 : null };
+  });
+  return { groupes, paires };
+}
+
 /** Lignes de combat rangées dans le document (sans graine ni empreinte : inutiles à l'écran). */
 export const fightRows = (tasks: (TaskResult | null)[]) =>
   tasks.flatMap((t) => t?.combats ?? []).map((c) => ({
@@ -832,7 +943,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
       throw new HttpsError("failed-precondition", String(e?.message ?? e));
     }
     const ai = `Main/${leekName}_Book.ts`;
-    const tests = (mode === "controle" ? [CONTROL_HEALER] : TEST_OPPONENTS).map((name) => ({ name, ai: `Tests/${name}.ts` }));
+    const tests = (mode !== "sonde" ? [CONTROL_HEALER] : TEST_OPPONENTS).map((name) => ({ name, ai: `Tests/${name}.ts` }));
     for (const p of [ai, ...tests.map((x) => x.ai), ...(mode === "controle" ? [WEIGHT_LEVELS_PATH] : [])]) {
       if (!files.some((f) => f.path === p)) throw new HttpsError("failed-precondition", `src/${p} absent du commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
     }
@@ -842,6 +953,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     const ours = { id: leekId, name: leekName, farmerId, farmerName: String(leek.farmerName ?? "Kassleek"), ai, build };
     let plan: PlannedFight[][];
     let variante: { nom: string; poids: Record<string, string>; temoin: Record<string, string> } | null = null;
+    let variantes: { nom: string; detail: string }[] | null = null;
     if (mode === "controle") {
       // Variante de profil : copie du livre à côté de lui (mêmes imports relatifs), niveaux pris dans WeightLevels.ts du commit.
       const variantAi = "Banc/Variante_offensif.ts";
@@ -855,6 +967,15 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
         throw new HttpsError("failed-precondition", `Variante de profil impossible pour ${leekName} : ${String(e?.message ?? e)}.`);
       }
       plan = controlPlan(ours, tests[0], { name: "offensif", ai: variantAi }, Array.from({ length: CONTROL_BASE_FIGHTS }, seed));
+    } else if (mode === "builds") {
+      let variants;
+      try {
+        variants = buildVariants(build);
+      } catch (e: any) {
+        throw new HttpsError("failed-precondition", `Comparaison des builds impossible pour ${leekName} : ${String(e?.message ?? e)}.`);
+      }
+      variantes = variants.map(({ nom, detail }) => ({ nom, detail }));
+      plan = buildsPlan(ours, tests[0], variants, Array.from({ length: BUILD_SEEDS }, seed));
     } else {
       plan = probePlan(ours, tests, Array.from({ length: TASKS * FIGHTS_PER_TASK }, seed));
     }
@@ -900,6 +1021,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
         cle, tache, adversaire, camp, jumeau, ...(v !== undefined ? { variante: v, paire: paire ?? null } : {}),
       })),
       ...(variante ? { variante } : {}),
+      ...(variantes ? { variantes } : {}),
     });
     // Sans suivi, personne ne relèverait l'exécution : un échec ici passe par `fail`, qui l'annule.
     await enqueueFollow(ref.id, 1, false);
@@ -961,6 +1083,7 @@ async function followOnce(id: string): Promise<{ fini: boolean; leverVerrou: boo
     execution_etat: state,
     mesures: probeMeasures(tasks, launchedAt, Date.now(), twinPairs),
     ...(s.mode === "controle" ? { controle: controlMeasures(tasks, plan) } : {}),
+    ...(s.mode === "builds" ? { builds: buildMeasures(tasks, plan) } : {}),
     combats: fightRows(tasks),
     error,
     ...(done ? { status: "terminee", endedAt: FieldValue.serverTimestamp() } : {}),

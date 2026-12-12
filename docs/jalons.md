@@ -241,6 +241,14 @@ de l'éleveur). D'ici là, l'import quotidien lit toujours l'archive Git et `pub
   `fight/get-logs` vu par ce fermier (60 Ko au plus compressé). `publications/{compte}-{commit}` : `publications.json`.
   Aucun accès client. Sources : import de l'archive (ce qui manque seulement), combats lancés depuis l'app, première
   analyse d'un combat (journal lu par la session du compte, puis gardé).
+- XP et talent par combat (12 déc. 2026) : le résumé `fights/{id}` porte `xpBonus` (multiplicateur d'XP du combat : 1 au
+  potager, 2 à 10 en tournoi) et, pour chaque poireau de `us` et `them`, `xp`, `talentBonus` (bonus de talent en %, champ
+  `tb` du rapport ; celui du fermier en combat d'éleveur), `talentGain`, `dead`, `xpLocked` (`xpByLeek`, `fights.ts`). Lus
+  dans le rapport de `fight/get` déjà demandé par la synchro : aucun appel en plus. L'IA ne peut pas les noter elle-même
+  (`afterFight` s'exécute dans le combat, le serveur calcule XP et talent après). Combats rangés avant : repris depuis
+  `fightRaw` par le passage planifié (`backfillXp`, 300 par passage, puis `config/xpBackfill.done`), sans appel à Leek Wars.
+  Affichage : ligne de la tuile d'un combat (« +1806 XP », « (×3) » en tournoi) et fiche de chaque poireau du détail
+  (XP, bonus de talent, talent gagné).
 - Export : `GET https://leekwars-ais-prod.web.app/api/export` (`exportFights`), jeton `EXPORT_TOKEN` en
   `Authorization: Bearer` (créé par le workflow de déploiement dans Secret Manager ; l'éleveur le copie de la console
   Google Cloud dans la session du dépôt d'IA, jamais par le chat). `?list=1[&since=][&version=]`,

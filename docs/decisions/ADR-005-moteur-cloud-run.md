@@ -31,7 +31,7 @@ sonde, lire « les mesures rangées dans `engineProbes/{id}` ».
 
 ## Chaîne
 
-1. `runEngineProbe({leekId})` (administrateur, `requireAdmin`) : verrou global (une sonde à la fois) et plafond de 5 sondes par
+1. `runEngineProbe({leekId})` (administrateur, `requireAdmin`) : verrou global (une sonde à la fois) et plafond de 10 lancements par
    jour en transaction, **avant** tout appel facturé. Lit le commit en ligne du compte du poireau (`publications`), son arbre et
    ses blobs avec le jeton GitHub déjà chiffré (`src/**/*.ts` hors `_oldLeekScript`, plus `DEPLOYED.ts`), le build du poireau
    dans son dernier combat solo rangé (`fightRaw`), et prépare l'entrée `moteur-sonde/1`.
@@ -54,7 +54,7 @@ sonde, lire « les mesures rangées dans `engineProbes/{id}` ».
    restent dans Firestore). Posée dans la console : la poser par le workflow remplacerait toute la configuration de cycle de
    vie du bucket et demanderait un rôle d'administration du stockage.
 
-Plafonds écrits dans le code, jamais lus de l'appelant : 8 tâches, 5 combats par tâche, 60 min par tâche, 5 sondes par jour.
+Plafonds écrits dans le code, jamais lus de l'appelant : 8 tâches, 5 combats par tâche, 60 min par tâche, 10 lancements par jour (tous modes ; les tournois gardent en plus leur plafond de 1 200 combats par jour).
 
 ## Sécurité
 

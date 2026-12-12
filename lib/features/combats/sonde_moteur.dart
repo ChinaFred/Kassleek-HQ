@@ -229,13 +229,18 @@ class _SondeState extends State<_Sonde> {
               );
             }
             if (snap.data == null) return const LinearProgressIndicator();
-            final docs = [...snap.data!.docs]
-              ..sort((a, b) {
-                final ta = a.data()['createdAt'], tb = b.data()['createdAt'];
-                return tb is Timestamp && ta is Timestamp
-                    ? tb.compareTo(ta)
-                    : 0;
-              });
+            // Les tournois ont leur propre carte (`tournoi_moteur.dart`).
+            final docs =
+                snap.data!.docs
+                    .where((d) => d.data()['mode'] != 'tournoi')
+                    .toList()
+                  ..sort((a, b) {
+                    final ta = a.data()['createdAt'],
+                        tb = b.data()['createdAt'];
+                    return tb is Timestamp && ta is Timestamp
+                        ? tb.compareTo(ta)
+                        : 0;
+                  });
             if (docs.isEmpty) {
               return Text(
                 'Aucune sonde lancée.',

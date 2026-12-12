@@ -37,5 +37,5 @@ export { syncTickets, decideTicket } from "./tickets";
 export { startTestSeries, playTestSeries } from "./testFights";
 export { replayChallenge } from "./replay";
 export { startTurnReplay, followTurnReplay } from "./turnReplay";
-export { runEngineProbe, followEngineProbe } from "./engineProbe";
+export { runEngineProbe, followEngineProbe, engineTournamentOptions } from "./engineProbe";
 export { leekAiChoices, setLeekAi } from "./leekAi";

@@ -38,13 +38,22 @@ function authorized(header: string | undefined): boolean {
   return timingSafeEqual(h(given), h(token));
 }
 
-const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "builds", "variantes", "combats", "plan"] as const;
+const PROBE_FIELDS = ["mode", "leekId", "leekName", "status", "error", "sha7", "repo", "plafonds", "taches", "mesures", "controle", "variante", "builds", "variantes", "combats", "plan", "config", "tournoi", "delaiMs"] as const;
 const millis = (v: any): number | null => (typeof v?.toMillis === "function" ? v.toMillis() : null);
 
 /** Exécution du moteur telle qu'elle sort de l'export : résultat et plan (clé, adversaire, camp, variante), dates en millisecondes. */
 export function probeExport(id: string, d: Record<string, any>) {
   const out: Record<string, unknown> = { id, createdAt: millis(d.createdAt), launchedAt: millis(d.launchedAt), endedAt: millis(d.endedAt) };
   for (const k of PROBE_FIELDS) out[k] = d[k] ?? null;
+  // Tournoi : plan ([clé, build, profil, adversaire, graine]) et combats ([clé, vainqueur n/e/l, tours, marge, ms, échec]) rangés en JSON.
+  for (const [k, field] of [["planTournoi", "planJson"], ["combatsTournoi", "combatsJson"]]) {
+    if (typeof d[field] !== "string") continue;
+    try {
+      out[k] = JSON.parse(d[field]);
+    } catch {
+      out[k] = null;
+    }
+  }
   return out;
 }
 

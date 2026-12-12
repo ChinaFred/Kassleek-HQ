@@ -14,6 +14,11 @@ import { accountsOf, latestByAccount, publicationsOf } from "./deployVersions";
 import { selectFights } from "./fightSet";
 import { loadRawFight } from "./rawStore";
 import { cutText } from "./turnReplay";
+import {
+  type TConfig, type TFight, type TPlanRow, type TRow, DEFAULT_SEEDS, PARALLELISM, T_DAILY_FIGHTS, T_FIGHTS_PER_TASK, T_FIGHT_COST,
+  T_MAX_BUILDS, T_MAX_FIGHTS, T_MAX_OPPONENTS, T_MAX_PROFILES, T_MAX_SEEDS, T_TEMPLATE, WEIGHTS, defaultConfig, tournamentConfig,
+  tournamentDeadlineMs, tournamentFights, tournamentMeasures, tournamentPlan, tournamentProgress,
+} from "./tournament";
 
 /**
  * Sonde du moteur (jalon M1 du banc de combats, ADR-005) : prouve la chaîne HQ → Cloud Run → moteur officiel → Firestore.
@@ -81,11 +86,13 @@ const int = (v: unknown, min: number, max: number): number | null =>
 const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
 
 /** Entrée de `runEngineProbe` : `{leekId}`, entier positif. Tout autre champ est ignoré : taille et durée sont fixées ici. */
-export function probeParams(data: unknown): { leekId: number; mode: ProbeMode } {
+export function probeParams(data: unknown): { leekId: number; mode: Exclude<ProbeMode, "tournoi">; config: null } | { leekId: null; mode: "tournoi"; config: TConfig } {
+  const mode = obj(data)?.mode;
+  // Tournoi : aucun poireau, la configuration (builds, profils, adversaires, graines) vient de l'écran et est validée ici.
+  if (mode === "tournoi") return { leekId: null, mode, config: tournamentConfig(obj(data)?.config) };
   const leekId = int(obj(data)?.leekId, 1, Number.MAX_SAFE_INTEGER);
   if (leekId === null) throw new HttpsError("invalid-argument", "Poireau attendu (leekId entier).");
-  const mode = obj(data)?.mode;
-  return { leekId, mode: mode === "controle" || mode === "builds" ? mode : "sonde" };
+  return { leekId, mode: mode === "controle" || mode === "builds" ? mode : "sonde", config: null };
 }
 
 /**
@@ -93,7 +100,7 @@ export function probeParams(data: unknown): { leekId: number; mode: ProbeMode } 
  * profils : profil en ligne contre son miroir et contre le robot soigneur, plus une variante « plus offensif » rejouée aux
  * mêmes graines). Mêmes plafonds, même verrou, même plafond du jour.
  */
-export type ProbeMode = "sonde" | "controle" | "builds";
+export type ProbeMode = "sonde" | "controle" | "builds" | "tournoi";
 
 /**
  * Mode `builds` : le poireau joue d'autres répartitions de capital et d'autres objets que les siens (le scénario du moteur
@@ -369,11 +376,11 @@ export function probeInput(id: string, commit: string, sources: Record<string, s
 }
 
 /** Corps de `jobs.run` (API Cloud Run v2) : adresse de l'entrée, nombre de tâches et délai fixés ici. */
-export function runBody(inputUrl: string) {
+export function runBody(inputUrl: string, tasks = TASKS) {
   return {
     overrides: {
       containerOverrides: [{ env: [{ name: "ENTREE", value: inputUrl }] }],
-      taskCount: TASKS,
+      taskCount: tasks,
       timeout: `${TASK_TIMEOUT_S}s`,
     },
   };
@@ -734,6 +741,20 @@ export const fightRows = (tasks: (TaskResult | null)[]) =>
     margePv: pvMargin(c), rssMo: c.rssMo,
   }));
 
+/** Ligne compacte d'un combat de tournoi (`TRow`) : le document en garde jusqu'à `T_MAX_FIGHTS`. */
+export const tournamentRow = (c: FightResult): TRow => [
+  c.cle, c.vainqueur === "nous" ? "n" : c.vainqueur === "eux" ? "e" : c.vainqueur === "nul" ? "l" : null, c.tours, pvMargin(c), c.ms,
+  c.exception === null ? 0 : 1,
+];
+
+/** Résumé d'une tâche de tournoi gardé dans le document : une tâche close (`fini`, `echec`) n'est plus relue. */
+export const tournamentTask = (t: TaskResult, nowMs: number) => ({
+  tache: t.tache, etat: t.etat, combats: t.combats.length, erreur: cutText(t.erreur, SHORT), nonJoues: t.nonJoues ?? 0,
+  vcpuS: t.debutTacheMs === null ? 0 : Math.round(Math.max(0, (t.finMs ?? nowMs) - t.debutTacheMs) / 1000 * VCPU_PER_TASK),
+  memMo: Math.max(t.memoire.picRssMo ?? 0, t.memoire.picConteneurMo ?? 0),
+  horloge: t.combats.reduce((s, c) => s + (c.coupuresHorloge?.nous ?? 0) + (c.coupuresHorloge?.eux ?? 0), 0),
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Google Cloud (Cloud Run v2 par REST, jeton du compte de service des Functions ; Cloud Storage par le SDK Admin)
 
@@ -867,12 +888,16 @@ const NOT_CANCELLED =
 export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 300, memory: "1GiB" }, async (req) => {
   const started = Date.now();
   const uid = requireAdmin(req);
-  const { leekId, mode } = probeParams(req.data);
+  const { leekId, mode, config } = probeParams(req.data);
   const db = getFirestore();
-  const leek = (await db.doc(`leeks/${leekId}`).get()).data();
-  if (!leek || leek.ownerUid !== uid) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
-  const leekName = String(leek.name ?? "");
-  const farmerId = Number(leek.farmerId);
+  const leek = config ? null : (await db.doc(`leeks/${leekId}`).get()).data();
+  if (!config && (!leek || leek.ownerUid !== uid)) throw new HttpsError("not-found", "Poireau inconnu : lance une synchro.");
+  const leekName = config ? "Tournoi" : String(leek?.name ?? "");
+  const farmerId = Number(leek?.farmerId ?? 0);
+  // Tournoi : taille et délai découlent de la configuration validée (plafonds de `tournament.ts`).
+  const fightCount = config ? tournamentFights(config) : TASKS * FIGHTS_PER_TASK;
+  const taskCount = config ? Math.ceil(fightCount / T_FIGHTS_PER_TASK) : TASKS;
+  const deadlineMs = config ? tournamentDeadlineMs(taskCount) : FOLLOW_DEADLINE_MS;
 
   const ref = db.collection("engineProbes").doc();
   const quota = db.doc(`usage/engineprobes-${new Date().toISOString().slice(0, 10)}`);
@@ -883,11 +908,16 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     }
     const used = Number(q.get("count") ?? 0);
     if (used >= DAILY_PROBES) throw new HttpsError("resource-exhausted", `Limite de ${DAILY_PROBES} sondes par jour atteinte.`);
-    t.set(quota, { count: used + 1, uid }, { merge: true });
-    t.set(db.doc(LOCK), { id: ref.id, uid, until: Date.now() + FOLLOW_DEADLINE_MS + 10 * 60_000 });
+    const fought = Number(q.get("combatsTournoi") ?? 0);
+    if (config && fought + fightCount > T_DAILY_FIGHTS) {
+      throw new HttpsError("resource-exhausted", `Limite de ${T_DAILY_FIGHTS} combats de tournoi par jour : ${fought} déjà lancés aujourd'hui.`);
+    }
+    t.set(quota, { count: used + 1, uid, ...(config ? { combatsTournoi: fought + fightCount } : {}) }, { merge: true });
+    t.set(db.doc(LOCK), { id: ref.id, uid, until: Date.now() + deadlineMs + 10 * 60_000 });
     t.set(ref, {
       ownerUid: uid, leekId, leekName, mode, status: "preparation", error: null, createdAt: FieldValue.serverTimestamp(),
-      plafonds: { taches: TASKS, combatsParTache: FIGHTS_PER_TASK, vcpuParTache: VCPU_PER_TASK, delaiTacheS: TASK_TIMEOUT_S },
+      plafonds: { taches: taskCount, combatsParTache: config ? T_FIGHTS_PER_TASK : FIGHTS_PER_TASK, vcpuParTache: VCPU_PER_TASK, delaiTacheS: TASK_TIMEOUT_S },
+      ...(config ? { config, delaiMs: deadlineMs, mesures: { attendus: fightCount, rendus: 0 } } : {}),
     });
   });
 
@@ -916,7 +946,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     }).catch((w: any) => console.error(`Sonde ${ref.id} : échec non rangé`, w?.message ?? w));
     await deleteInput(ref.id);
     if (plan.rendrePlace) {
-      await quota.update({ count: FieldValue.increment(-1) }).catch((w: any) => console.error(`Sonde ${ref.id} : place du jour non rendue`, w?.message ?? w));
+      await quota.update({ count: FieldValue.increment(-1), ...(config ? { combatsTournoi: FieldValue.increment(-fightCount) } : {}) }).catch((w: any) => console.error(`Sonde ${ref.id} : place du jour non rendue`, w?.message ?? w));
     }
     if (plan.chercher) {
       await enqueueFollow(ref.id, 1, true).catch((w: any) => console.error(`Sonde ${ref.id} : recherche des exécutions non mise en file`, w?.message ?? w));
@@ -928,7 +958,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
 
   try {
     // Code d'IA : commit en ligne du compte du poireau, dans le dépôt de l'administrateur (jeton déjà chiffré).
-    const online = latestByAccount(await accountsOf(uid), await publicationsOf(uid)).get(farmerId);
+    const online = config ? await latestOnline(uid) : latestByAccount(await accountsOf(uid), await publicationsOf(uid)).get(farmerId);
     if (!online || !/^[0-9a-f]{40}$/.test(online.commit)) {
       throw new HttpsError("failed-precondition", "Aucune version en ligne connue pour ce compte : ouvre « En ligne » (Déploiement) pour relire les publications, puis relance.");
     }
@@ -944,17 +974,41 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     }
     const ai = `Main/${leekName}_Book.ts`;
     const tests = (mode !== "sonde" ? [CONTROL_HEALER] : TEST_OPPONENTS).map((name) => ({ name, ai: `Tests/${name}.ts` }));
-    for (const p of [ai, ...tests.map((x) => x.ai), ...(mode === "controle" ? [WEIGHT_LEVELS_PATH] : [])]) {
+    const needed = config ? [T_TEMPLATE, WEIGHT_LEVELS_PATH] : [ai, ...tests.map((x) => x.ai), ...(mode === "controle" ? [WEIGHT_LEVELS_PATH] : [])];
+    for (const p of needed) {
       if (!files.some((f) => f.path === p)) throw new HttpsError("failed-precondition", `src/${p} absent du commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
     }
     // Build avant les blobs : un échec prévisible (pas de combat solo rangé) ne relit pas tout le dépôt.
-    const { build, fightId } = await latestBuild(uid, leekName);
+    const { build, fightId } = config ? { build: null as unknown as Build, fightId: null } : await latestBuild(uid, leekName);
     const sources = await readBlobs(repo, files, started + 150_000);
-    const ours = { id: leekId, name: leekName, farmerId, farmerName: String(leek.farmerName ?? "Kassleek"), ai, build };
+    const ours = { id: leekId ?? 0, name: leekName, farmerId, farmerName: String(leek?.farmerName ?? "Kassleek"), ai, build };
     let plan: PlannedFight[][];
+    let tournament: TFight[][] | null = null;
     let variante: { nom: string; poids: Record<string, string>; temoin: Record<string, string> } | null = null;
     let variantes: { nom: string; detail: string }[] | null = null;
-    if (mode === "controle") {
+    if (config) {
+      // Une IA par profil : copie du livre de test gabarit (mêmes imports relatifs), ses neuf poids aux niveaux demandés,
+      // vérifiés contre WeightLevels.ts du commit (`variantSource` refuse tout niveau qui n'y est pas nommé).
+      try {
+        const levels = weightLevels(sources[WEIGHT_LEVELS_PATH] ?? "");
+        const ais = config.profils.map((p, i) => {
+          const path = `Banc/Profil_${i}.ts`;
+          if (sources[path] !== undefined) throw new Error(`src/${path} existe déjà dans le dépôt`);
+          try {
+            sources[path] = variantSource(sources[T_TEMPLATE] ?? "", p.poids, levels);
+          } catch (e: any) {
+            throw new Error(`profil ${p.nom} : ${String(e?.message ?? e)}`);
+          }
+          return path;
+        });
+        tournament = tournamentPlan(config, ais, Array.from({ length: config.graines }, seed));
+      } catch (e: any) {
+        throw new HttpsError("failed-precondition", `Tournoi impossible : ${String(e?.message ?? e)}.`);
+      }
+      plan = tournament.map((fights) => fights.map(({ cle, tache, a, camp, scenario }) => ({
+        cle, tache, adversaire: `${config.adversaires[a].build} · ${config.adversaires[a].profil}`, camp, jumeau: null, scenario,
+      })));
+    } else if (mode === "controle") {
       // Variante de profil : copie du livre à côté de lui (mêmes imports relatifs), niveaux pris dans WeightLevels.ts du commit.
       const variantAi = "Banc/Variante_offensif.ts";
       try {
@@ -980,10 +1034,12 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
       plan = probePlan(ours, tests, Array.from({ length: TASKS * FIGHTS_PER_TASK }, seed));
     }
 
-    // Entrée et adresses signées propres à la sonde (lecture de l'entrée, écriture d'un résultat par tâche), 90 min. Écriture
+    // Entrée et adresses signées propres à la sonde (lecture de l'entrée, écriture d'un résultat par tâche), 90 min (tournoi :
+    // son délai plus 30 min, 11 h 30 au plus). Le plafond de dépense suppose `--parallelism 8` et `--max-retries 0` du job
+    // (`.github/workflows/moteur.yml`). Écriture
     // bornée par Cloud Storage : l'en-tête signé `x-goog-content-length-range` refuse plus de MAX_RESULT_BYTES octets.
     const b = bucket();
-    const expires = Date.now() + URL_TTL_MS;
+    const expires = Date.now() + (config ? deadlineMs + 30 * 60_000 : URL_TTL_MS);
     let inputUrl: string, outputs: string[];
     try {
       outputs = await Promise.all(plan.map((_, t) => b.file(resultObject(ref.id, t)).getSignedUrl({
@@ -1001,7 +1057,7 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     let op: any;
     launchedAt = Date.now();
     try {
-      op = await cloudRun(`${jobPath()}:run`, { method: "POST", body: runBody(inputUrl) });
+      op = await cloudRun(`${jobPath()}:run`, { method: "POST", body: runBody(inputUrl, plan.length) });
     } catch (e: any) {
       if (!(e instanceof CloudRunError)) throw e;
       if (launchFailure(e.status) === "incertain") {
@@ -1017,9 +1073,14 @@ export const runEngineProbe = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS
     await ref.update({
       status: "en_cours", commit: online.commit, sha7: online.commit.slice(0, 7), repo: repo.name, combatSource: fightId, execution,
       launchedAt: Timestamp.fromMillis(launchedAt),
-      plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau, variante: v, paire }) => ({
-        cle, tache, adversaire, camp, jumeau, ...(v !== undefined ? { variante: v, paire: paire ?? null } : {}),
-      })),
+      // Tournoi : plan et combats en JSON compact (jusqu'à 1 000 lignes : pas de tableau d'objets indexé par Firestore).
+      ...(tournament
+        ? { planJson: JSON.stringify(tournament.flat().map(({ cle, b, p, a, g }): TPlanRow => [cle, b, p, a, g])), combatsJson: "[]" }
+        : {
+          plan: plan.flat().map(({ cle, tache, adversaire, camp, jumeau, variante: v, paire }) => ({
+            cle, tache, adversaire, camp, jumeau, ...(v !== undefined ? { variante: v, paire: paire ?? null } : {}),
+          })),
+        }),
       ...(variante ? { variante } : {}),
       ...(variantes ? { variantes } : {}),
     });
@@ -1056,6 +1117,7 @@ async function followOnce(id: string): Promise<{ fini: boolean; leverVerrou: boo
   const ref = getFirestore().doc(`engineProbes/${id}`);
   const s = (await ref.get()).data();
   if (!s || s.status !== "en_cours") return { fini: true, leverVerrou: true };
+  if (s.mode === "tournoi") return followTournament(id, s);
   const launchedAt = s.launchedAt?.toMillis?.() ?? 0;
   const plan: ({ tache: number } & PlanRow)[] = Array.isArray(s.plan) ? s.plan : [];
   const twinPairs = new Set(plan.map((p: any) => p?.jumeau).filter((j: unknown) => typeof j === "string")).size;
@@ -1094,6 +1156,122 @@ async function followOnce(id: string): Promise<{ fini: boolean; leverVerrou: boo
   if (done && !stopped) await enqueueFollow(id, 1, true);
   return { fini: done, leverVerrou: stopped };
 }
+
+const parseRows = <T>(v: unknown): T[] => {
+  try {
+    const x = JSON.parse(typeof v === "string" ? v : "[]");
+    return Array.isArray(x) ? x : [];
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Relevé d'un tournoi (jusqu'à 200 tâches sur plusieurs heures) : une seule liste des résultats présents dans Cloud Storage,
+ * puis lecture des seules tâches qui ne sont pas closes dans le document ; les combats déjà rangés des tâches closes sont gardés.
+ * Clos quand l'exécution est finie ou après `delaiMs` (l'exécution est alors annulée, les combats rendus restent).
+ */
+async function followTournament(id: string, s: FirebaseFirestore.DocumentData): Promise<{ fini: boolean; leverVerrou: boolean }> {
+  const ref = getFirestore().doc(`engineProbes/${id}`);
+  const launchedAt = s.launchedAt?.toMillis?.() ?? 0;
+  const plan = parseRows<TPlanRow>(s.planJson);
+  const count = int(s.plafonds?.taches, 1, 1000) ?? 0;
+  const keys = new Map<number, string[]>();
+  for (const p of plan) {
+    const t = Number(/^t(\d+)-/.exec(String(p[0]))?.[1] ?? -1);
+    keys.set(t, [...(keys.get(t) ?? []), p[0]]);
+  }
+  const previous: any[] = Array.isArray(s.taches) ? s.taches : [];
+  const taches = Array.from({ length: count }, (_, t) => previous[t] ?? { tache: t, etat: null, combats: 0, erreur: null });
+  let rows = parseRows<TRow>(s.combatsJson);
+  const [files] = await bucket().getFiles({ prefix: `${objectPrefix(id)}/resultat-`, maxResults: 1000 });
+  const present = new Set(files.map((f) => Number(/resultat-(\d+)\.json$/.exec(f.name)?.[1] ?? -1)));
+  const todo = taches.filter((t) => present.has(t.tache) && t.etat !== "fini" && t.etat !== "echec").map((t) => t.tache as number);
+  const errors: string[] = [];
+  const now = Date.now();
+  for (let i = 0; i < todo.length; i += 8) {
+    const read = await Promise.all(todo.slice(i, i + 8).map(async (t) => ({ t, r: await readTask(id, t, keys.get(t) ?? []) })));
+    for (const { t, r } of read) {
+      if (r && "error" in r) errors.push(r.error);
+      if (!r || !("result" in r)) continue;
+      taches[t] = tournamentTask(r.result, now);
+      const own = new Set(keys.get(t) ?? []);
+      rows = rows.filter((x) => !own.has(x[0])).concat(r.result.combats.map(tournamentRow));
+    }
+  }
+  const state = executionState(await cloudRun(String(s.execution)));
+  const late = Date.now() - launchedAt > (int(s.delaiMs, 1, 24 * 3600_000) ?? FOLLOW_DEADLINE_MS);
+  const done = state.finie || late;
+  const stopped = state.finie || (late && (await cancelExecution(String(s.execution))));
+  const failed = taches.filter((t) => t.etat === "echec").map((t) => `Tâche ${t.tache} : ${t.erreur ?? "échec"}`);
+  if (done) {
+    if (state.echouees) failed.push(`${state.echouees} tâche(s) en échec selon Cloud Run : voir les journaux du job.`);
+    const silent = taches.filter((t) => t.etat === null).length;
+    if (silent) failed.push(`${silent} tâche(s) sans résultat.`);
+  }
+  const error = late && !state.finie
+    ? (stopped ? "Délai dépassé : exécution annulée, les combats rendus sont gardés." : "Délai dépassé, annulation non confirmée : exécution recherchée et annulée.")
+    : [...errors, ...failed].slice(0, 6).join(" ") || null;
+  // Rien de neuf (aucune tâche relue, même état d'exécution) : pas d'écriture, l'écran n'est pas rafraîchi pour rien.
+  if (!done && !todo.length && JSON.stringify(state) === JSON.stringify(s.execution_etat ?? null)) return { fini: false, leverVerrou: false };
+  await ref.update({
+    taches, execution_etat: state, mesures: tournamentProgress(taches, rows, plan.length),
+    tournoi: tournamentMeasures(plan, rows, s.config ?? { builds: [], profils: [], adversaires: [] }),
+    combatsJson: JSON.stringify(rows), error,
+    ...(done ? { status: "terminee", endedAt: FieldValue.serverTimestamp() } : {}),
+    ...(done && !stopped ? { chercherDepuis: Timestamp.fromMillis(launchedAt) } : {}),
+  });
+  if (done) await deleteInput(id);
+  if (done && !stopped) await enqueueFollow(id, 1, true);
+  return { fini: done, leverVerrou: stopped };
+}
+
+/** Publication la plus récente de l'administrateur, tous comptes confondus : le code d'IA joué par un tournoi. */
+async function latestOnline(uid: string) {
+  const all = [...latestByAccount(await accountsOf(uid), await publicationsOf(uid)).values()];
+  return all.sort((a, b) => b.published_at - a.published_at)[0];
+}
+
+/**
+ * `engineTournamentOptions()` (administrateur) : ce que l'écran du tournoi propose, lu dans le dépôt d'IA au commit en ligne le
+ * plus récent : niveaux nommés de chaque poids (`WeightLevels.ts`), profils des robots de test (`Tests/Test_*.ts`), configuration
+ * par défaut et plafonds. Ne lance rien et ne facture rien.
+ */
+export const engineTournamentOptions = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
+  const uid = requireAdmin(req);
+  const online = await latestOnline(uid);
+  if (!online || !/^[0-9a-f]{40}$/.test(online.commit)) {
+    throw new HttpsError("failed-precondition", "Aucune version en ligne connue : ouvre « En ligne » (Déploiement) pour relire les publications.");
+  }
+  const repo = await requireRepo(uid, true);
+  const commit = await gh(repo, `/commits/${enc(online.commit)}`);
+  const tree = await gh(repo, `/git/trees/${enc(String(commit?.commit?.tree?.sha ?? ""))}?recursive=1`);
+  let files;
+  try {
+    files = engineFiles(tree?.tree ?? []).filter((f) => f.path === WEIGHT_LEVELS_PATH || /^Tests\/Test_[A-Za-z0-9]{1,24}\.ts$/.test(f.path)).slice(0, 30);
+  } catch (e: any) {
+    throw new HttpsError("failed-precondition", String(e?.message ?? e));
+  }
+  const sources = await readBlobs(repo, files, Date.now() + 60_000);
+  const levels = weightLevels(sources[WEIGHT_LEVELS_PATH] ?? "");
+  const niveaux = Object.fromEntries(WEIGHTS.map((k) => [k, levels[PROFILE_TABLES[k]] ?? []]));
+  const profils = Object.entries(sources).flatMap(([path, source]) => {
+    const nom = /^Tests\/Test_([A-Za-z0-9]+)\.ts$/.exec(path)?.[1];
+    const poids = nom ? profileOf(source) : null;
+    return nom && poids && WEIGHTS.every((k) => niveaux[k].includes(poids[k])) ? [{ nom, poids }] : [];
+  }).sort((a, b) => a.nom.localeCompare(b.nom));
+  if (!profils.length || !sources[T_TEMPLATE]) {
+    throw new HttpsError("failed-precondition", `src/${T_TEMPLATE} ou src/${WEIGHT_LEVELS_PATH} illisible au commit ${online.commit.slice(0, 7)} du dépôt ${repo.name}.`);
+  }
+  return {
+    sha7: online.commit.slice(0, 7), niveaux, profils, defaut: defaultConfig(profils),
+    plafonds: {
+      combats: T_MAX_FIGHTS, combatsParJour: T_DAILY_FIGHTS, graines: T_MAX_SEEDS, builds: T_MAX_BUILDS, profils: T_MAX_PROFILES,
+      adversaires: T_MAX_OPPONENTS, combatsParTache: T_FIGHTS_PER_TASK, tachesEnParallele: PARALLELISM, coutCombat: T_FIGHT_COST,
+      grainesParDefaut: DEFAULT_SEEDS,
+    },
+  };
+});
 
 /**
  * Recherche des exécutions d'une sonde abandonnée (lancement incertain, annulation non confirmée) : annule celles qui tournent.

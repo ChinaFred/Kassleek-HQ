@@ -10,7 +10,11 @@ test("probeExport : champs de résultat seulement, dates en millisecondes, rien 
     createdAt: ts(1000), launchedAt: ts(2000), endedAt: ts(3000), mesures: { rendus: 40 }, controle: { paires: {} },
     variante: { nom: "offensif" }, combats: [{ cle: "t0-c0" }], plan: [{ cle: "t0-c0", variante: "temoin" }],
   });
-  assert.deepStrictEqual(Object.keys(out).sort(), ["builds", "combats", "controle", "createdAt", "endedAt", "error", "id", "launchedAt", "leekId", "leekName", "mesures", "mode", "plafonds", "plan", "repo", "sha7", "status", "taches", "variante", "variantes"]);
+  assert.deepStrictEqual(Object.keys(out).sort(), ["builds", "combats", "config", "controle", "createdAt", "delaiMs", "endedAt", "error", "id", "launchedAt", "leekId", "leekName", "mesures", "mode", "plafonds", "plan", "repo", "sha7", "status", "taches", "tournoi", "variante", "variantes"]);
+  // Tournoi : plan et combats compacts sortent décodés ; un JSON abîmé sort null.
+  const t = probeExport("t", { planJson: '[["t0-c0",0,1,2,0]]', combatsJson: "{" });
+  assert.deepStrictEqual(t.planTournoi, [["t0-c0", 0, 1, 2, 0]]);
+  assert.strictEqual(t.combatsTournoi, null);
   assert.deepStrictEqual([out.id, out.createdAt, out.launchedAt, out.endedAt, out.mode, out.leekId], ["abc", 1000, 2000, 3000, "controle", null]);
   assert.strictEqual(probeExport("x", {}).createdAt, null);
 });

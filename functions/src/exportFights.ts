@@ -15,6 +15,10 @@ import { archivedFight } from "./engineProbe";
  *   dont le journal est rangé, version, `test` : combat de test), du plus ancien au plus récent ; `tests=0` écarte les combats de
  *   test, `tests=only` ne garde qu'eux ; par pages de 2 000 lus ; `next` : id à passer en `after` pour la
  *   page suivante (absent sur la dernière) ;
+ *   les combats du tournoi d'IA (`tournoi: true`, IA figée) sont écartés, sauf `tournois=1` (avec les autres) ou `tournois=only` ;
+ * - `?tournois=1[&round=<manche>][&after=<clé>]` : combats du tournoi d'IA de l'administrateur (`aiTournamentFights` : id, compte,
+ *   manche, mode, nuit, résultat, adversaire, `detail` : « ok » quand détail et journal sont rangés et lisibles par `?fights=`),
+ *   par pages de 2 000 ; `next` : clé à passer en `after` ;
  * - `?fights=<id>,<id>…` (5 au plus) : par combat, `fight` (`fight/get`) et `logs` (`{fermier: fight/get-logs}`) tels que
  *   Leek Wars les rend, `meta`, la version, et `folders` : les dossiers de l'archive Garden (`<id>`, puis `<id>--<fermier>` pour
  *   un second de nos comptes), chacun avec `logs` (contenu de `logs.json`) et `meta` (contenu de `meta.json`). Le détail est
@@ -103,7 +107,25 @@ export const exportFights = onRequest(
         const docs = (await db.collection("engineProbes").where("ownerUid", "==", adminUid).get()).docs
           .sort((a, b) => (millis(b.get("createdAt")) ?? 0) - (millis(a.get("createdAt")) ?? 0)).slice(0, 5);
         body = { probes: docs.map((d) => probeExport(d.id, d.data())) };
+      } else if (req.query.tournois && !req.query.list) {
+        let query = db.collection("aiTournamentFights").where("ownerUid", "==", adminUid);
+        const round = Number(req.query.round);
+        if (Number.isInteger(round) && round > 0) query = query.where("roundId", "==", round);
+        query = query.orderBy("__name__");
+        const after = String(req.query.after ?? "");
+        if (/^\d{1,12}-\d{1,12}$/.test(after)) query = query.startAfter(after);
+        const snap = await query.limit(MAX_LIST).get();
+        const more = snap.size === MAX_LIST;
+        body = {
+          fights: snap.docs.map((d) => ({
+            id: d.get("id"), farmerId: d.get("farmerId"), account: d.get("farmerName") ?? null, week: d.get("week") ?? null,
+            roundId: d.get("roundId"), mode: d.get("mode"), night: d.get("night"), date: d.get("date"),
+            result: d.get("result"), opponent: d.get("opponent") ?? null, detail: d.get("detail"),
+          })),
+          truncated: more, ...(more ? { next: snap.docs[snap.size - 1].id } : {}),
+        };
       } else if (req.query.list) {
+        const tournois = String(req.query.tournois ?? "");
         const since = Number(req.query.since ?? 0) || 0;
         const wanted = req.query.version != null ? Number(req.query.version) : null;
         const tests = String(req.query.tests ?? "");
@@ -117,7 +139,7 @@ export const exportFights = onRequest(
           }
           query = query.startAfter(cursor);
         }
-        const snap = await query.limit(MAX_LIST).select("id", "date", "type", "context", "logsFarmers", "test", "testInfo").get();
+        const snap = await query.limit(MAX_LIST).select("id", "date", "type", "context", "logsFarmers", "test", "testInfo", "tournoi").get();
         const summaries = snap.empty ? [] : await db.getAll(...snap.docs.map((d) => db.doc(`fights/${d.id}`)), { fieldMask: ["aiVersion", "ownerUid"] });
         const fights = snap.docs.map((d, i) => ({
           id: d.get("id"), date: d.get("date"), type: d.get("type"), context: d.get("context"),
@@ -126,7 +148,9 @@ export const exportFights = onRequest(
           version: versionOf(summaries[i]?.get("aiVersion") ?? d.get("testInfo")?.aiVersion),
           owner: summaries[i]?.get("ownerUid") ?? d.get("testInfo")?.ownerUid,
           test: d.get("test") === true,
+          tournoi: d.get("tournoi") === true,
         }))
+          .filter((f) => (tournois === "only" ? f.tournoi : tournois === "1" ? true : !f.tournoi))
           .filter((f) => f.owner === adminUid || f.logsFarmers.length > 0)
           .filter((f) => (tests === "0" ? !f.test : tests === "only" ? f.test : true))
           .filter((f) => wanted == null || f.version?.number === wanted)
@@ -143,7 +167,9 @@ export const exportFights = onRequest(
         for (const id of ids) {
           const [raw, summary] = await Promise.all([loadRaw(id), db.doc(`fights/${id}`).get()]);
           const farmers = Object.keys(raw?.logs ?? {}).map(Number).filter((f) => names.has(f));
-          const owner = summary.get("ownerUid") ?? raw?.testInfo?.ownerUid;
+          // Combat du tournoi d'IA rangé sans journal : pas de résumé dans `fights`, propriétaire lu dans sa ligne de tournoi.
+          const owner: unknown = summary.get("ownerUid") ?? raw?.testInfo?.ownerUid
+            ?? (raw && !farmers.length && !(await db.collection("aiTournamentFights").where("ownerUid", "==", adminUid).where("id", "==", id).limit(1).get()).empty ? adminUid : undefined);
           if (!raw || (owner !== adminUid && !farmers.length)) {
             fights.push({ id, missing: true });
             continue;
@@ -168,7 +194,7 @@ export const exportFights = onRequest(
         }
         body = { fights };
       } else {
-        res.status(400).json({ error: "Paramètre attendu : list, fights, publications ou probes" });
+        res.status(400).json({ error: "Paramètre attendu : list, fights, tournois, publications ou probes" });
         return;
       }
     } catch (e) {

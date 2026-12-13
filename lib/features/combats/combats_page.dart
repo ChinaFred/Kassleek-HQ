@@ -14,6 +14,7 @@ import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'indicateurs.dart';
 import 'tournoi_moteur.dart';
+import 'tournois_ia.dart';
 import 'test_series_page.dart';
 import 'test_sheet.dart';
 import 'versions_page.dart';
@@ -38,6 +39,9 @@ class _CombatsPageState extends State<CombatsPage> {
 
   /// Onglet « Sensibilité » : combats joués par le moteur officiel (sonde, puis campagnes ; ADR-005).
   bool _sensibilite = false;
+
+  /// Onglet « Tournois » : nos combats du tournoi d'IA de Leek Wars, gardés dans HQ (`tournois_ia.dart`).
+  bool _tournois = false;
 
   /// farmerId -> potager (combats restants, fermier/équipe possibles, compositions) ou {'error': …}.
   final _garden = ValueNotifier<Map<int, Map>>({});
@@ -294,21 +298,30 @@ class _CombatsPageState extends State<CombatsPage> {
                             segments: const [
                               ButtonSegment(value: 0, label: Text('Classés')),
                               ButtonSegment(value: 1, label: Text('Test')),
+                              ButtonSegment(value: 3, label: Text('Tournois')),
                               ButtonSegment(
                                 value: 2,
                                 label: Text('Sensibilité'),
                               ),
                             ],
-                            selected: {_sensibilite ? 2 : (test ? 1 : 0)},
+                            selected: {
+                              _tournois
+                                  ? 3
+                                  : (_sensibilite ? 2 : (test ? 1 : 0)),
+                            },
                             onSelectionChanged: (v) {
-                              setState(() => _sensibilite = v.first == 2);
-                              if (v.first != 2) _test.value = v.first == 1;
+                              setState(() {
+                                _sensibilite = v.first == 2;
+                                _tournois = v.first == 3;
+                              });
+                              if (v.first < 2) _test.value = v.first == 1;
                             },
                           ),
                         ),
                         const SizedBox(height: 12),
                         if (_sensibilite) const TournoiMoteur(),
-                        if (!_sensibilite)
+                        if (_tournois) const TournoisIa(),
+                        if (!_sensibilite && !_tournois)
                           for (final f in farmers.entries)
                             _compte(
                               f.key,
@@ -319,7 +332,7 @@ class _CombatsPageState extends State<CombatsPage> {
                               test,
                             ),
                         const SizedBox(height: 12),
-                        if (_sensibilite)
+                        if (_sensibilite || _tournois)
                           const SizedBox.shrink()
                         else if (test)
                           _seriesRecentes()

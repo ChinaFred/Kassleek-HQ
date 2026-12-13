@@ -38,7 +38,7 @@ class _TournoisIaState extends State<TournoisIa> {
       _busy = true;
       _etat = 'Relevé en cours…';
     });
-    var ranges = 0, nouveaux = 0;
+    var ranges = 0, nouveaux = 0, nuits = 0;
     try {
       for (var tour = 0; tour < 30; tour++) {
         final reste = details - ranges;
@@ -48,6 +48,7 @@ class _TournoisIaState extends State<TournoisIa> {
         final faits = (r['details'] as int?) ?? 0;
         ranges += faits;
         nouveaux += (r['nouveaux'] as int?) ?? 0;
+        nuits += (r['listes'] as int?) ?? 0;
         final restants = (r['restants'] as int?) ?? 1;
         final erreurs = (r['erreurs'] as List?) ?? const [];
         final quota = r['quota'] == true;
@@ -55,7 +56,7 @@ class _TournoisIaState extends State<TournoisIa> {
         setState(
           () => _etat = [
             if (r['restants'] != null)
-              '$nouveaux combats ajoutés à la liste, $ranges détails rangés, $restants combats sans détail.',
+              '$nuits nuits lues, $nouveaux combats ajoutés à la liste, $ranges détails rangés, $restants combats sans détail.',
             if (quota) 'Leek Wars limite la lecture des combats : reprends dans une heure.',
             ...erreurs.map((e) => '$e'),
           ].join('\n'),

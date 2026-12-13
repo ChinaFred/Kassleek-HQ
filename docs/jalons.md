@@ -653,4 +653,6 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   « Ranger 200 détails ».
 - Export : `?tournois=1[&round=][&after=]` liste ces combats (résultat, manche, nuit, `detail`) ; `?fights=<id>` rend détail et
   journal rangés ; `?list=1` les écarte sauf `tournois=1` ou `tournois=only`.
+- Semaine relevée : la dernière ; si elle n'a encore aucune nuit jouée (semaine suivante déjà ouverte), la semaine jouée d'avant
+  (ids non consécutifs : recherche en descendant, 12 essais au plus, retenue dans `aiTournamentMeta.previousOf`).
 - À valider en ligne : `my-fights` avec la session d'un compte (refusé avec une clé d'API : `wrong_token`).

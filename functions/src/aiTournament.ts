@@ -30,6 +30,8 @@ const FINISHED = 2;
 const MAX_FAILURES = 3;
 /** Pause après un refus de quota de Leek Wars (attente relevée : environ 47 min). */
 const QUOTA_PAUSE_MS = 50 * 60_000;
+/** Ids essayés en descendant pour trouver la semaine jouée d'avant. */
+const PREVIOUS_TRIES = 12;
 
 export const modeName = (mode: unknown): string => MODES[Number(mode)] ?? `Mode ${mode}`;
 
@@ -61,7 +63,7 @@ export function opponentOf(e: any, farmerId: number): string | null {
   return typeof name === "string" && name ? name.slice(0, 60) : null;
 }
 
-type Round = { id: number; round: number | null; mode: number | null; week: string | null; ranked: number; nights: Record<string, number> };
+type Round = { weekId?: number | null; id: number; round: number | null; mode: number | null; week: string | null; ranked: number; nights: Record<string, number> };
 
 /** Manches d'une réponse de `ai-tournament/get-week` : id, mode, nuits jouées (`ranked`) et heure de chaque nuit. */
 export function roundsOf(payload: any): Round[] {
@@ -109,18 +111,44 @@ export const syncAiTournament = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
   let listes = 0, nouveaux = 0, quota = false, more = false;
 
   // 1. Listes : une requête par compte, manche et nuit jouée ; une nuit classée (définitive) n'est jamais redemandée.
+  // Semaine demandée ou la dernière ; si elle n'a encore aucune nuit jouée (semaine suivante déjà ouverte), la semaine
+  // jouée d'avant est relevée aussi : ses ids ne se suivent pas (8 puis 14), on descend jusqu'à la trouver (retenue dans le méta).
   let rounds: Round[] = [];
   let tournament: any = null;
+  const nowS = Date.now() / 1000;
+  const played = (list: Round[]) => list.some((r) => r.ranked > 0 || NIGHTS.some((n) => r.nights[String(n)] > 0 && r.nights[String(n)] <= nowS));
+  const weekOf = async (id: number) => {
+    const got = await lwAuth<any>(accounts[0].farmerId, "GET", `ai-tournament/get-week/${id}/0`);
+    const t = got?.tournament ?? null;
+    return { t, rounds: roundsOf(got).map((r) => ({ ...r, weekId: Number.isInteger(t?.id) ? Number(t.id) : null })) };
+  };
+  let previousOf: Record<string, number> | null = null;
   try {
-    const got = await lwAuth<any>(accounts[0].farmerId, "GET", `ai-tournament/get-week/${week}/0`);
-    rounds = roundsOf(got);
-    tournament = got?.tournament ?? null;
+    const first = await weekOf(week);
+    tournament = first.t;
+    rounds = first.rounds;
+    const firstId = Number(first.t?.id);
+    if (!played(rounds) && Number.isInteger(firstId)) {
+      const known = Number(meta.previousOf?.[String(firstId)]);
+      for (let id = Number.isInteger(known) && known > 0 ? known : firstId - 1, tries = 0; id > 0 && tries < PREVIOUS_TRIES; id--, tries++) {
+        const prev = await weekOf(id).catch((e: any) => {
+          if (e instanceof LwError && !quotaRefusal(e) && e.status !== 401) return null; // semaine inexistante
+          throw e;
+        });
+        if (!prev || !prev.rounds.length) continue;
+        previousOf = { [String(firstId)]: id };
+        if (played(prev.rounds)) {
+          tournament = prev.t;
+          rounds = prev.rounds;
+        }
+        break;
+      }
+    }
   } catch (e: any) {
     if (e instanceof NoCredentials || e instanceof CredentialsRefused) throw new HttpsError("failed-precondition", e.message);
     console.error("Tournoi d'IA : semaine illisible", e?.message ?? e);
     throw new HttpsError("unavailable", `Leek Wars ne rend pas le tournoi d'IA (${e?.code ?? e?.message ?? e}).`);
   }
-  const nowS = Date.now() / 1000;
   const newLists: Record<string, any> = {};
   accounts: for (const acc of accounts) {
     for (const r of rounds) {
@@ -157,7 +185,7 @@ export const syncAiTournament = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
             if (existing[k].exists) continue;
             batch.set(refs[k], {
               id: Number(e.id), ownerUid: uid, farmerId: acc.farmerId, farmerName: acc.name,
-              weekId: Number.isInteger(tournament?.id) ? tournament.id : null, week: r.week,
+              weekId: r.weekId ?? null, week: r.week,
               roundId: r.id, round: r.round, mode: r.mode, night,
               date: Number(e.date ?? 0) || null, duration: Number.isFinite(e.duration) ? e.duration : null,
               result: resultOf(e, acc.farmerId), opponent: opponentOf(e, acc.farmerId),
@@ -179,6 +207,7 @@ export const syncAiTournament = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
     ownerUid: uid, updatedAt: FieldValue.serverTimestamp(),
     ...(rounds.length ? { weekId: tournament?.id ?? null, week: tournament?.week ?? rounds[0].week, rounds: rounds.map((r) => ({ ...r, modeName: modeName(r.mode) })) } : {}),
     ...(Object.keys(newLists).length ? { lists: newLists } : {}),
+    ...(previousOf ? { previousOf } : {}),
   }, { merge: true });
 
   // 2. Détails : défaites, puis nuls, puis victoires ; jamais un combat déjà rangé ; arrêt au premier refus de quota.

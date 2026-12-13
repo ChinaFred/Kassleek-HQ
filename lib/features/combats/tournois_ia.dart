@@ -20,11 +20,16 @@ class TournoisIa extends StatefulWidget {
   State<TournoisIa> createState() => _TournoisIaState();
 }
 
+/// Combats lus au plus pour un choix de manche et de nuit.
+const _maxAffiches = 1500;
+
 class _TournoisIaState extends State<TournoisIa> {
   bool _busy = false;
   String? _etat;
+
+  /// Manche et nuit affichées ; null = toutes (le relevé, lui, lit toujours toutes les manches et toutes les nuits).
   int? _manche;
-  int _nuit = 1;
+  int? _nuit;
 
   /// Résultats affichés : vide = tous.
   final Set<String> _resultats = {};
@@ -97,9 +102,7 @@ class _TournoisIaState extends State<TournoisIa> {
           for (final m in (meta['rounds'] as List?) ?? const [])
             if (m is Map) m,
         ];
-        final manche = manches.any((m) => m['id'] == _manche)
-            ? _manche
-            : (manches.isEmpty ? null : manches.first['id'] as int?);
+        final manche = manches.any((m) => m['id'] == _manche) ? _manche : null;
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -114,6 +117,11 @@ class _TournoisIaState extends State<TournoisIa> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
+                  ChoiceChip(
+                    label: const Text('Toutes les manches'),
+                    selected: manche == null,
+                    onSelected: (_) => setState(() => _manche = null),
+                  ),
                   for (final m in manches)
                     ChoiceChip(
                       label: Text(
@@ -131,6 +139,11 @@ class _TournoisIaState extends State<TournoisIa> {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  ChoiceChip(
+                    label: const Text('Toutes les nuits'),
+                    selected: _nuit == null,
+                    onSelected: (_) => setState(() => _nuit = null),
+                  ),
                   for (var n = 1; n <= 4; n++)
                     ChoiceChip(
                       label: Text('Nuit $n'),
@@ -153,7 +166,7 @@ class _TournoisIaState extends State<TournoisIa> {
                 ],
               ),
               const SizedBox(height: 12),
-              if (manche != null) _combats(manche),
+              _combats(manche, manches),
             ],
           ],
         );
@@ -216,13 +229,14 @@ class _TournoisIaState extends State<TournoisIa> {
     );
   }
 
-  Widget _combats(int manche) => StreamBuilder(
+  Widget _combats(int? manche, List<Map> manches) => StreamBuilder(
     key: ValueKey('$manche-$_nuit-$_essai'),
-    stream: mine('aiTournamentFights')
-        .where('roundId', isEqualTo: manche)
-        .where('night', isEqualTo: _nuit)
-        .limit(600)
-        .snapshots(),
+    stream: () {
+      var q = mine('aiTournamentFights');
+      if (manche != null) q = q.where('roundId', isEqualTo: manche);
+      if (_nuit != null) q = q.where('night', isEqualTo: _nuit);
+      return q.limit(_maxAffiches);
+    }().snapshots(),
     builder: (context, snap) {
       if (snap.hasError) {
         return EtatErreur(
@@ -238,7 +252,7 @@ class _TournoisIaState extends State<TournoisIa> {
               ((b['date'] as int?) ?? 0).compareTo((a['date'] as int?) ?? 0),
         );
       if (tous.isEmpty) {
-        return const EtatVide('Aucun combat relevé pour cette nuit.');
+        return const EtatVide('Aucun combat relevé pour ce choix.');
       }
       // Bilan par compte, sur toute la nuit (avant le filtre des résultats).
       final comptes = <String, List<int>>{};
@@ -269,15 +283,23 @@ class _TournoisIaState extends State<TournoisIa> {
                 style: const TextStyle(fontWeight: FontWeight.w600),
               ),
             ),
+          if (tous.length >= _maxAffiches)
+            Text(
+              'Affichage limité à $_maxAffiches combats : choisis une manche ou une nuit pour voir les autres.',
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
           const SizedBox(height: 4),
           if (vus.isEmpty) const EtatVide('Aucun combat pour ce filtre.'),
-          for (final f in vus) _ligne(f),
+          for (final f in vus) _ligne(f, manches),
         ],
       );
     },
   );
 
-  Widget _ligne(Map<String, dynamic> f) {
+  Widget _ligne(Map<String, dynamic> f, List<Map> manches) {
+    final m = manches.where((x) => x['id'] == f['roundId']).firstOrNull;
     final lw = LwColors.of(context);
     final style = lw.result(f['result']);
     final (icon, label) = resultLabel(f['result']);
@@ -313,6 +335,7 @@ class _TournoisIaState extends State<TournoisIa> {
                   child: Text(
                     '$label · ${f['farmerName'] ?? ''}'
                     '${f['opponent'] != null ? ' contre ${f['opponent']}' : ''}'
+                    ' · ${m?['modeName'] ?? 'manche ${f['roundId']}'} nuit ${f['night']}'
                     ' · $quand · combat ${f['id']}',
                   ),
                 ),

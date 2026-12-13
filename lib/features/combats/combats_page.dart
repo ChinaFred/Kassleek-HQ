@@ -294,28 +294,36 @@ class _CombatsPageState extends State<CombatsPage> {
                       children: [
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: SegmentedButton<int>(
-                            segments: const [
-                              ButtonSegment(value: 0, label: Text('Classés')),
-                              ButtonSegment(value: 1, label: Text('Test')),
-                              ButtonSegment(value: 3, label: Text('Tournois')),
-                              ButtonSegment(
-                                value: 2,
-                                label: Text('Sensibilité'),
-                              ),
-                            ],
-                            selected: {
-                              _tournois
-                                  ? 3
-                                  : (_sensibilite ? 2 : (test ? 1 : 0)),
-                            },
-                            onSelectionChanged: (v) {
-                              setState(() {
-                                _sensibilite = v.first == 2;
-                                _tournois = v.first == 3;
-                              });
-                              if (v.first < 2) _test.value = v.first == 1;
-                            },
+                          // Quatre onglets : sans coche et défilables, aucun libellé ne se coupe sur téléphone.
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: SegmentedButton<int>(
+                              showSelectedIcon: false,
+                              segments: const [
+                                ButtonSegment(value: 0, label: Text('Classés')),
+                                ButtonSegment(value: 1, label: Text('Test')),
+                                ButtonSegment(
+                                  value: 3,
+                                  label: Text('Tournois'),
+                                ),
+                                ButtonSegment(
+                                  value: 2,
+                                  label: Text('Sensibilité'),
+                                ),
+                              ],
+                              selected: {
+                                _tournois
+                                    ? 3
+                                    : (_sensibilite ? 2 : (test ? 1 : 0)),
+                              },
+                              onSelectionChanged: (v) {
+                                setState(() {
+                                  _sensibilite = v.first == 2;
+                                  _tournois = v.first == 3;
+                                });
+                                if (v.first < 2) _test.value = v.first == 1;
+                              },
+                            ),
                           ),
                         ),
                         const SizedBox(height: 12),

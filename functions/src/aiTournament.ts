@@ -22,7 +22,7 @@ import { saveFightRaw, saveLogsRaw } from "./rawStore";
 /** Détails (`fight/get` + journal) rangés par appel, au plus. */
 export const MAX_DETAILS = 40;
 /** Durée d'un appel avant de rendre la main (l'app rappelle tant que `more`). */
-const BUDGET_MS = 50_000;
+const BUDGET_MS = 30_000;
 const NIGHTS = [1, 2, 3, 4];
 const MODES: Record<number, string> = { 1: "Solo", 2: "Éleveur", 3: "Battle royale", 4: "Équipe", 5: "Guerre" };
 const FINISHED = 2;

@@ -45,11 +45,28 @@ class _TournoisIaState extends State<TournoisIa> {
     });
     var ranges = 0, nouveaux = 0, nuits = 0;
     try {
-      for (var tour = 0; tour < 30; tour++) {
+      for (var tour = 0; tour < 60; tour++) {
         final reste = details - ranges;
-        final r = await callServer('syncAiTournament', {
-          'details': reste > 40 ? 40 : reste,
-        }, const Duration(seconds: 110)) as Map;
+        // Appels courts et repris : une coupure passagère (réseau du téléphone, serveur) est rejouée 3 fois, le relevé
+        // reprend où il en était (rien n'est relu).
+        Map? rendu;
+        for (var essai = 0; rendu == null; essai++) {
+          try {
+            rendu = await callServer('syncAiTournament', {
+              'details': reste > 40 ? 40 : reste,
+            }, const Duration(seconds: 110)) as Map;
+          } on ServerException catch (e) {
+            final passager = const {
+              'unavailable',
+              'internal',
+              'deadline-exceeded',
+              'unknown',
+            }.contains(e.code);
+            if (!passager || essai >= 3 || !mounted) rethrow;
+            await Future<void>.delayed(Duration(seconds: 3 << essai));
+          }
+        }
+        final r = rendu;
         final faits = (r['details'] as int?) ?? 0;
         ranges += faits;
         nouveaux += (r['nouveaux'] as int?) ?? 0;

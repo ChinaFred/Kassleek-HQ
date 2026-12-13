@@ -353,7 +353,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 
 ## Combats de test (2026-12-05)
 
-- Écran Combats : sélecteur « Classés | Test ». En mode Test, « Tester » ouvre une feuille (`test_sheet.dart`) : robot
+- Écran Combats : sélecteur « Classés | Test » (depuis le 2026-12-13 : « Classés | Test | Tournois | Sensibilité »). En mode Test, « Tester » ouvre une feuille (`test_sheet.dart`) : robot
   (solo : un des six ou tous à tour de rôle ; fermier et équipe : autant de robots tirés au hasard que de poireaux),
   1 à 20 combats, IA des robots Lambda, Normal, Confirmé ou Expert, graine au hasard ou fixe. Gratuits, hors classement.
 - `startTestSeries` vérifie la cible comme les combats classés (`targetOf`), refuse une seconde série du même compte
@@ -637,3 +637,20 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Conservation : graines du tournoi dans `engineProbes/{id}.graines` ; déroulé et journaux de chaque combat archivés sans
   expiration (`moteur/combats/{id}/t{tâche}.json.gz`), lus par l'export `?probe=<id>&combat=<clé>` (ADR-005). Reste à faire :
   revoir un combat archivé dans le lecteur.
+
+## Combats du tournoi d'IA (2026-12-13)
+
+- Écran Combats : onglets « Classés | Test | Tournois | Sensibilité ». « Tournois » (`tournois_ia.dart`) liste nos combats du
+  tournoi d'IA de Leek Wars par manche et par nuit (bilan par compte, filtre défaites, nuls, victoires) ; un appui ouvre le
+  combat dans le lecteur (`fightForPlayer` avec `tournoi: true`).
+- `syncAiTournament` (`functions/src/aiTournament.ts`) : lit la semaine (`ai-tournament/get-week`), puis la liste de nos combats
+  par compte, manche et nuit (`ai-tournament/my-fights`, session du compte, une requête par nuit ; une nuit classée n'est jamais
+  redemandée) et range une ligne par combat et par compte dans `aiTournamentFights/{combat}-{fermier}` ; état dans
+  `aiTournamentMeta/{uid}`.
+- Détail (`fight/get`) et journal de l'IA rangés dans `fightRaw`, marqués `tournoi: true`. Leek Wars limite la lecture des combats
+  (`fight_read_quota`, environ 1 000, partagé avec la synchro) : 40 détails au plus par appel, défaites puis nuls puis victoires,
+  un combat rangé n'est jamais relu, arrêt au premier refus de quota puis pause de 50 min. Boutons « Relever (40 détails) » et
+  « Ranger 200 détails ».
+- Export : `?tournois=1[&round=][&after=]` liste ces combats (résultat, manche, nuit, `detail`) ; `?fights=<id>` rend détail et
+  journal rangés ; `?list=1` les écarte sauf `tournois=1` ou `tournois=only`.
+- À valider en ligne : `my-fights` avec la session d'un compte (refusé avec une clé d'API : `wrong_token`).

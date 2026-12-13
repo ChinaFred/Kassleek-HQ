@@ -641,7 +641,8 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 ## Combats du tournoi d'IA (2026-12-13)
 
 - Écran Combats : onglets « Classés | Test | Tournois | Sensibilité ». « Tournois » (`tournois_ia.dart`) liste nos combats du
-  tournoi d'IA de Leek Wars par manche et par nuit (bilan par compte, filtre défaites, nuls, victoires) ; un appui ouvre le
+  tournoi d'IA de Leek Wars, toutes manches et toutes nuits par défaut (1 500 combats affichés au plus), filtrables par manche,
+  nuit et résultat (bilan par compte) ; un appui ouvre le
   combat dans le lecteur (`fightForPlayer` avec `tournoi: true`).
 - `syncAiTournament` (`functions/src/aiTournament.ts`) : lit la semaine (`ai-tournament/get-week`), puis la liste de nos combats
   par compte, manche et nuit (`ai-tournament/my-fights`, session du compte, une requête par nuit ; une nuit classée n'est jamais

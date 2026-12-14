@@ -120,3 +120,40 @@ test("checks : un statut de commit seul (tickets/tests) compte comme un contrôl
   const ok = { name: "test", status: "completed", conclusion: "success" };
   assert.strictEqual(checksState([ok], [{ context: "tickets/tests", state: "failure" }]).etat, "rouge");
 });
+
+test("compilation : les .ts des dossiers listés partent en .js, les autres restent en .ts", () => {
+  const { parseCompilation, compileSource, COMPILATION_FILE } = require("../lib/hqDeploy.js");
+  const compilation = parseCompilation('{ "dossiers": ["Brain", "Toolbox"] }', '{ // commentaire\n "compilerOptions": { "target": "ES2022", "module": "ESNext", "noEmit": true } }');
+  assert.deepEqual(compilation.dossiers, ["Brain", "Toolbox"]);
+  const local = localSources([
+    { path: "src/Brain/Turn.ts", type: "blob", sha: "a", size: 1 },
+    { path: "src/Main/Kassbi_Book.ts", type: "blob", sha: "b", size: 1 },
+    { path: "src/Brain.ts", type: "blob", sha: "c", size: 1 },
+  ], compilation);
+  assert.deepEqual(local.files.map((f) => [f.path, f.compile === true]), [["Brain.ts", false], ["Brain/Turn.js", true], ["Main/Kassbi_Book.ts", false]]);
+  assert.equal(local.compilation, compilation);
+  // Sans compilation : comportement d'avant.
+  assert.deepEqual(localSources([{ path: "src/Brain/Turn.ts", type: "blob", sha: "a", size: 1 }]).files.map((f) => f.path), ["Brain/Turn.ts"]);
+
+  const js = compileSource('// @version:5.8\n// file version: 3\nimport type { A } from "./A.js"\nexport const f = (a: A): number => 1\n', "src/Brain/Turn.ts", compilation.options);
+  assert.match(js, /^\/\/ @version:5\.8\n\/\/ file version: 3\n/);
+  assert.match(js, /export const f = \(a\) => 1/);
+  assert.ok(!js.includes("import type"));
+  assert.throws(() => compileSource("export const = ;", "src/Brain/X.ts", compilation.options), /src\/Brain\/X\.ts/);
+
+  // Liste illisible ou hors forme : erreur, jamais de repli silencieux sur le TypeScript.
+  assert.throws(() => parseCompilation("{", null), new RegExp(COMPILATION_FILE.replace(/[.\/]/g, "\\$&")));
+  assert.throws(() => parseCompilation('{ "dossiers": ["../x"] }', null), /dossiers/);
+  assert.throws(() => parseCompilation('{ "dossiers": ["Brain"] }', "{ nope"), /tsconfig/);
+  assert.deepEqual(parseCompilation('{ "dossiers": [] }', null).options, { target: "ES2022", module: "ESNext" });
+});
+
+test("compilation : options du dépôt en liste blanche, fichier trop gros refusé", () => {
+  const { parseCompilation, compileSource, MAX_COMPILED_SOURCE } = require("../lib/hqDeploy.js");
+  const c = parseCompilation('{ "dossiers": ["Brain"] }', '{ "compilerOptions": { "target": "ES2020", "inlineSourceMap": true, "inlineSources": true, "plugins": [{ "name": "x" }], "outDir": "/tmp" } }');
+  assert.deepEqual(c.options, { target: "ES2020", module: "ESNext" });
+  assert.ok(!compileSource("export const a: number = 1\n", "src/Brain/A.ts", { ...c.options, inlineSourceMap: true }).includes("sourceMappingURL"));
+  assert.throws(() => parseCompilation('{ "dossiers": ["Brain"] }', '{ "compilerOptions": null }'), /tsconfig/);
+  assert.throws(() => parseCompilation('{ "dossiers": ["Brain"] }', '{ "compilerOptions": { "target": "ES1999" } }'), /tsconfig/);
+  assert.throws(() => compileSource(`export const a = "${"x".repeat(MAX_COMPILED_SOURCE)}"\n`, "src/Brain/Gros.ts", c.options), /trop gros/);
+});

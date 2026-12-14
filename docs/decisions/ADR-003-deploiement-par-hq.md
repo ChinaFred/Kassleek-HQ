@@ -21,7 +21,7 @@ Actions et recopier ses mots de passe dans GitHub. HQ détient déjà ces mots d
   en cours (un statut rouge ou en attente bloque comme un check-run). Jeton à grain fin : Commit statuses en lecture ; « Checks » n'existe pas pour ce type de jeton, les check-runs ne se lisent donc que sur un dépôt public.
 - **Écriture par compte** : une tâche par compte, file à une instance, 4 requêtes par seconde au plus. Ordre :
   dossiers absents (les moins profonds d'abord), IA absentes, IA dont le contenu diffère, puis `DEPLOYED.ts` en
-  dernier. Chemins acceptés : `src/**/*.ts`, sans `..`, hors `src/_oldLeekScript/`. Seuls les comptes dont
+  dernier. Chemins acceptés : `src/**/*.ts`, sans `..`, hors `src/_oldLeekScript/`. Si le dépôt d'IA a `scripts/deploy/compilation.json` (`{ "dossiers": [...] }`), les `.ts` de ces dossiers de `src/` partent compilés en `.js` (`compileSource`, options du `tsconfig.json` du commit, même sortie que `scripts/deploy/sources.mjs`) : le serveur du jeu traduit le TypeScript sous l'horloge du combat, ce qui coupait les IA à hook ; un commit d'avant ce fichier prend la liste de la branche par défaut, pour ne pas laisser de `.js` périmés l'emporter. Seuls les comptes dont
   `ownerUid` est l'appelant sont touchés. Un déploiement en cours au plus par éleveur, 10 par jour.
 - **Pendant l'écriture**, HQ bloque ses propres lancements de combat sur ces comptes et signale qu'un combat lancé
   ailleurs peut jouer un code mélangé.

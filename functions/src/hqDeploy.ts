@@ -6,6 +6,8 @@
  * `functions/test/fixtures/deploy-plan.json`.
  */
 import { isUtf8 } from "node:buffer";
+// Compilateur chargé à la demande : seules les Functions de déploiement paient son poids en mémoire.
+const tsc = (): typeof import("typescript") => require("typescript");
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { getFirestore } from "firebase-admin/firestore";
 import { requireMember } from "./access";
@@ -27,8 +29,13 @@ import {
 /** Entrée de `git/trees?recursive=1`. */
 export type TreeEntry = { path: string; type: string; mode?: string; sha?: string; size?: number };
 /** IA du dépôt : chemin sur le site (racine = `src/`), chemin dans le dépôt, blob Git et sa taille en octets (arbre Git). */
-export type LocalFile = { path: string; src: string; blob: string; size: number };
-export type Local = { folders: string[]; files: LocalFile[] };
+export type LocalFile = { path: string; src: string; blob: string; size: number; compile?: boolean };
+/**
+ * Compilation voulue par le dépôt d'IA (`scripts/deploy/compilation.json`) : dossiers de premier niveau de `src/` dont les
+ * `.ts` partent sur le site en JavaScript (`.js`), et `compilerOptions` de son `tsconfig.json`.
+ */
+export type Compilation = { dossiers: string[]; options: Record<string, unknown> };
+export type Local = { folders: string[]; files: LocalFile[]; compilation?: Compilation };
 export type Remote = { folders: string[]; files: string[] };
 export type Plan = {
   creerDossiers: string[]; creer: string[]; maj: string[]; inchangees: number; siteSeulement: string[]; dossiersSiteSeulement: string[];
@@ -71,8 +78,10 @@ export function isReleaseFile(path: string): boolean {
  * IA et dossiers du dépôt à déployer, d'après l'arbre Git du commit : `src/**\/*.ts` (extension sans casse, ramenée à
  * `.ts`), hors `src/_oldLeekScript/` et `DEPLOYED.ts` ; tous les dossiers de `src/`. Un chemin avec `..` ou un lien
  * symbolique fait échouer l'aperçu. Dossiers triés par profondeur puis chemin, fichiers par chemin.
+ * `compilation` : les `.ts` de ses dossiers prennent le chemin `.js` et sont marqués `compile` (comme `getLocalAis` du dépôt d'IA).
  */
-export function localSources(entries: TreeEntry[]): Local {
+export function localSources(entries: TreeEntry[], compilation?: Compilation): Local {
+  const compiled = new Set(compilation?.dossiers ?? []);
   const folders: string[] = [];
   const files: LocalFile[] = [];
   for (const e of entries) {
@@ -85,15 +94,71 @@ export function localSources(entries: TreeEntry[]): Local {
       folders.push(normalizeAiPath(rel));
     } else if (e.type === "blob" && /\.ts$/i.test(rel)) {
       if (e.mode === "120000") throw new Error(`Lien symbolique non pris en charge : ${e.path.slice(0, 200)}`);
-      const path = normalizeAiPath(rel.replace(/\.ts$/i, ".ts"));
+      const compile = compiled.has(rel.split("/")[0]) && rel.includes("/");
+      const path = normalizeAiPath(rel.replace(/\.ts$/i, compile ? ".js" : ".ts"));
       if (isReleaseFile(path)) continue;
-      files.push({ path, src: e.path, blob: String(e.sha ?? ""), size: Number(e.size) });
+      files.push({ path, src: e.path, blob: String(e.sha ?? ""), size: Number(e.size), ...(compile ? { compile } : {}) });
     }
   }
   if (new Set(files.map((f) => f.path)).size !== files.length) throw new Error("Deux fichiers du dépôt donnent le même chemin d'IA.");
   folders.sort((a, b) => depth(a) - depth(b) || compareCodePoints(a, b));
   files.sort((a, b) => compareCodePoints(a.path, b.path));
-  return { folders, files };
+  return compilation ? { folders, files, compilation } : { folders, files };
+}
+
+/** Chemin, dans le dépôt d'IA, de la liste des dossiers compilés ; lu aussi par son propre déploiement (`sources.mjs`). */
+export const COMPILATION_FILE = "scripts/deploy/compilation.json";
+
+/**
+ * Compilation décrite par `compilation.json` (`{ "dossiers": [...] }`) et `tsconfig.json` (`compilerOptions`) du dépôt d'IA.
+ * Forme inattendue : erreur (jamais de repli silencieux sur le TypeScript, qui laisserait des `.js` périmés sur le site).
+ */
+export function parseCompilation(listJson: string, tsconfigJson: string | null): Compilation {
+  let list: any;
+  try {
+    list = JSON.parse(listJson);
+  } catch {
+    throw new Error(`${COMPILATION_FILE} illisible (JSON attendu).`);
+  }
+  const dossiers = list?.dossiers;
+  if (!Array.isArray(dossiers) || dossiers.length > 50 || dossiers.some((d) => typeof d !== "string" || !/^[A-Za-z0-9_-]{1,100}$/.test(d))) {
+    throw new Error(`${COMPILATION_FILE} : « dossiers » doit lister des noms de dossiers de src/.`);
+  }
+  const options: Record<string, unknown> = { target: "ES2022", module: "ESNext" };
+  if (tsconfigJson !== null) {
+    const read = tsc().parseConfigFileTextToJson("tsconfig.json", tsconfigJson);
+    const given = read.config?.compilerOptions;
+    if (read.error || given === null || typeof given !== "object" || Array.isArray(given)) throw new Error("tsconfig.json du dépôt d'IA illisible.");
+    // Liste blanche : seules les options qui changent le JavaScript d'un fichier isolé, jamais celles qui gonflent la sortie.
+    for (const key of COMPILER_OPTIONS) if (given[key] !== undefined) options[key] = given[key];
+    const bad = tsc().convertCompilerOptionsFromJson(options, "/").errors[0];
+    if (bad) throw new Error(`tsconfig.json du dépôt d'IA : ${tsc().flattenDiagnosticMessageText(bad.messageText, "\n").slice(0, 200)}`);
+  }
+  return { dossiers, options };
+}
+
+/** Options de `tsconfig.json` reprises du dépôt d'IA ; toute autre est ignorée. */
+const COMPILER_OPTIONS = ["target", "module", "useDefineForClassFields", "experimentalDecorators", "verbatimModuleSyntax", "removeComments"];
+/** Taille maximale d'un `.ts` à compiler (octets) : l'analyse d'un fichier bloque la Function, son temps doit rester borné. */
+export const MAX_COMPILED_SOURCE = 200_000;
+
+/** JavaScript d'un `.ts` du dépôt d'IA, fichier par fichier, comme `compileSource` de `scripts/deploy/sources.mjs` (même sortie). */
+export function compileSource(content: string, displayPath: string, options: Record<string, unknown>): string {
+  const ts = tsc();
+  if (Buffer.byteLength(content) > MAX_COMPILED_SOURCE) throw new Error(`${displayPath} : fichier trop gros pour être compilé (${MAX_COMPILED_SOURCE} octets au plus).`);
+  const parsed = ts.convertCompilerOptionsFromJson(options, "/");
+  const out = ts.transpileModule(content, {
+    compilerOptions: { ...parsed.options, noEmit: false, sourceMap: false, inlineSourceMap: false, inlineSources: false, importHelpers: false, declaration: false },
+    fileName: displayPath, reportDiagnostics: true,
+  });
+  const error = out.diagnostics?.find((d) => d.category === ts.DiagnosticCategory.Error);
+  if (error) throw new Error(`${displayPath} : ${ts.flattenDiagnosticMessageText(error.messageText, "\n").slice(0, 300)}`);
+  const js = out.outputText.replace(/\r\n/g, "\n");
+  // L'en-tête (`// @version`…) disparaît quand il précède un `import type` effacé : on le remet.
+  const header = content.replace(/\r\n/g, "\n").match(/^(?:\/\/[^\n]*\n)+/)?.[0] ?? "";
+  const full = header && !js.startsWith(header.split("\n")[0]) ? header + js : js;
+  if (Buffer.byteLength(full) > LIMITS.blob) throw new Error(`${displayPath} : JavaScript compilé trop gros (${LIMITS.blob} octets au plus).`);
+  return full;
 }
 
 /** Plafonds de lecture du dépôt : nombre d'IA, taille d'une IA, taille totale (octets, d'après l'arbre Git). */
@@ -253,8 +318,11 @@ async function checksOrTestedAncestor(r: Repo, sha: string): Promise<Checks> {
   return own;
 }
 
-/** Code de chaque IA du dépôt, par chemin d'IA : un blob lu une fois, `BLOB_PARALLEL` requêtes à la fois. */
-export async function readBlobs(r: Repo, files: LocalFile[], deadline: number): Promise<Record<string, string>> {
+/**
+ * Code de chaque IA du dépôt, par chemin d'IA : un blob lu une fois, `BLOB_PARALLEL` requêtes à la fois. `options` : options de
+ * compilation (`Local.compilation.options`) ; un fichier marqué `compile` rend son JavaScript, les autres leur source.
+ */
+export async function readBlobs(r: Repo, files: LocalFile[], deadline: number, options?: Record<string, unknown>): Promise<Record<string, string>> {
   const shas = [...new Set(files.map((f) => f.blob))];
   const bySha = new Map<string, string>();
   for (let i = 0; i < shas.length; i += BLOB_PARALLEL) {
@@ -267,7 +335,12 @@ export async function readBlobs(r: Repo, files: LocalFile[], deadline: number): 
     }));
   }
   const code: Record<string, string> = {};
-  for (const f of files) code[f.path] = decodeSource(Buffer.from(bySha.get(f.blob) ?? "", "base64"), f.src);
+  for (const f of files) {
+    const text = decodeSource(Buffer.from(bySha.get(f.blob) ?? "", "base64"), f.src);
+    if (f.compile && !options) throw new HttpsError("internal", `Options de compilation absentes pour ${f.src.slice(0, 200)}.`);
+    if (f.compile && Date.now() > deadline) throw new HttpsError("deadline-exceeded", "Temps écoulé pendant la compilation des IA : relance.");
+    code[f.path] = f.compile ? compileSource(text, f.src, options!) : text;
+  }
   return code;
 }
 
@@ -379,13 +452,38 @@ export async function readCommit(r: Repo, asked: string | null): Promise<CommitI
   return { branche: branch, commit: sha, sha7, titre, sujet, src, checks, refus, tree: String(commit.commit?.tree?.sha), tete };
 }
 
+const blobText = async (r: Repo, e: TreeEntry): Promise<string> => {
+  if (e.mode === "120000" || !/^[0-9a-f]{40}$/.test(String(e.sha)) || Number(e.size) > 100_000) throw new Error(`${e.path} : fichier de configuration refusé.`);
+  const b = await gh(r, `/git/blobs/${e.sha}`);
+  if (b?.encoding !== "base64" || typeof b?.content !== "string") throw new Error(`${e.path} illisible.`);
+  return Buffer.from(b.content, "base64").toString("utf8");
+};
+
+/**
+ * Compilation à appliquer à un commit : son `compilation.json` et son `tsconfig.json`. Un commit d'avant ce fichier (« Redéployer
+ * la version N ») prend la liste de la branche par défaut : une fois les bibliothèques en `.js` sur le site, y renvoyer du
+ * TypeScript laisserait les `.js` de la version précédente l'emporter. Dépôt sans ce fichier : rien n'est compilé.
+ */
+async function readCompilation(r: Repo, entries: TreeEntry[]): Promise<Compilation | undefined> {
+  const find = (list: TreeEntry[], path: string) => list.find((e) => e?.type === "blob" && e.path === path);
+  let list = find(entries, COMPILATION_FILE);
+  if (!list) {
+    const head = await gh(r, "/git/trees/HEAD?recursive=1");
+    if (head.truncated) throw new Error("Arbre de la branche par défaut trop grand pour une seule lecture GitHub.");
+    list = find(head.tree ?? [], COMPILATION_FILE);
+    if (!list) return undefined;
+  }
+  const tsconfig = find(entries, "tsconfig.json");
+  return parseCompilation(await blobText(r, list), tsconfig ? await blobText(r, tsconfig) : null);
+}
+
 /** IA du commit (arbre Git), plafonds de taille vérifiés ; refus lisible (`failed-precondition`) sinon. */
 export async function readSources(r: Repo, info: Pick<CommitInfo, "tree" | "sha7">): Promise<Local> {
   const tree = await gh(r, `/git/trees/${enc(info.tree)}?recursive=1`);
   if (tree.truncated) throw new HttpsError("failed-precondition", "Arbre du dépôt trop grand pour une seule lecture GitHub.");
   let local: Local;
   try {
-    local = localSources(tree.tree ?? []);
+    local = localSources(tree.tree ?? [], await readCompilation(r, tree.tree ?? []));
     checkSizes(local.files);
   } catch (e: any) {
     console.error(`Déploiement : sources de ${info.sha7} refusées`, e?.message ?? e);
@@ -488,7 +586,7 @@ export const previewDeploy = onCall({ secrets: [LEEKWARS_GITHUB_TOKEN, ACCOUNTS_
 
   let code: Record<string, string>;
   try {
-    code = t.comptes.length ? await readBlobs(r, local.files, started + BUDGET_MS) : {};
+    code = t.comptes.length ? await readBlobs(r, local.files, started + BUDGET_MS, local.compilation?.options) : {};
   } catch (e: any) {
     console.error(`Aperçu du déploiement : code de ${sha7} illisible`, e?.message ?? e);
     throw e instanceof HttpsError ? e : new HttpsError("failed-precondition", String(e?.message ?? e));

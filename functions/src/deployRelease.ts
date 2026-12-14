@@ -267,7 +267,7 @@ export function actionsOf(plan: Pick<Plan, "creerDossiers" | "creer" | "maj">): 
   ];
 }
 
-/** Dossier et nom d'une IA à créer (`ai/create` reçoit le chemin du dossier, vide à la racine, et le nom avec `.ts`). */
+/** Dossier et nom d'une IA à créer (`ai/create` reçoit le chemin du dossier, vide à la racine, et le nom avec son extension, `.ts` ou `.js`). */
 export function folderAndName(path: string): { folder: string; name: string } {
   const slash = path.lastIndexOf("/");
   return { folder: slash < 0 ? "" : path.slice(0, slash), name: path.slice(slash + 1) };

@@ -432,7 +432,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   checks (check-runs et statuts : vert, rouge, en cours, aucun, illisible si le jeton n'a pas la permission), l'arbre
   (`git/trees?recursive=1`) et le code de chaque IA une seule fois (`git/blobs`). Puis, compte par compte (`ownerUid` vérifié
   avant toute session), `ai/get-farmer-tree` et `ai/read` des IA déjà présentes : dossiers et IA à créer, IA à mettre à
-  jour, inchangées, IA et dossiers présents seulement sur le site. `src/**/*.ts` hors `src/_oldLeekScript/` ; `DEPLOYED.ts`
+  jour, inchangées, IA et dossiers présents seulement sur le site. `src/**/*.ts` hors `src/_oldLeekScript/` (2026-12-14 : les dossiers listés par `scripts/deploy/compilation.json` du dépôt d'IA partent compilés en `.js`, comme par son workflow ; ADR-003) ; `DEPLOYED.ts`
   hors comparaison ; un chemin avec `..` ou un lien symbolique fait échouer l'aperçu. Un compte en échec ou hors délai
   (270 s) porte son erreur, les autres continuent. Comparaison reprise de `scripts/deploy/` du dépôt d'IA, cas dans
   `functions/test/fixtures/deploy-plan.json` (pas encore rejoués côté dépôt d'IA). Rien n'est écrit, ni sur Leek Wars ni

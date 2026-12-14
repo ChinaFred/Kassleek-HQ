@@ -50,6 +50,8 @@ En mode « HQ », le workflow `deploy-leek.yml`, l'activation des Actions pour l
 section 2 ne servent pas : HQ n'utilise ni l'un ni les autres. Le dépôt doit avoir des checks GitHub (tests) : HQ ne déploie qu'un commit de la branche par défaut aux checks
 verts.
 
+Option : un fichier `scripts/deploy/compilation.json` (`{ "dossiers": ["Brain", "Classes"] }`) fait partir les `.ts` de ces dossiers de `src/` compilés en JavaScript (`.js`), utile quand une grosse IA TypeScript est coupée au chargement.
+
 En mode « HQ », les IA présentes sur Leek Wars et absentes du dépôt restent en place, sauf si tu coches « Mettre à la
 corbeille les N IA absentes du dépôt » au lancement. Une seconde confirmation liste alors les chemins, compte par compte,
 sur tous tes comptes. HQ garde toujours `DEPLOYED.ts`, le dossier `_oldLeekScript`, toute IA jouée par un de tes poireaux,

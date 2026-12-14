@@ -231,7 +231,7 @@ export async function launchDeploy(uid: string, admin: boolean, a: Asked, compte
   // Empreinte des sources : le numéro ne monte que si le code des IA change.
   let hash: string;
   try {
-    hash = hashSources(await readBlobs(r, local.files, started + 240_000));
+    hash = hashSources(await readBlobs(r, local.files, started + 240_000, local.compilation?.options));
   } catch (e: any) {
     console.error(`Déploiement : code de ${info.sha7} illisible`, e?.message ?? e);
     throw e instanceof HttpsError ? e : new HttpsError("failed-precondition", String(e?.message ?? e));
@@ -464,7 +464,7 @@ async function writeAccount(dep: DocumentSnapshot, farmerId: number, deadline: n
     const commit = await gh(r, `/commits/${enc(sha)}`);
     if (commit?.sha !== sha) throw new HttpsError("failed-precondition", `Commit ${sha.slice(0, 7)} introuvable sur GitHub.`);
     const local = await readSources(r, { tree: String(commit.commit?.tree?.sha), sha7: sha.slice(0, 7) });
-    const code = await readBlobs(r, local.files, deadline);
+    const code = await readBlobs(r, local.files, deadline, local.compilation?.options);
     if (hashSources(code) !== dep.get("hash")) throw new HttpsError("failed-precondition", "Le code lu sur GitHub diffère de celui du lancement.");
     const { remote, remoteCode, treeLeekAis } = await readAccount(farmerId, local, deadline);
     const plan = planOf(local, code, remote, remoteCode);

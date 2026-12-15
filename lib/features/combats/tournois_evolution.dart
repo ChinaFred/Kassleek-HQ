@@ -759,8 +759,7 @@ class _General extends StatelessWidget {
                   style: TextStyle(fontWeight: FontWeight.bold),
                 ),
                 Text(
-                  'Total des points des six manches, puis la place de chaque manche. Leek Wars ne publie le rang général '
-                  'que pour les 20 premiers.',
+                  'Rang général de la semaine, total des points des six manches, puis la place de chaque manche.',
                   style: TextStyle(color: scheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 8),

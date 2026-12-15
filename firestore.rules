@@ -34,6 +34,8 @@ service cloud.firestore {
     // Classements du tournoi d'IA, semaine après semaine (functions/src/aiTournamentResults.ts), écrits par les Functions seules.
     match /aiTournamentResults/{id} { allow read: if mine(); }
     match /aiTournamentGeneral/{id} { allow read: if mine(); }
+    // Tournois du jeu (poireau, éleveur, équipe), gardés par la synchro (functions/src/classicTournaments.ts).
+    match /classicTournaments/{id} { allow read: if mine(); }
     match /aiTournamentMeta/{uid} { allow read: if isMember() && request.auth.uid == uid; }
     // Sonde du moteur (ADR-005) : réservée à l'administrateur, qui ne lit que les siennes ; écrite par les Functions seules.
     match /engineProbes/{id} { allow read: if isAdmin() && resource.data.ownerUid == request.auth.uid; }

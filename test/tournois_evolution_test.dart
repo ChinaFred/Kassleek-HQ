@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kassleek_hq/features/combats/tournois_evolution.dart';
+import 'package:kassleek_hq/features/combats/tournois_jeu.dart';
 
 Map<String, dynamic> ligne(
   int manche,
@@ -57,4 +58,18 @@ void main() {
     expect(rangTexte(1, 161), '1er sur 161');
     expect(rangTexte(11, null), '11e');
   });
+
+  test(
+    'bilanTournois : tournois terminés seulement, moyenne et meilleur stade',
+    () {
+      final b = bilanTournois([
+        {'wins': 2, 'done': true},
+        {'wins': 4, 'done': true},
+        {'wins': 1, 'done': false},
+      ]);
+      expect(b.n, 2);
+      expect(b.moyenne, 3);
+      expect(stadesTournoi[b.meilleur], 'Finale');
+    },
+  );
 }

@@ -217,10 +217,13 @@ export const syncAiTournamentResults = onCall({ secrets: [ACCOUNTS_KEY], timeout
           .map((d) => [String(d.round), { position: d.position as number, participants: int(d.participants) }]));
         const g = generalOf(got.general, a.farmerId, finals);
         if (!g) continue;
+        // Points recalculés : seuls places et points sont posés, le rang général vient de la synchro des comptes
+        // (`ai_tournament_history` de `farmer/get`, voir classicTournaments.ts) et n'est pas écrasé.
+        const { places, points, ...line } = g;
         await db.doc(`aiTournamentGeneral/${a.farmerId}-${id}`).set({
-          ownerUid: uid, farmerId: a.farmerId, farmerName: a.name, weekId: id, week, finished: t.finished === true,
-          participants: int(got.general?.total), ...g, readAt: FieldValue.serverTimestamp(),
-        });
+          ownerUid: uid, farmerId: a.farmerId, farmerName: a.name, weekId: id, week, finished: t.finished === true, places, points,
+          ...(g.computed ? {} : { ...line, participants: int(got.general?.total) }), readAt: FieldValue.serverTimestamp(),
+        }, { merge: true });
       }
       weeks[String(id)] = { week, finished: t.finished === true, done: complete };
     }

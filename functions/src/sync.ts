@@ -1,4 +1,5 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { tournamentRows, aiHistoryRows, signatureOf } from "./classicTournaments";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { requireMember, ownedDoc } from "./access";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
@@ -159,10 +160,14 @@ const stock = (list: any[] | undefined) => (list ?? []).map((x: any) => ({ id: x
  * Synchronise un compte : équipe, poireaux et leurs composants (public), puis, avec la session, inventaire, combats restants
  * (`garden/get`) et équipements nommés (`loadout/get-all`). Lève en cas d'échec de la partie publique.
  */
+/** Délai entre deux lectures des tournois de l'équipe (`team/get`). */
+const TEAM_TOURNAMENTS_MS = 3 * 3600_000;
+
 export async function syncOne(farmerId: number) {
   const db = getFirestore();
   const ref = db.doc(`accounts/${farmerId}`);
-  const ownerUid = (await ref.get()).get("ownerUid") ?? null;
+  const account = await ref.get();
+  const ownerUid = account.get("ownerUid") ?? null;
   const { farmer } = await lwGet<{ farmer: any }>(`farmer/get/${farmerId}`);
   const team = farmer.team ? { id: farmer.team.id, name: farmer.team.name } : null;
   const batch = db.batch();
@@ -199,8 +204,11 @@ export async function syncOne(farmerId: number) {
     inventoryError = String(e?.message ?? e);
     credentialsRefused = e instanceof CredentialsRefused;
   }
+  // Tournois du jeu (éleveur, poireaux, équipe) et historique du tournoi d'IA : voir classicTournaments.ts.
+  const tournaments = tournamentRows("farmer", farmerId, String(farmer.name ?? farmerId), farmer.tournaments);
   for (const id of Object.keys(farmer.leeks ?? {})) {
     const leek = await lwGet<any>(`leek/get/${id}`); // réponse non enveloppée, contrairement à farmer/get
+    tournaments.push(...tournamentRows("solo", Number(leek.id), String(leek.name ?? id), leek.tournaments));
     const stats: Record<string, number> = {};
     // stats : avec équipement (total_*) ; baseStats : niveau + capital investi, ce que répartit le capital.
     const baseStats: Record<string, number> = {};
@@ -219,7 +227,39 @@ export async function syncOne(farmerId: number) {
       syncedAt: FieldValue.serverTimestamp(),
     });
   }
+  // Équipe : une requête de plus (`team/get`), au plus toutes les `TEAM_TOURNAMENTS_MS` ; ses tournois sont par composition.
+  const teamAt = account.get("teamTournamentsAt")?.toMillis?.() ?? 0;
+  let teamRead = false;
+  if (team && ownerUid && Date.now() - teamAt > TEAM_TOURNAMENTS_MS) {
+    try {
+      const got = await lwGet<any>(`team/get/${team.id}`).catch(() => lwAuth<any>(farmerId, "GET", `team/get/${team.id}`));
+      const t = got?.team ?? got;
+      for (const c of Array.isArray(t?.compositions) ? t.compositions.slice(0, 20) : []) {
+        if (Number.isInteger(c?.id)) tournaments.push(...tournamentRows("team", c.id, String(c.name ?? c.id), t.tournaments));
+      }
+      teamRead = true;
+    } catch (e: any) {
+      console.error(`Tournois de l'équipe ${team.id} illisibles`, e?.message ?? e);
+    }
+  }
+  const aiWeeks = aiHistoryRows(farmer.ai_tournament_history);
+  // La synchro passe toutes les 10 minutes : rien n'est réécrit tant que le relevé ne change pas.
+  const signature = signatureOf([tournaments.filter((t) => t.kind !== "team"), aiWeeks]);
+  const teamSignature = teamRead ? signatureOf(tournaments.filter((t) => t.kind === "team")) : null;
+  if (ownerUid) {
+    for (const t of tournaments) {
+      if (t.kind === "team" ? teamSignature === account.get("teamTournamentsSig") : signature === account.get("tournamentsSig")) continue;
+      batch.set(db.doc(`classicTournaments/${t.kind}-${t.entityId}-${t.tournamentId}`), { ...t, ownerUid, farmerId, farmerName: farmer.name ?? null, readAt: FieldValue.serverTimestamp() });
+    }
+    if (signature !== account.get("tournamentsSig")) {
+      for (const w of aiWeeks) {
+        batch.set(db.doc(`aiTournamentGeneral/${farmerId}-${w.weekId}`), { ...w, ownerUid, farmerId, farmerName: farmer.name ?? null, computed: false, readAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+    }
+  }
   batch.set(ref, {
+    ...(ownerUid ? { tournamentsSig: signature } : {}),
+    ...(teamRead ? { teamTournamentsSig: teamSignature, teamTournamentsAt: FieldValue.serverTimestamp() } : {}),
     name: farmer.name, talent: farmer.talent, teamId: team?.id ?? null, teamName: team?.name ?? null,
     ...(inventory ? { inventory, habs, inventoryAt: FieldValue.serverTimestamp() } : {}),
     ...(garden ? { garden, gardenAt: FieldValue.serverTimestamp() } : {}),

@@ -26,7 +26,7 @@ import { archivedFight } from "./engineProbe";
  *   dans `meta` et dans le `meta` de chaque dossier ;
  * - `?classements=1` : classements du tournoi d'IA de l'administrateur (`aiTournamentResults` : une ligne par compte, manche et nuit
  *   classée, avec rang, participants, victoires, nuls, défaites, score, talent, IA inscrite ; `aiTournamentGeneral` : points et
- *   places par semaine) ;
+ *   places par semaine ; `jeu` : tournois du jeu de chaque poireau, éleveur et composition, `classicTournaments`) ;
  * - `?publications=1` : publications (champs de `publications.json`) ;
  * - `?probes=1` : les 5 dernières exécutions du moteur de l'administrateur (`engineProbes` : sonde ou contrôle de la campagne),
  *   champs de résultat seulement (`probeExport`) : ni adresse signée, ni code d'IA, ni nom d'exécution ;
@@ -129,9 +129,10 @@ export const exportFights = onRequest(
       } else if (req.query.classements) {
         // Classements du tournoi d'IA de l'administrateur, semaine après semaine (`aiTournamentResults`, `aiTournamentGeneral`).
         const pick = (d: FirebaseFirestore.QueryDocumentSnapshot, keys: string[]) => Object.fromEntries(keys.map((k) => [k, d.get(k) ?? null]));
-        const [results, general] = await Promise.all(["aiTournamentResults", "aiTournamentGeneral"].map((c) => db.collection(c).where("ownerUid", "==", adminUid).limit(MAX_LIST).get()));
+        const [results, general, classic] = await Promise.all(["aiTournamentResults", "aiTournamentGeneral", "classicTournaments"].map((c) => db.collection(c).where("ownerUid", "==", adminUid).limit(MAX_LIST).get()));
         body = {
           results: results.docs.filter((d) => !d.get("absent")).map((d) => pick(d, ["farmerId", "farmerName", "weekId", "week", "roundId", "round", "mode", "modeName", "night", "final", "position", "participants", "fights", "wins", "draws", "losses", "score", "talent", "ops", "ai"])),
+          jeu: classic.docs.map((d) => pick(d, ["kind", "entityId", "entityName", "farmerId", "tournamentId", "date", "rounds", "wins", "stage", "done"])),
           general: general.docs.map((d) => pick(d, ["farmerId", "farmerName", "weekId", "week", "finished", "position", "participants", "total", "places", "points", "computed"])),
         };
       } else if (req.query.tournois && !req.query.list) {

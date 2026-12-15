@@ -10,6 +10,7 @@ import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'lecteur_combat_page.dart';
 import 'tournois_evolution.dart';
+import 'tournois_jeu.dart';
 
 /// Onglet « Tournois » de l'écran Combats : nos combats du tournoi d'IA de Leek Wars, gardés dans Firestore
 /// (`aiTournamentFights`, relevés par `syncAiTournament`). La liste d'une nuit coûte une requête ; le détail et le journal
@@ -98,8 +99,9 @@ class _TournoisIaState extends State<TournoisIa> {
     }
   }
 
-  /// Vue affichée : la liste des combats ou l'évolution des classements (`tournois_evolution.dart`).
-  bool _evolution = false;
+  /// Vue affichée : 0 la liste des combats du tournoi d'IA, 1 l'évolution de ses classements (`tournois_evolution.dart`),
+  /// 2 les tournois du jeu de chaque poireau, éleveur et composition (`tournois_jeu.dart`).
+  int _vue = 0;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -107,18 +109,23 @@ class _TournoisIaState extends State<TournoisIa> {
     children: [
       Align(
         alignment: Alignment.centerLeft,
-        child: SegmentedButton<bool>(
+        child: SegmentedButton<int>(
           segments: const [
-            ButtonSegment(value: false, label: Text('Combats')),
-            ButtonSegment(value: true, label: Text('Évolution')),
+            ButtonSegment(value: 0, label: Text('Combats IA')),
+            ButtonSegment(value: 1, label: Text('Évolution IA')),
+            ButtonSegment(value: 2, label: Text('Tournois du jeu')),
           ],
-          selected: {_evolution},
+          selected: {_vue},
           showSelectedIcon: false,
-          onSelectionChanged: (v) => setState(() => _evolution = v.first),
+          onSelectionChanged: (v) => setState(() => _vue = v.first),
         ),
       ),
       const SizedBox(height: 12),
-      if (_evolution) const TournoisEvolution() else _vueCombats(),
+      switch (_vue) {
+        1 => const TournoisEvolution(),
+        2 => const TournoisJeu(),
+        _ => _vueCombats(),
+      },
     ],
   );
 

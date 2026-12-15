@@ -661,7 +661,7 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 
 ## Classements du tournoi d'IA, semaine après semaine (2026-12-15)
 
-- Onglet « Tournois » : bascule « Combats | Évolution ». « Évolution » (`tournois_evolution.dart`) lit Firestore seulement et
+- Onglet « Tournois » : bascule « Combats IA | Évolution IA | Tournois du jeu ». « Évolution IA » (`tournois_evolution.dart`) lit Firestore seulement et
   trace, pour le mode choisi (Solo par défaut, Éleveur, Battle royale, Équipe, Guerre) et un trait par compte : le classement
   final de chaque manche (part des participants classés derrière nous, ou score, ou talent ; rang brut, IA inscrite au toucher),
   le talent nuit après nuit, et les victoires, nuls et défaites en barres empilées. Dessous, le classement général de chaque
@@ -672,5 +672,13 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
   (`absent: true` si le compte n'y figure pas) et `aiTournamentGeneral/{fermier}-{semaine}` (ligne de Leek Wars pour les 20
   premiers ou `me`, sinon points recalculés : classés de la nuit finale - place + 1, sans rang général). Une nuit rangée n'est
   jamais relue ; aucun `fight/get`, donc rien du quota de lecture des combats. Appels de 30 s repris par l'app tant que `more`.
-- Export : `?classements=1` rend ces lignes (`results`, `general`).
+- Rang général : lu aussi par la synchro des comptes dans `ai_tournament_history` de `farmer/get` (rang, classés, points, place
+  par manche, pour chaque semaine jouée), rangé dans `aiTournamentGeneral` sans requête de plus.
+- « Tournois du jeu » (`tournois_jeu.dart`) : tournois quotidiens de chaque poireau, de chaque éleveur et de chaque composition
+  d'équipe. Leek Wars n'en rend que les 6 ou 7 derniers (`tournaments` de `leek/get`, `farmer/get`, `team/get`) : la synchro des
+  comptes (`syncOne`, `functions/src/classicTournaments.ts`) les range dans `classicTournaments/{type}-{entité}-{tournoi}`
+  (tours gagnés, stade atteint sur 5 tours, 32 inscrits) et n'écrit que si le relevé change (`accounts.tournamentsSig`) ;
+  `team/get` au plus toutes les 3 heures. Graphique : stade atteint par tournoi, un trait par poireau, éleveur ou composition ;
+  bilan dessous (tournois, tours gagnés en moyenne, meilleur stade).
+- Export : `?classements=1` rend ces lignes (`results`, `general`, `jeu`).
 - À valider en ligne : le premier relevé (environ 400 requêtes sur 4 semaines) et le rendu des graphiques sur téléphone.

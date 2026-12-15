@@ -24,6 +24,9 @@ import { archivedFight } from "./engineProbe";
  *   un second de nos comptes), chacun avec `logs` (contenu de `logs.json`) et `meta` (contenu de `meta.json`). Le détail est
  *   celui de la première lecture (`fetched_at`) : talents et vues de ce moment-là. Un combat de test porte `test: true`, aussi
  *   dans `meta` et dans le `meta` de chaque dossier ;
+ * - `?classements=1` : classements du tournoi d'IA de l'administrateur (`aiTournamentResults` : une ligne par compte, manche et nuit
+ *   classée, avec rang, participants, victoires, nuls, défaites, score, talent, IA inscrite ; `aiTournamentGeneral` : points et
+ *   places par semaine) ;
  * - `?publications=1` : publications (champs de `publications.json`) ;
  * - `?probes=1` : les 5 dernières exécutions du moteur de l'administrateur (`engineProbes` : sonde ou contrôle de la campagne),
  *   champs de résultat seulement (`probeExport`) : ni adresse signée, ni code d'IA, ni nom d'exécution ;
@@ -123,6 +126,14 @@ export const exportFights = onRequest(
         const docs = (await db.collection("engineProbes").where("ownerUid", "==", adminUid).get()).docs
           .sort((a, b) => (millis(b.get("createdAt")) ?? 0) - (millis(a.get("createdAt")) ?? 0)).slice(0, 5);
         body = { probes: docs.map((d) => probeExport(d.id, d.data())) };
+      } else if (req.query.classements) {
+        // Classements du tournoi d'IA de l'administrateur, semaine après semaine (`aiTournamentResults`, `aiTournamentGeneral`).
+        const pick = (d: FirebaseFirestore.QueryDocumentSnapshot, keys: string[]) => Object.fromEntries(keys.map((k) => [k, d.get(k) ?? null]));
+        const [results, general] = await Promise.all(["aiTournamentResults", "aiTournamentGeneral"].map((c) => db.collection(c).where("ownerUid", "==", adminUid).limit(MAX_LIST).get()));
+        body = {
+          results: results.docs.filter((d) => !d.get("absent")).map((d) => pick(d, ["farmerId", "farmerName", "weekId", "week", "roundId", "round", "mode", "modeName", "night", "final", "position", "participants", "fights", "wins", "draws", "losses", "score", "talent", "ops", "ai"])),
+          general: general.docs.map((d) => pick(d, ["farmerId", "farmerName", "weekId", "week", "finished", "position", "participants", "total", "places", "points", "computed"])),
+        };
       } else if (req.query.tournois && !req.query.list) {
         let query = db.collection("aiTournamentFights").where("ownerUid", "==", adminUid);
         const round = Number(req.query.round);

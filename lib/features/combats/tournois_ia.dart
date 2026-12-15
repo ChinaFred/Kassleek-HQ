@@ -9,6 +9,7 @@ import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
 import 'lecteur_combat_page.dart';
+import 'tournois_evolution.dart';
 
 /// Onglet « Tournois » de l'écran Combats : nos combats du tournoi d'IA de Leek Wars, gardés dans Firestore
 /// (`aiTournamentFights`, relevés par `syncAiTournament`). La liste d'une nuit coûte une requête ; le détail et le journal
@@ -97,8 +98,31 @@ class _TournoisIaState extends State<TournoisIa> {
     }
   }
 
+  /// Vue affichée : la liste des combats ou l'évolution des classements (`tournois_evolution.dart`).
+  bool _evolution = false;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Combats')),
+            ButtonSegment(value: true, label: Text('Évolution')),
+          ],
+          selected: {_evolution},
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => setState(() => _evolution = v.first),
+        ),
+      ),
+      const SizedBox(height: 12),
+      if (_evolution) const TournoisEvolution() else _vueCombats(),
+    ],
+  );
+
+  Widget _vueCombats() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     return StreamBuilder(
       key: ValueKey(_essai),

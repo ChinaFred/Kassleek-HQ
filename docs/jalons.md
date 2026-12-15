@@ -658,3 +658,19 @@ Demande de l'éleveur : une analyse porte sur les combats les plus récents, ran
 - Semaine relevée : la dernière ; si elle n'a encore aucune nuit jouée (semaine suivante déjà ouverte), la semaine jouée d'avant
   (ids non consécutifs : recherche en descendant, 12 essais au plus, retenue dans `aiTournamentMeta.previousOf`).
 - À valider en ligne : `my-fights` avec la session d'un compte (refusé avec une clé d'API : `wrong_token`).
+
+## Classements du tournoi d'IA, semaine après semaine (2026-12-15)
+
+- Onglet « Tournois » : bascule « Combats | Évolution ». « Évolution » (`tournois_evolution.dart`) lit Firestore seulement et
+  trace, pour le mode choisi (Solo par défaut, Éleveur, Battle royale, Équipe, Guerre) et un trait par compte : le classement
+  final de chaque manche (part des participants classés derrière nous, ou score, ou talent ; rang brut, IA inscrite au toucher),
+  le talent nuit après nuit, et les victoires, nuls et défaites en barres empilées. Dessous, le classement général de chaque
+  semaine en tableau (points, place par manche). Rappel affiché en Équipe et Guerre : les coéquipiers ne sont pas nous.
+- `syncAiTournamentResults` (`functions/src/aiTournamentResults.ts`), bouton « Relever les classements » : lit chaque semaine
+  depuis la première (`ai-tournament/get-week/<id>/0`, ids non consécutifs retenus), puis `ai-tournament/results/<manche>/<nuit>/<page>`
+  (20 lignes par page, jusqu'à trouver nos comptes) pour chaque nuit classée. Range `aiTournamentResults/{fermier}-{manche}-{nuit}`
+  (`absent: true` si le compte n'y figure pas) et `aiTournamentGeneral/{fermier}-{semaine}` (ligne de Leek Wars pour les 20
+  premiers ou `me`, sinon points recalculés : classés de la nuit finale - place + 1, sans rang général). Une nuit rangée n'est
+  jamais relue ; aucun `fight/get`, donc rien du quota de lecture des combats. Appels de 30 s repris par l'app tant que `more`.
+- Export : `?classements=1` rend ces lignes (`results`, `general`).
+- À valider en ligne : le premier relevé (environ 400 requêtes sur 4 semaines) et le rendu des graphiques sur téléphone.

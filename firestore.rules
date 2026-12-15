@@ -31,6 +31,9 @@ service cloud.firestore {
     match /turnReplays/{id} { allow read: if mine(); }
     // Combats du tournoi d'IA de Leek Wars (functions/src/aiTournament.ts) et état du relevé, écrits par les Functions seules.
     match /aiTournamentFights/{id} { allow read: if mine(); }
+    // Classements du tournoi d'IA, semaine après semaine (functions/src/aiTournamentResults.ts), écrits par les Functions seules.
+    match /aiTournamentResults/{id} { allow read: if mine(); }
+    match /aiTournamentGeneral/{id} { allow read: if mine(); }
     match /aiTournamentMeta/{uid} { allow read: if isMember() && request.auth.uid == uid; }
     // Sonde du moteur (ADR-005) : réservée à l'administrateur, qui ne lit que les siennes ; écrite par les Functions seules.
     match /engineProbes/{id} { allow read: if isAdmin() && resource.data.ownerUid == request.auth.uid; }

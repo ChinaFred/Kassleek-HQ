@@ -259,7 +259,8 @@ de l'éleveur). D'ici là, l'import quotidien lit toujours l'archive Git et `pub
 - Export : `GET https://leekwars-ais-prod.web.app/api/export` (`exportFights`), jeton `EXPORT_TOKEN` en
   `Authorization: Bearer` (créé par le workflow de déploiement dans Secret Manager ; l'éleveur le copie de la console
   Google Cloud dans la session du dépôt d'IA, jamais par le chat). `?list=1[&since=][&version=]`,
-  `?fights=<ids>` (5 au plus), `?publications=1`.
+  `?fights=<ids>` (5 au plus), `?publications=1`, `?inventory=1` (stock, habs et équipements nommés de chaque compte
+  de l'administrateur, tels que la dernière synchro les a rangés).
 - Archivage par HQ (`archiveFights`, toutes les 2 h) : comptes de l'administrateur seulement, comme Garden ;
   `history/get-farmer-history` puis détail (réutilisé s'il est rangé) et journal des combats qui manquent, 30 par compte
   et par passage. Journal de moins de 10 min retenté ; journal refusé abandonné après 3 passages, sans reconnexion.

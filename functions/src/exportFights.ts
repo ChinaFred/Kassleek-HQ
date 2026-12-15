@@ -26,7 +26,10 @@ import { archivedFight } from "./engineProbe";
  *   dans `meta` et dans le `meta` de chaque dossier ;
  * - `?publications=1` : publications (champs de `publications.json`) ;
  * - `?probes=1` : les 5 dernières exécutions du moteur de l'administrateur (`engineProbes` : sonde ou contrôle de la campagne),
- *   champs de résultat seulement (`probeExport`) : ni adresse signée, ni code d'IA, ni nom d'exécution.
+ *   champs de résultat seulement (`probeExport`) : ni adresse signée, ni code d'IA, ni nom d'exécution ;
+ * - `?inventory=1` : par compte de l'administrateur, le stock rangé par la dernière synchro (`accounts.inventory` : armes, puces et
+ *   composants non équipés, par `template` et quantité), les habs, les équipements nommés et la date du relevé (`inventoryExport`) :
+ *   ni identifiant, ni jeton.
  * Réponse JSON, compressée si le client l'accepte.
  */
 export const EXPORT_TOKEN = defineSecret("EXPORT_TOKEN");
@@ -62,6 +65,17 @@ export function probeExport(id: string, d: Record<string, any>) {
   return out;
 }
 
+/** Stock d'un compte tel qu'il sort de l'export : champs choisis un à un, jamais le document entier (il porte les identifiants chiffrés). */
+export function inventoryExport(d: Record<string, any>) {
+  const inv = d.inventory ?? null;
+  return {
+    farmerId: Number(d.farmerId), name: d.name ?? null, habs: typeof d.habs === "number" ? d.habs : null,
+    inventoryAt: millis(d.inventoryAt), inventoryError: d.inventoryError ?? null,
+    weapons: inv?.weapons ?? null, chips: inv?.chips ?? null, components: inv?.components ?? null,
+    loadouts: d.loadouts ?? null,
+  };
+}
+
 const versionOf = (v: any) =>
   v && typeof v.commit === "string" ? { number: Number.isInteger(v.number) ? v.number : null, commit: v.commit, title: v.version ?? v.subject ?? null } : null;
 
@@ -87,9 +101,11 @@ export const exportFights = onRequest(
         return;
       }
       // Fermiers de l'administrateur : seuls leurs combats et leurs journaux sortent.
-      const names = new Map((await db.collection("accounts").where("ownerUid", "==", adminUid).get()).docs
-        .map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
-      if (req.query.publications) {
+      const accounts = (await db.collection("accounts").where("ownerUid", "==", adminUid).get()).docs;
+      const names = new Map(accounts.map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
+      if (req.query.inventory) {
+        body = { accounts: accounts.map((d) => inventoryExport(d.data())) };
+      } else if (req.query.publications) {
         // Publications de l'administrateur seulement : celles des autres membres (déploiements par HQ) ne sortent pas.
         body = { publications: (await publicationsOf(adminUid)).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
       } else if (req.query.probe) {

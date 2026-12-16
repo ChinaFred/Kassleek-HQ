@@ -89,7 +89,7 @@ L'onglet Combats a quatre vues : Classés, Test, Tournois et Sensibilité.
 
 - **Filtres.** Le poireau (ou tout un compte, ou tous les poireaux), le type de combat (Solo, Fermier, Équipe) et la période (30 jours, 90 jours, tout). Les battle royales et les combats de test sont exclus.
 - **Sept cartes.** Chacune pose une question et y répond par un graphique, une phrase et le nombre de combats comptés. Sous 20 combats, un bandeau prévient que le chiffre n'est qu'un indice.
-- **Disposition.** Sur un écran étroit, les cartes se suivent dans l'ordre du tableau ci-dessous. Sur un écran large, les deux premières prennent toute la largeur et les autres vont par deux : « Versions » et « Écart de talent », puis « Gaspillage » et « Causes des défaites », pour que « Comment je perds ? » soit juste sous « Est-ce que je bats les plus forts ? ».
+- **Disposition.** Sur un écran étroit, les cartes se suivent dans l'ordre du tableau ci-dessous. Sur un écran large, les deux premières prennent toute la largeur, puis les autres se rangent en deux colonnes indépendantes, où chaque carte se colle à celle du dessus : à gauche « Versions » et « Gaspillage », à droite « Écart de talent », « Causes des défaites » (« Comment je perds ? ») et « Mon équipement sert-il ? ».
 
 | Carte | Ce qu'elle montre |
 |---|---|

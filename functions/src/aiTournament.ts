@@ -86,12 +86,15 @@ const listKey = (farmerId: number, roundId: number, night: number) => `${farmerI
  * `details` : détails à ranger pendant cet appel (0 à `MAX_DETAILS`, défaut `MAX_DETAILS`) ; `roundId` : détails de cette
  * manche seulement. Rend ce qui a été fait, `restants` (combats sans détail) et `more` (rappeler pour continuer).
  */
-export const syncAiTournament = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120, memory: "512MiB", maxInstances: 2 }, async (req) => {
-  const uid = await requireMember(req);
-  const deadline = Date.now() + BUDGET_MS;
-  const week = Number.isInteger(req.data?.week) && req.data.week > 0 && req.data.week < 1e6 ? Number(req.data.week) : 0;
-  const wanted = Math.min(MAX_DETAILS, Math.max(0, Number.isInteger(req.data?.details) ? Number(req.data.details) : MAX_DETAILS));
-  const roundId = Number.isInteger(req.data?.roundId) && req.data.roundId > 0 && req.data.roundId < 1e9 ? Number(req.data.roundId) : null;
+export const syncAiTournament = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120, memory: "512MiB", maxInstances: 2 }, async (req) =>
+  releveTournoi(await requireMember(req), req.data));
+
+/** Relevé des combats du tournoi d'un membre (appel de l'app ou relevé horaire, `{details: 0}` : listes seules). */
+export async function releveTournoi(uid: string, data: any, budgetMs = BUDGET_MS) {
+  const deadline = Date.now() + budgetMs;
+  const week = Number.isInteger(data?.week) && data.week > 0 && data.week < 1e6 ? Number(data.week) : 0;
+  const wanted = Math.min(MAX_DETAILS, Math.max(0, Number.isInteger(data?.details) ? Number(data.details) : MAX_DETAILS));
+  const roundId = Number.isInteger(data?.roundId) && data.roundId > 0 && data.roundId < 1e9 ? Number(data.roundId) : null;
   const db = getFirestore();
   const accounts = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs
     .filter((d) => !credentialsMarked(d.data()))
@@ -273,4 +276,4 @@ export const syncAiTournament = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds
   const restants = (await base().count().get()).data().count;
   if (quota) await metaRef.set({ quotaAt: FieldValue.serverTimestamp() }, { merge: true });
   return { listes, nouveaux, details, restants, quota, erreurs: erreurs.slice(0, 5), more: more && !quota };
-});
+}

@@ -23,6 +23,7 @@ export { setMember } from "./members";
 export { recommend, decideRecommendation } from "./recommend";
 export { lwImage, lwAsset } from "./images";
 export { fightForPlayer } from "./fightForPlayer";
+export { classicTournamentFights } from "./classicTournamentFights";
 export { buyItem } from "./market";
 export { leekAiSettings, requestAiChange, themedSpeech } from "./aiSettings";
 export { reviewFights, reviewIssue } from "./review";

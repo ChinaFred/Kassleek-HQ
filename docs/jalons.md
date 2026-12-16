@@ -150,7 +150,7 @@ La vue Tournois a trois parties.
 - **Combats IA** (`tournois_ia.dart`, `syncAiTournament`). Nos combats du tournoi d'IA de Leek Wars, filtrables par manche, nuit et résultat. Un appui ouvre le combat dans le lecteur.
 - **Quota de lecture.** Leek Wars limite la lecture du détail des combats (environ 1 000, quota partagé avec la synchro). HQ lit donc 40 détails au plus par appel, les défaites d'abord, ne relit jamais un combat rangé, et s'arrête 50 minutes au premier refus.
 - **Évolution IA** (`tournois_evolution.dart`, `syncAiTournamentResults`). Pour le mode choisi, un trait par compte montre le classement final de chaque manche, le talent nuit après nuit, et le bilan. Dessous, le classement général de chaque semaine. Ce relevé ne consomme rien du quota de lecture.
-- **Tournois du jeu** (`tournois_jeu.dart`). Les tournois quotidiens de chaque poireau, de chaque éleveur et de chaque composition d'équipe, avec le stade atteint. Leek Wars ne rend que les 6 ou 7 derniers : la synchro les range au fil de l'eau pour garder l'historique.
+- **Tournois du jeu** (`tournois_jeu.dart`). Les tournois quotidiens de chaque poireau, de chaque éleveur et de chaque composition d'équipe, avec le stade atteint. Leek Wars ne rend que les 6 ou 7 derniers : la synchro les range au fil de l'eau pour garder l'historique. Sous le bilan, la liste des tournois relevés : un appui sur un tournoi montre ses combats, un par tour joué, avec l'adversaire et le résultat, et un appui sur un combat l'ouvre dans le lecteur (`classicTournamentFights`, qui lit le tournoi sur Leek Wars une fois et garde ses combats dans HQ dès que le tournoi est fini).
 
 ## Archive et export
 

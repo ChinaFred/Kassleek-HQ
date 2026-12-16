@@ -976,7 +976,8 @@ class _Tableau extends StatelessWidget {
       ),
     ];
     if (!wide) return c;
-    // Deux colonnes : cartes 1 et 2 sur toute la largeur, les autres par paires.
+    // Deux colonnes : cartes 1 et 2 sur toute la largeur, les autres par paires. « Comment je perds ? » (carte 5)
+    // passe à droite, juste sous « Est-ce que je bats les plus forts ? » (carte 4).
     Widget paire(Widget a, Widget? b) => Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -989,7 +990,7 @@ class _Tableau extends StatelessWidget {
       c[0],
       c[1],
       paire(c[2], c[3]),
-      paire(c[4], c[5]),
+      paire(c[5], c[4]),
       paire(c[6], null),
     ];
   }

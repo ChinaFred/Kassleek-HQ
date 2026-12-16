@@ -42,3 +42,4 @@ export { runEngineProbe, followEngineProbe, engineTournamentOptions } from "./en
 export { leekAiChoices, setLeekAi } from "./leekAi";
 export { syncAiTournament } from "./aiTournament";
 export { syncAiTournamentResults } from "./aiTournamentResults";
+export { tournamentHourly } from "./tournamentHourly";

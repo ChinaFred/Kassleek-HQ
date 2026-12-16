@@ -1,8 +1,8 @@
-import 'package:fl_chart/fl_chart.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/etats.dart';
+import '../../core/pastilles.dart';
 import '../../core/server.dart';
 import '../../core/theme.dart';
 import 'fight_tile.dart';
@@ -10,8 +10,9 @@ import 'lecteur_combat_page.dart';
 
 /// Vue « Tournois du jeu » de l'onglet « Tournois » : les tournois quotidiens de chaque poireau, de chaque éleveur et de
 /// chaque composition d'équipe (`classicTournaments`, gardés par la synchro des comptes : Leek Wars n'en rend que les 6 ou 7
-/// derniers). Un tournoi a 5 tours : on trace le nombre de tours gagnés, donc le stade atteint. La liste des tournois ouvre
-/// les combats de chacun, à revoir dans le lecteur officiel (`classicTournamentFights`, puis `fightForPlayer` avec `jeu`).
+/// derniers). Un tournoi a 5 tours : une pastille par tournoi dit le stade atteint ; un appui sur une pastille ou sur la
+/// liste ouvre les combats du tournoi, à revoir dans le lecteur officiel (`classicTournamentFights`, puis `fightForPlayer`
+/// avec `jeu`).
 
 const stadesTournoi = [
   'Seizièmes',
@@ -38,10 +39,46 @@ const _stadesCourts = ['16es', '8es', 'Quarts', 'Demi', 'Finale', 'Gagné'];
   return (n: n, moyenne: n == 0 ? 0 : somme / n, meilleur: meilleur);
 }
 
-String _jour(int secondes) {
-  final d = DateTime.fromMillisecondsSinceEpoch(secondes * 1000);
-  return '${d.day}/${d.month}';
+/// Tournois des `jours` derniers jours avant `maintenant` (champ `date` en secondes) ; `jours` null = tous.
+List<Map<String, dynamic>> tournoisDeLaPeriode(
+  Iterable<Map<String, dynamic>> lignes,
+  DateTime maintenant,
+  int? jours,
+) {
+  final depuis = jours == null
+      ? null
+      : maintenant.subtract(Duration(days: jours)).millisecondsSinceEpoch ~/
+            1000;
+  return [
+    for (final l in lignes)
+      if (l['date'] is int && (depuis == null || (l['date'] as int) >= depuis))
+        l,
+  ];
 }
+
+/// Jour d'un tournoi : « 16/12 », avec l'année si elle n'est pas celle de `maintenant` (« 26/10/2014 »).
+String dateTournoi(int secondes, {DateTime? maintenant}) {
+  final d = DateTime.fromMillisecondsSinceEpoch(secondes * 1000).toLocal();
+  final annee = d.year != (maintenant ?? DateTime.now()).year
+      ? '/${d.year}'
+      : '';
+  return '${d.day}/${d.month}$annee';
+}
+
+/// Stade court d'un tournoi pour sa pastille : « 16es » à « Gagné », ou « En cours ».
+String stadeCourt(Map<String, dynamic> l) {
+  final w = l['wins'];
+  if (l['done'] != true) return 'En cours';
+  return w is int && w >= 0 && w < _stadesCourts.length
+      ? _stadesCourts[w]
+      : '?';
+}
+
+String _issue(Map<String, dynamic> l) => l['done'] == true
+    ? (l['wins'] == 5
+          ? 'vainqueur'
+          : 'sorti en ${stadesTournoi[l['wins'] as int].toLowerCase()}')
+    : 'en cours, ${l['wins']} tours gagnés';
 
 class TournoisJeu extends StatefulWidget {
   const TournoisJeu({super.key});
@@ -52,6 +89,9 @@ class TournoisJeu extends StatefulWidget {
 
 class _TournoisJeuState extends State<TournoisJeu> {
   String _type = 'solo';
+
+  /// Période affichée en jours ; null = tout l'historique.
+  int? _jours = 30;
   int _essai = 0;
 
   static const _types = {
@@ -80,17 +120,17 @@ class _TournoisJeuState extends State<TournoisJeu> {
         final toutes = [
           for (final d in snap.data!.docs) {...d.data(), '_doc': d.id},
         ];
-        final lignes =
-            toutes
-                .where(
-                  (l) =>
-                      l['kind'] == _type &&
-                      l['date'] is int &&
-                      l['wins'] is int &&
-                      l['entityId'] is int,
-                )
-                .toList()
-              ..sort((a, b) => (a['date'] as int).compareTo(b['date'] as int));
+        final duType = toutes
+            .where(
+              (l) =>
+                  l['kind'] == _type &&
+                  l['date'] is int &&
+                  l['wins'] is int &&
+                  l['entityId'] is int,
+            )
+            .toList();
+        final lignes = tournoisDeLaPeriode(duType, DateTime.now(), _jours)
+          ..sort((a, b) => (a['date'] as int).compareTo(b['date'] as int));
         final noms = <int, String>{
           for (final l in lignes)
             l['entityId'] as int: '${l['entityName'] ?? l['entityId']}',
@@ -134,18 +174,37 @@ class _TournoisJeuState extends State<TournoisJeu> {
                   ),
               ],
             ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                for (final (jours, nom) in const [
+                  (30, '30 derniers jours'),
+                  (null, 'Tout'),
+                ])
+                  ChoiceChip(
+                    label: Text(nom),
+                    selected: _jours == jours,
+                    onSelected: (_) => setState(() => _jours = jours),
+                  ),
+              ],
+            ),
             const SizedBox(height: 12),
             if (toutes.isEmpty)
               const EtatVide(
                 'Pas encore de tournoi relevé : lance une synchro (bouton en haut de l\'écran).',
               )
-            else if (lignes.isEmpty)
+            else if (duType.isEmpty)
               EtatVide(
                 'Aucun tournoi ${_types[_type]!.toLowerCase()} relevé : change de type.',
               )
+            else if (lignes.isEmpty)
+              EtatVide(
+                'Aucun tournoi ${_types[_type]!.toLowerCase()} sur les $_jours derniers jours : choisis « Tout ».',
+              )
             else ...[
-              _graphique(lignes, noms, ordre),
-              _bilan(lignes, noms, ordre),
+              _stades(lignes, noms, ordre),
               _liste(lignes),
             ],
           ],
@@ -154,36 +213,34 @@ class _TournoisJeuState extends State<TournoisJeu> {
     );
   }
 
-  Color _couleur(List<int> ordre, int id) {
+  void _ouvrir(Map<String, dynamic> l) => showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => _CombatsDuTournoi(l),
+  );
+
+  /// Couleur d'une pastille selon le stade atteint.
+  Color _couleur(Map<String, dynamic> l) {
     final scheme = Theme.of(context).colorScheme;
     final lw = LwColors.of(context);
-    final c = [
-      scheme.primary,
-      scheme.tertiary,
-      lw.gold,
-      scheme.error,
-      lw.link,
-      scheme.secondary,
-      lw.greenText,
-    ];
-    return c[ordre.indexOf(id) % c.length];
+    if (l['done'] != true) return scheme.outline;
+    return switch (l['wins']) {
+      5 => lw.winText,
+      4 => lw.gold,
+      2 || 3 => scheme.primary,
+      _ => scheme.onSurfaceVariant,
+    };
   }
 
-  Widget _graphique(
+  /// Une ligne par entité : son bilan, puis une pastille par tournoi, du plus ancien au plus récent.
+  Widget _stades(
     List<Map<String, dynamic>> lignes,
     Map<int, String> noms,
     List<int> ordre,
   ) {
     final scheme = Theme.of(context).colorScheme;
     final small = Theme.of(context).textTheme.bodySmall!;
-    // Abscisse : le jour du tournoi, compté depuis le premier relevé.
-    final debut = lignes.first['date'] as int;
-    double x(Map<String, dynamic> l) => ((l['date'] as int) - debut) / 86400;
-    final series = [
-      for (final id in ordre)
-        (id, lignes.where((l) => l['entityId'] == id).toList()),
-    ];
-    final maxX = x(lignes.last);
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       child: Padding(
@@ -196,170 +253,62 @@ class _TournoisJeuState extends State<TournoisJeu> {
               style: const TextStyle(fontWeight: FontWeight.bold),
             ),
             Text(
-              'Plus haut = plus loin dans le tournoi (32 inscrits, 5 tours). Touche un point pour le détail.',
+              'Une pastille par tournoi (32 inscrits, 5 tours), du plus ancien au plus récent. '
+              'Touche-la pour revoir ses combats.',
               style: TextStyle(color: scheme.onSurfaceVariant),
             ),
-            const SizedBox(height: 12),
-            SizedBox(
-              height: 240,
-              child: LineChart(
-                LineChartData(
-                  minX: -0.5,
-                  maxX: maxX + 0.5,
-                  minY: 0,
-                  maxY: 5,
-                  gridData: const FlGridData(drawVerticalLine: false),
-                  borderData: FlBorderData(show: false),
-                  lineBarsData: [
-                    for (final (id, pts) in series)
-                      LineChartBarData(
-                        spots: [
-                          for (final l in pts)
-                            FlSpot(x(l), (l['wins'] as int).toDouble()),
-                        ],
-                        color: _couleur(ordre, id),
-                        barWidth: 2,
-                        dotData: FlDotData(
-                          getDotPainter: (_, _, _, _) =>
-                              ordre.indexOf(id).isEven
-                              ? FlDotCirclePainter(
-                                  radius: 4,
-                                  color: _couleur(ordre, id),
-                                  strokeWidth: 0,
-                                )
-                              : FlDotSquarePainter(
-                                  size: 8,
-                                  color: _couleur(ordre, id),
-                                  strokeWidth: 0,
-                                ),
-                        ),
-                      ),
-                  ],
-                  titlesData: FlTitlesData(
-                    topTitles: const AxisTitles(),
-                    rightTitles: const AxisTitles(),
-                    leftTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 52,
-                        interval: 1,
-                        getTitlesWidget: (v, meta) => SideTitleWidget(
-                          meta: meta,
-                          child: Text(
-                            v == v.roundToDouble() && v >= 0 && v <= 5
-                                ? _stadesCourts[v.toInt()]
-                                : '',
-                            style: small,
-                          ),
-                        ),
-                      ),
-                    ),
-                    bottomTitles: AxisTitles(
-                      sideTitles: SideTitles(
-                        showTitles: true,
-                        reservedSize: 24,
-                        interval: maxX <= 7 ? 1 : (maxX / 6).ceilToDouble(),
-                        getTitlesWidget: (v, meta) => SideTitleWidget(
-                          meta: meta,
-                          child: Text(
-                            v < 0 || v > maxX + 0.01
-                                ? ''
-                                : _jour(debut + (v * 86400).round()),
-                            style: small,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  lineTouchData: LineTouchData(
-                    touchTooltipData: LineTouchTooltipData(
-                      getTooltipColor: (_) => scheme.surfaceContainerHigh,
-                      fitInsideHorizontally: true,
-                      fitInsideVertically: true,
-                      getTooltipItems: (spots) => [
-                        for (final s in spots)
-                          () {
-                            final (id, pts) = series[s.barIndex];
-                            final l = pts[s.spotIndex];
-                            return LineTooltipItem(
-                              '${noms[id]} · ${_jour(l['date'] as int)} : '
-                              '${l['done'] == true ? (l['wins'] == 5 ? 'vainqueur' : 'sorti en ${stadesTournoi[l['wins'] as int].toLowerCase()}') : 'en cours, ${l['wins']} tours gagnés'}',
-                              small.copyWith(color: _couleur(ordre, id)),
-                            );
-                          }(),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 16,
-              runSpacing: 4,
-              children: [
-                for (final id in ordre)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
+            for (final id in ordre)
+              () {
+                final siens = lignes.where((l) => l['entityId'] == id).toList();
+                final b = bilanTournois(siens);
+                return Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: _couleur(ordre, id),
-                          shape: ordre.indexOf(id).isEven
-                              ? BoxShape.circle
-                              : BoxShape.rectangle,
-                        ),
+                      Text(
+                        '${noms[id]} · ${siens.length} tournoi${siens.length > 1 ? 's' : ''} · '
+                        '${b.n == 0 ? 'aucun terminé' : 'meilleur : ${stadesTournoi[b.meilleur].toLowerCase()}'}',
+                        style: const TextStyle(fontWeight: FontWeight.w600),
                       ),
-                      const SizedBox(width: 6),
-                      Text(noms[id]!),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final l in siens)
+                            Tooltip(
+                              message:
+                                  '${dateTournoi(l['date'] as int)} : ${_issue(l)}',
+                              child: InkWell(
+                                onTap: () => _ouvrir(l),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Pastille(stadeCourt(l), color: _couleur(l)),
+                                    Text(
+                                      dateTournoi(l['date'] as int),
+                                      style: small.copyWith(
+                                        color: scheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
-              ],
-            ),
+                );
+              }(),
           ],
         ),
       ),
     );
   }
 
-  Widget _bilan(
-    List<Map<String, dynamic>> lignes,
-    Map<int, String> noms,
-    List<int> ordre,
-  ) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Bilan des tournois terminés',
-            style: TextStyle(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 8),
-          for (final id in ordre)
-            () {
-              final b = bilanTournois(lignes.where((l) => l['entityId'] == id));
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  b.n == 0
-                      ? '${noms[id]} : aucun tournoi terminé'
-                      : '${noms[id]} : ${b.n} tournoi${b.n > 1 ? 's' : ''}, '
-                            '${b.moyenne.toStringAsFixed(1).replaceAll('.', ',')} tours gagnés en moyenne, '
-                            'meilleur stade : ${stadesTournoi[b.meilleur].toLowerCase()}',
-                ),
-              );
-            }(),
-        ],
-      ),
-    ),
-  );
-
-  /// Les tournois relevés, du plus récent au plus ancien : un appui montre leurs combats, à revoir dans le lecteur.
+  /// Les tournois de la période, du plus récent au plus ancien : un appui montre leurs combats, à revoir dans le lecteur.
   Widget _liste(List<Map<String, dynamic>> lignes) {
     final recents = lignes.reversed.take(60).toList();
     return Card(
@@ -382,16 +331,10 @@ class _TournoisJeuState extends State<TournoisJeu> {
                 leading: const Icon(Icons.play_circle_outline),
                 title: Text('${l['entityName'] ?? l['entityId']}'),
                 subtitle: Text(
-                  '${_jour(l['date'] as int)} · '
-                  '${l['done'] == true ? (l['wins'] == 5 ? 'vainqueur' : 'sorti en ${stadesTournoi[l['wins'] as int].toLowerCase()}') : 'en cours, ${l['wins']} tours gagnés'}',
+                  '${dateTournoi(l['date'] as int)} · ${_issue(l)}',
                 ),
                 trailing: const Icon(Icons.chevron_right),
-                onTap: () => showModalBottomSheet<void>(
-                  context: context,
-                  showDragHandle: true,
-                  isScrollControlled: true,
-                  builder: (_) => _CombatsDuTournoi(l),
-                ),
+                onTap: () => _ouvrir(l),
               ),
           ],
         ),
@@ -452,7 +395,7 @@ class _CombatsDuTournoiState extends State<_CombatsDuTournoi> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Tournoi de ${t['entityName'] ?? t['entityId']} · ${_jour(t['date'] as int)}',
+              'Tournoi de ${t['entityName'] ?? t['entityId']} · ${dateTournoi(t['date'] as int)}',
               style: Theme.of(context).textTheme.titleMedium
                   ?.copyWith(fontWeight: FontWeight.bold),
             ),

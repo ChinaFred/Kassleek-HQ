@@ -86,9 +86,12 @@ export function generalOf(general: any, farmerId: number, finals: Record<string,
  * Relève les classements du tournoi d'IA pour les comptes de l'appelant, toutes les semaines depuis la première. Rend `nuits`
  * (classements lus pendant cet appel), `lignes` (lignes rangées), `semaines` (semaines connues) et `more` (rappeler pour continuer).
  */
-export const syncAiTournamentResults = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120, memory: "512MiB", maxInstances: 2 }, async (req) => {
-  const uid = await requireMember(req);
-  const deadline = Date.now() + BUDGET_MS;
+export const syncAiTournamentResults = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120, memory: "512MiB", maxInstances: 2 }, async (req) =>
+  releveClassements(await requireMember(req)));
+
+/** Relevé des classements d'un membre (appel de l'app ou relevé horaire de `tournamentHourly`), `budgetMs` de travail au plus. */
+export async function releveClassements(uid: string, budgetMs = BUDGET_MS) {
+  const deadline = Date.now() + budgetMs;
   const db = getFirestore();
   const accounts = (await db.collection("accounts").where("ownerUid", "==", uid).get()).docs
     .filter((d) => !credentialsMarked(d.data()))
@@ -231,4 +234,4 @@ export const syncAiTournamentResults = onCall({ secrets: [ACCOUNTS_KEY], timeout
     await save();
   }
   return { nuits, lignes, semaines: Object.keys(weeks).length, quota, erreurs, more: more && !quota };
-});
+}

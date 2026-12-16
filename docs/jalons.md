@@ -145,12 +145,15 @@ HQ fait jouer des combats simulés par le moteur officiel de Leek Wars, sur un j
 
 ## Tournois
 
-La vue Tournois a trois parties.
+La vue Tournois a deux parties : « Tournoi d'IA » et « Tournois du jeu ».
 
-- **Combats IA** (`tournois_ia.dart`, `syncAiTournament`). Nos combats du tournoi d'IA de Leek Wars, filtrables par manche, nuit et résultat. Un appui ouvre le combat dans le lecteur.
+- **Tournoi d'IA, semaine** (`tournoi_ia_semaine.dart`). Une semaine à la fois, choisie par des flèches. En tête, le classement général de chaque compte (rang, points, manches jouées sur 6). Puis une carte par manche, dans l'ordre de la semaine : par compte, le rang final (ou le rang après les nuits jouées), le score de la manche et le nombre de combats sur les 4 nuits, l'IA inscrite, et la comparaison avec la même manche de la semaine précédente (mieux, pareil ou moins bien, selon la marge d'erreur ; pas de verdict en Équipe et en Guerre). Le Battle royale rappelle qu'au hasard on gagne 1 combat sur 10 ; l'Équipe et la Guerre, que les coéquipiers sont d'autres éleveurs.
+- **Score d'une manche.** Chaque nuit a ses propres combats : le score de la manche est la moyenne des scores de Leek Wars des 4 nuits, pondérée par leurs combats (`tournoi_ia_calcul.dart`). En Battle royale, ce score ne se déduit pas des victoires.
+- **Évolution** (`tournoi_ia_evolution.dart`, section repliable). Pour le mode choisi, un trait par compte : le score de chaque manche, semaine après semaine.
+- **Page d'une manche** (`tournoi_ia_manche.dart`). Rang et score nuit par nuit, puis nos combats de la manche, défaites d'abord, filtrables par résultat, compte et nuit ; un appui ouvre le lecteur. Le bouton « Ranger le détail des défaites » range le détail et le journal de 40 combats par appel (`syncAiTournament` avec la manche).
+- **Relevé automatique** (`tournamentHourly`, chaque heure). Pour chaque membre : les classements de toutes les semaines (`syncAiTournamentResults`, `ai-tournament/results`), puis la liste de nos combats de la semaine jouée (`syncAiTournament` sans détail, une requête par nuit). Aucun des deux ne touche au quota de lecture des combats. « Relever maintenant » fait la même chose à la demande.
 - **Quota de lecture.** Leek Wars limite la lecture du détail des combats (environ 1 000, quota partagé avec la synchro). HQ lit donc 40 détails au plus par appel, les défaites d'abord, ne relit jamais un combat rangé, et s'arrête 50 minutes au premier refus.
-- **Évolution IA** (`tournois_evolution.dart`, `syncAiTournamentResults`). Pour le mode choisi, un trait par compte montre le classement final de chaque manche, le talent nuit après nuit, et le bilan. Dessous, le classement général de chaque semaine. Ce relevé ne consomme rien du quota de lecture.
-- **Tournois du jeu** (`tournois_jeu.dart`). Les tournois quotidiens de chaque poireau, de chaque éleveur et de chaque composition d'équipe, avec le stade atteint. Leek Wars ne rend que les 6 ou 7 derniers : la synchro les range au fil de l'eau pour garder l'historique. Sous le bilan, la liste des tournois relevés : un appui sur un tournoi montre ses combats, un par tour joué, avec l'adversaire et le résultat, et un appui sur un combat l'ouvre dans le lecteur (`classicTournamentFights`, qui lit le tournoi sur Leek Wars une fois et garde ses combats dans HQ dès que le tournoi est fini).
+- **Tournois du jeu** (`tournois_jeu.dart`). Les tournois quotidiens de chaque poireau, de chaque éleveur et de chaque composition d'équipe, sur les 30 derniers jours (ou tout l'historique) : une ligne par poireau, éleveur ou composition, avec le nombre de tournois, le meilleur stade et une pastille par tournoi (stade atteint, date). Leek Wars ne rend que les 6 ou 7 derniers : la synchro les range au fil de l'eau pour garder l'historique. Un appui sur une pastille montre les combats du tournoi, un par tour joué, avec l'adversaire et le résultat, et un appui sur un combat l'ouvre dans le lecteur (`classicTournamentFights`, qui lit le tournoi sur Leek Wars une fois et garde ses combats dans HQ dès que le tournoi est fini).
 
 ## Archive et export
 
@@ -212,6 +215,6 @@ Déploiement par HQ (ADR-003) : l'aperçu, le déploiement, la corbeille, le ret
 
 Reste à faire ou à valider :
 
-- Valider en ligne le premier relevé des classements du tournoi d'IA et le rendu des graphiques sur téléphone.
+- Valider sur téléphone la nouvelle vue Tournois (semaine, manche, tournois du jeu) et le premier relevé horaire.
 - Revoir dans le lecteur un combat archivé du moteur.
 - Refaire dans HQ l'outil de gestion des équipements nommés.

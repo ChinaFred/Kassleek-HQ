@@ -67,4 +67,12 @@ données, `ValueNotifier` pour les choix locaux (compte actif, filtres). Riverpo
   `moteur/README.md`, ce fichier si la structure change. Quand tu retires ou renommes un écran, un bouton ou une Function,
   cherche son nom dans `docs/`, `moteur/README.md` et ici (`grep -rn`), et corrige chaque mention. Le message de fin de tâche
   dit quels documents ont été mis à jour, ou « aucune doc concernée ».
+- La doc dit ce qui est en place maintenant, pas comment on y est arrivé. Quand un comportement change, réécris le passage qui
+  le décrit au lieu d'ajouter un « correctif du … » dessous ; ce qui est remplacé disparaît. Aucun renvoi à une PR, à un
+  commit, à une version ni à une mesure : l'histoire est dans `git log`. Seule exception : le statut daté d'un jalon et la
+  date d'une décision dans un ADR.
+- Français clair, simple et explicite, pour quelqu'un qui n'a pas le code sous les yeux : des phrases complètes (un sujet, un
+  verbe, une idée), pas de style télégraphique ; dis d'abord ce que voit ou obtient l'utilisateur, le nom du code vient
+  ensuite entre parenthèses ; explique un terme du projet là où il apparaît. Si une phrase demande de connaître l'histoire
+  du code pour être comprise, réécris-la.
 - Restent sur demande : supprimer des données, toucher aux secrets, actions dans `leekwars-ais` (issues comprises).

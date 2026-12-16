@@ -30,6 +30,8 @@ Ne conclus pas « vert » sans avoir lancé les commandes.
 
 Documentation : mets à jour dans le même changement ce qui décrit ce que tu modifies (`docs/jalons.md`, ADR concerné,
 `moteur/README.md`) ; pour un écran, un bouton ou une Function retiré ou renommé, cherche son nom dans `docs/` et corrige.
+La doc dit ce qui est en place maintenant : réécris le passage concerné au lieu d'ajouter un correctif daté dessous, sans
+renvoi à une PR, un commit, une version ou une mesure. Écris des phrases complètes et simples, compréhensibles sans le code.
 
 ## Retour
 

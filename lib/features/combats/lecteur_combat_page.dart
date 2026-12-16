@@ -12,7 +12,7 @@ import 'lecteur_vue.dart';
 class LecteurCombatPage extends StatefulWidget {
   const LecteurCombatPage(this.f, {super.key});
 
-  /// Combat (combat de test `test: true`, combat du tournoi d'IA `tournoi: true`) tel que la liste des combats le porte.
+  /// Combat (combat de test `test: true`, combat du tournoi d'IA `tournoi: true`, combat d'un tournoi du jeu `jeu: true`) tel que la liste des combats le porte.
   final Map f;
 
   @override
@@ -44,6 +44,7 @@ class _LecteurCombatPageState extends State<LecteurCombatPage> {
         'fightId': widget.f['id'],
         if (widget.f['test'] == true) 'test': true,
         if (widget.f['tournoi'] == true) 'tournoi': true,
+        if (widget.f['jeu'] == true) 'jeu': true,
       });
       final fight = (r as Map?)?['fight'];
       if (fight is! Map) throw StateError('Réponse sans rapport de combat.');

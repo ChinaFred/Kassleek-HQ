@@ -3,11 +3,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/access.dart';
 import '../../core/etats.dart';
+import '../../core/server.dart';
 import '../../core/theme.dart';
+import 'fight_tile.dart';
+import 'lecteur_combat_page.dart';
 
 /// Vue « Tournois du jeu » de l'onglet « Tournois » : les tournois quotidiens de chaque poireau, de chaque éleveur et de
 /// chaque composition d'équipe (`classicTournaments`, gardés par la synchro des comptes : Leek Wars n'en rend que les 6 ou 7
-/// derniers). Un tournoi a 5 tours : on trace le nombre de tours gagnés, donc le stade atteint.
+/// derniers). Un tournoi a 5 tours : on trace le nombre de tours gagnés, donc le stade atteint. La liste des tournois ouvre
+/// les combats de chacun, à revoir dans le lecteur officiel (`classicTournamentFights`, puis `fightForPlayer` avec `jeu`).
 
 const stadesTournoi = [
   'Seizièmes',
@@ -73,7 +77,9 @@ class _TournoisJeuState extends State<TournoisJeu> {
         if (!snap.hasData) {
           return const EtatChargement(message: 'Chargement des tournois…');
         }
-        final toutes = [for (final d in snap.data!.docs) d.data()];
+        final toutes = [
+          for (final d in snap.data!.docs) {...d.data(), '_doc': d.id},
+        ];
         final lignes =
             toutes
                 .where(
@@ -140,6 +146,7 @@ class _TournoisJeuState extends State<TournoisJeu> {
             else ...[
               _graphique(lignes, noms, ordre),
               _bilan(lignes, noms, ordre),
+              _liste(lignes),
             ],
           ],
         );
@@ -351,4 +358,148 @@ class _TournoisJeuState extends State<TournoisJeu> {
       ),
     ),
   );
+
+  /// Les tournois relevés, du plus récent au plus ancien : un appui montre leurs combats, à revoir dans le lecteur.
+  Widget _liste(List<Map<String, dynamic>> lignes) {
+    final recents = lignes.reversed.take(60).toList();
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Text(
+                'Revoir les combats d\'un tournoi',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            for (final l in recents)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.play_circle_outline),
+                title: Text('${l['entityName'] ?? l['entityId']}'),
+                subtitle: Text(
+                  '${_jour(l['date'] as int)} · '
+                  '${l['done'] == true ? (l['wins'] == 5 ? 'vainqueur' : 'sorti en ${stadesTournoi[l['wins'] as int].toLowerCase()}') : 'en cours, ${l['wins']} tours gagnés'}',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => showModalBottomSheet<void>(
+                  context: context,
+                  showDragHandle: true,
+                  isScrollControlled: true,
+                  builder: (_) => _CombatsDuTournoi(l),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Combats d'un tournoi du jeu, un par tour joué ; un appui ouvre le combat dans le lecteur officiel.
+class _CombatsDuTournoi extends StatefulWidget {
+  const _CombatsDuTournoi(this.tournoi);
+
+  final Map<String, dynamic> tournoi;
+
+  @override
+  State<_CombatsDuTournoi> createState() => _CombatsDuTournoiState();
+}
+
+class _CombatsDuTournoiState extends State<_CombatsDuTournoi> {
+  List<Map>? _combats;
+  Object? _erreur;
+
+  @override
+  void initState() {
+    super.initState();
+    _charger();
+  }
+
+  Future<void> _charger() async {
+    setState(() {
+      _erreur = null;
+      _combats = null;
+    });
+    try {
+      final r = await callServer('classicTournamentFights', {
+        'docId': widget.tournoi['_doc'],
+      });
+      final liste = [
+        for (final f in ((r as Map?)?['fights'] as List?) ?? const [])
+          if (f is Map) f,
+      ];
+      if (mounted) setState(() => _combats = liste);
+    } catch (e) {
+      if (mounted) setState(() => _erreur = e);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = widget.tournoi;
+    final combats = _combats;
+    final lw = LwColors.of(context);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Tournoi de ${t['entityName'] ?? t['entityId']} · ${_jour(t['date'] as int)}',
+              style: Theme.of(context).textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            if (_erreur != null)
+              EtatErreur(
+                'Combats du tournoi illisibles.',
+                detail: _erreur,
+                onRetry: _charger,
+              )
+            else if (combats == null)
+              const EtatChargement(message: 'Lecture du tournoi…')
+            else if (combats.isEmpty)
+              const EtatVide('Aucun combat trouvé dans ce tournoi.')
+            else
+              for (final f in combats)
+                () {
+                  final style = lw.result(f['result']);
+                  final (icon, label) = resultLabel(f['result']);
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Material(
+                      color: style.background,
+                      child: ListTile(
+                        leading: Icon(icon, color: style.text),
+                        title: Text(
+                          '${f['stage'] ?? 'Tour ${(f['round'] as int? ?? 0) + 1}'} · $label',
+                        ),
+                        subtitle: Text(
+                          '${f['opponent'] != null ? 'contre ${f['opponent']} · ' : ''}combat ${f['fightId']}',
+                        ),
+                        trailing: const Icon(Icons.play_arrow),
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => LecteurCombatPage({
+                              'id': f['fightId'],
+                              'jeu': true,
+                            }),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                }(),
+          ],
+        ),
+      ),
+    );
+  }
 }

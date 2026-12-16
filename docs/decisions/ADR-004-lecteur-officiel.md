@@ -51,7 +51,8 @@ Un éleveur sans avatar (404 de Leek Wars) retombe sur l'avatar vide.
 
 ## Protocole
 
-1. L'app lit le rapport par `fightForPlayer({fightId, test?})` : combat de l'appelant (même contrôle que `analyzeFight`),
+1. L'app lit le rapport par `fightForPlayer({fightId, test?, tournoi?, jeu?})` : combat de l'appelant (même contrôle que `analyzeFight` ;
+   pour un combat d'un tournoi du jeu, `jeu`, le combat doit figurer dans un tournoi de l'appelant gardé par `classicTournamentFights`),
    rapport rangé (`fightRaw`) ou `fight/get` public, 4 Mo au plus, sans journal d'IA (voir « Journaux d'IA »).
 2. Elle charge `https://leekwars-ais-prod-lecteur.web.app/lecteur.html?origin=<origine autorisée>`. `?origin=` est
    obligatoire et n'est accepté que dans une liste fermée : `https://leekwars-ais-prod.web.app`,

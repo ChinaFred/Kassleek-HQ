@@ -59,3 +59,31 @@ export function aiHistoryRows(history: unknown): Record<string, any>[] {
 
 /** Empreinte d'un relevé : la synchro (toutes les 10 minutes) n'écrit que si elle change. */
 export const signatureOf = (rows: unknown): string => createHash("sha256").update(JSON.stringify(rows)).digest("hex").slice(0, 24);
+
+const ROUND_KEYS = ["sixteenths", "eighths", "quarters", "semifinals", "finals"];
+
+/**
+ * Combats d'une entité dans un tournoi du jeu (réponse de `tournament/get/<id>`) : un par tour joué, dans l'ordre des tours,
+ * avec l'adversaire et le résultat. Le contestant a pour id celui de l'entité (poireau, éleveur ou composition).
+ */
+export function entityFights(tournament: unknown, entityId: number): Record<string, any>[] {
+  const t: any = (tournament as any)?.tournament ?? tournament;
+  const out: Record<string, any>[] = [];
+  ROUND_KEYS.forEach((key, round) => {
+    const matches = t?.rounds?.[key];
+    if (!Array.isArray(matches)) return;
+    for (const m of matches.slice(0, 32)) {
+      const cs = Array.isArray(m?.contestants) ? m.contestants : [];
+      const me = cs.find((c: any) => c?.id === entityId);
+      const fightId = Number(String(m?.fight ?? "").match(/(\d+)$/)?.[1]);
+      if (!me || !Number.isInteger(fightId) || fightId <= 0) continue;
+      const foe = cs.find((c: any) => c && c !== me);
+      out.push({
+        round, stage: STAGES[round], fightId,
+        result: m.draw === true ? "draw" : me.win === true ? "win" : foe?.win === true ? "loss" : null,
+        opponent: foe?.name ? String(foe.name).slice(0, 80) : null,
+      });
+    }
+  });
+  return out;
+}

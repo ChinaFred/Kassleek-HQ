@@ -9,7 +9,7 @@ const MAX_JSON = 4_000_000;
 
 /**
  * Rapport brut d'un combat de l'appelant (réponse de `fight/get`), pour le lecteur officiel de Leek Wars (ADR-004).
- * Même contrôle que `analyzeFight` : membre, combat (combat de test `test`, combat du tournoi d'IA `tournoi`) à lui, terminé. Rapport rangé (`fightRaw`), sinon le
+ * Même contrôle que `analyzeFight` : membre, combat (combat de test `test`, combat du tournoi d'IA `tournoi`, combat d'un tournoi du jeu `jeu`) à lui, terminé. Rapport rangé (`fightRaw`), sinon le
  * `fight/get` public. Rien d'autre : ni journal d'IA, ni données du compte.
  */
 export const fightForPlayer = onCall({ timeoutSeconds: 60 },async (req) => {
@@ -19,7 +19,12 @@ export const fightForPlayer = onCall({ timeoutSeconds: 60 },async (req) => {
   const test = req.data?.test === true;
   // Combat du tournoi d'IA (`aiTournament.ts`) : une ligne par combat et par compte, toujours terminé.
   const tournoi = req.data?.tournoi === true;
-  if (tournoi) {
+  // Combat d'un tournoi du jeu (`classicTournamentFights.ts`) : sa liste `fightIds` est gardée dans le tournoi de l'appelant.
+  const jeu = req.data?.jeu === true;
+  if (jeu) {
+    const found = await getFirestore().collection("classicTournaments").where("fightIds", "array-contains", id).limit(10).get();
+    if (!found.docs.some((d) => d.get("ownerUid") === uid)) throw new HttpsError("not-found", "Combat inconnu.");
+  } else if (tournoi) {
     const mine = await getFirestore().collection("aiTournamentFights").where("ownerUid", "==", uid).where("id", "==", id).limit(1).get();
     if (mine.empty) throw new HttpsError("not-found", "Combat inconnu.");
   } else {

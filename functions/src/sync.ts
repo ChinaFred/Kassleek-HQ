@@ -249,7 +249,8 @@ export async function syncOne(farmerId: number) {
   if (ownerUid) {
     for (const t of tournaments) {
       if (t.kind === "team" ? teamSignature === account.get("teamTournamentsSig") : signature === account.get("tournamentsSig")) continue;
-      batch.set(db.doc(`classicTournaments/${t.kind}-${t.entityId}-${t.tournamentId}`), { ...t, ownerUid, farmerId, farmerName: farmer.name ?? null, readAt: FieldValue.serverTimestamp() });
+      // merge : garde les combats du tournoi lus pour le lecteur (`classicTournamentFights`).
+      batch.set(db.doc(`classicTournaments/${t.kind}-${t.entityId}-${t.tournamentId}`), { ...t, ownerUid, farmerId, farmerName: farmer.name ?? null, readAt: FieldValue.serverTimestamp() }, { merge: true });
     }
     if (signature !== account.get("tournamentsSig")) {
       for (const w of aiWeeks) {

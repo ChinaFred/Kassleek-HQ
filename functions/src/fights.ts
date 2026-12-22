@@ -53,10 +53,12 @@ const LW_ERRORS: Record<string, string> = {
   farmer_disabled: "Combats de fermier désactivés sur ce compte.",
 };
 
-// Attente entre deux essais quand le combat précédent est encore en génération, et durée totale laissée au lot
-// (sous le délai d'appel de l'app, 70 s dans `lib/core/server.dart`).
+// Attente entre deux essais quand le combat précédent est encore en génération, nombre de combats d'un lot et durée totale
+// laissée au lot (sous le délai de la Function, 300 s, et sous celui que l'app accorde à `startFights`, 310 s dans
+// `lib/features/combats/combats_page.dart`).
 const GENERATING_WAIT_MS = 2000;
-const BATCH_BUDGET_MS = 55_000;
+export const MAX_FIGHTS = 50;
+const BATCH_BUDGET_MS = 280_000;
 
 const leekOf = (leekId: number, uid: string) => ownedDoc(`leeks/${leekId}`, uid, "Poireau inconnu : lance une synchro.");
 
@@ -163,13 +165,14 @@ export const fightOpponents = onCall({ secrets: [ACCOUNTS_KEY] }, async (req) =>
 });
 
 /**
- * Lance `count` combats (1 à 20) en solo, fermier ou équipe. Avec `targetId`, contre cet adversaire (count = 1) ;
+ * Lance `count` combats (1 à 50) en solo, fermier ou équipe. Avec `targetId`, contre cet adversaire (count = 1) ;
  * sinon, à chaque combat, un adversaire tiré au hasard parmi ceux proposés, nos propres poireaux et comptes écartés
  * (`withoutOurs`). S'arrête au premier refus, sauf « combat
  * en génération » (refus passager de Leek Wars entre deux lancements rapprochés) : nouvel essai après une courte attente,
  * et sauf adversaire que Leek Wars refuse (« plus dans le potager », refus aléatoire) : nouvel essai, 60 au plus par combat.
+ * Quand le temps du lot est écoulé, rend les combats déjà lancés et dit combien restent.
  */
-export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120 }, async (req) => {
+export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 300 }, async (req) => {
   const uid = await requireMember(req);
   let t: Awaited<ReturnType<typeof targetOf>>;
   try {
@@ -180,7 +183,7 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   const busy = await deployingMessage(t.farmerId);
   if (busy) throw new HttpsError("failed-precondition", busy);
   const targetId = req.data?.targetId == null ? null : Number(req.data.targetId);
-  const count = targetId != null ? 1 : Math.min(20, Math.max(1, Number(req.data?.count) || 1));
+  const count = targetId != null ? 1 : Math.min(MAX_FIGHTS, Math.max(1, Number(req.data?.count) || 1));
   const db = getFirestore();
   const ours = await oursOf(uid);
   if (targetId != null && withoutOurs([{ id: targetId }], t.kind, ours).length === 0) {
@@ -190,6 +193,10 @@ export const startFights = onCall({ secrets: [ACCOUNTS_KEY], timeoutSeconds: 120
   let stoppedBy: string | null = null;
   const deadline = Date.now() + BATCH_BUDGET_MS;
   for (let i = 0; i < count; i++) {
+    if (Date.now() >= deadline) {
+      stoppedBy = `temps écoulé, ${count - i} combat(s) non lancé(s) : relance-les`;
+      break;
+    }
     try {
       // Adversaires proposés, relus une fois par combat. Refus « plus dans le potager » : Leek Wars retire une poignée
       // d'adversaires au hasard à chaque lancement, donc un adversaire refusé peut passer à l'essai suivant.

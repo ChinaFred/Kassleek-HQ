@@ -40,7 +40,7 @@ L'onglet Combats a quatre vues : Classés, Test, Tournois et Sensibilité.
 
 ### Combats classés
 
-- **Lancer.** HQ lance des combats solo, d'éleveur et d'équipe (par composition), contre un adversaire choisi ou tiré au hasard, un ou plusieurs à la suite (`startFights`). Les combats restants sont annoncés avant le lancement, et plusieurs combats demandent une confirmation.
+- **Lancer.** HQ lance des combats solo, d'éleveur et d'équipe (par composition), contre un adversaire choisi ou tiré au hasard (`startFights`). Au hasard, l'éleveur choisit 1, 5, 10, 25 ou 50 combats lancés à la suite ; quand il reste moins de combats que le choix, le bouton lance ceux qui restent. Les combats restants sont annoncés avant le lancement, et plusieurs combats demandent une confirmation. Un lot de 50 prend quelques minutes ; s'il dépasse le temps accordé (environ 4 min 40), HQ garde les combats déjà lancés et dit combien il en reste à relancer.
 - **Jamais contre nous.** Les adversaires proposés par le potager sont filtrés : HQ retire les poireaux, les comptes et les équipes de l'éleveur (`withoutOurs`).
 - **Résultat.** Chaque combat terminé est rangé avec les camps, le talent avant combat, les caractéristiques et l'équipement du moment, la version de l'IA, l'XP et le talent gagnés (`refreshFights`). Un combat d'éleveur ou d'équipe compte pour chacun de nos poireaux.
 - **Version d'un combat.** HQ la lit sur la ligne « Version : » du journal de l'IA. À défaut, il prend la dernière version publiée sur le compte.

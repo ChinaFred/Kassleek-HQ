@@ -156,6 +156,9 @@ class _CombatsPageState extends State<CombatsPage> {
     child: Text(test ? 'Tester' : 'Combattre'),
   );
 
+  /// Délai accordé à `startFights` : un lot de 50 combats prend quelques minutes (la Function a 300 s).
+  static const _delaiLot = Duration(seconds: 310);
+
   /// `target` : {'kind': 'solo', 'leekId'} | {'kind': 'farmer', 'farmerId'} | {'kind': 'team', 'farmerId', 'compositionId'}.
   /// `remaining` : combats restants du compte (solo, fermier) ou de la composition (équipe), si connus.
   Future<void> _launch(
@@ -197,7 +200,8 @@ class _CombatsPageState extends State<CombatsPage> {
     }
     _busy.value = true;
     try {
-      final r = await callServer('startFights', {...target, ...choice}) as Map;
+      final data = {...target, ...choice};
+      final r = await callServer('startFights', data, _delaiLot) as Map;
       final n = (r['started'] as List).length;
       _snack(
         '$n combat(s) lancé(s) pour $label${r['stoppedBy'] == null ? '' : ' — arrêt : ${r['stoppedBy']}'}',
@@ -696,10 +700,11 @@ class _OpponentSheetState extends State<_OpponentSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Wrap(
                 spacing: 8,
+                runSpacing: 4,
                 children: [
-                  // Pas assez de combats pour 5 ou 10 : le bouton lance ceux qui restent (« 4 au hasard »), sans doublon.
+                  // Pas assez de combats pour 5, 10, 25 ou 50 : le bouton lance ceux qui restent (« 4 au hasard »), sans doublon.
                   for (final n in {
-                    for (final n in [1, 5, 10])
+                    for (final n in [1, 5, 10, 25, 50])
                       remaining is int && remaining > 0 && n > remaining
                           ? remaining
                           : n,

@@ -167,7 +167,7 @@ La vue Tournois a deux parties : « Tournoi d'IA » et « Tournois du jeu ».
 | `?list=1` (avec `since`, `version`, `after`) | La liste des combats. `tests=0` écarte les combats de test, `tests=only` ne garde qu'eux. |
 | `?fights=<ids>` | Le détail et le journal de 5 combats au plus. |
 | `?publications=1` | Les versions publiées. |
-| `?inventory=1` | Le stock, les habs et les équipements nommés de chaque compte. |
+| `?inventory=1` | Le stock, les habs et les équipements nommés de chaque compte, et le capital libre de chaque poireau à la dernière synchro. |
 | `?tournois=1` | Nos combats du tournoi d'IA. |
 | `?classements=1` | Les classements des tournois. |
 | `?probes=1`, `?probe=<id>&combat=<clé>` | Les tournois du moteur, et un combat archivé. |

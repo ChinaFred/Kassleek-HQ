@@ -32,7 +32,8 @@ import { archivedFight } from "./engineProbe";
  *   champs de résultat seulement (`probeExport`) : ni adresse signée, ni code d'IA, ni nom d'exécution ;
  * - `?inventory=1` : par compte de l'administrateur, le stock rangé par la dernière synchro (`accounts.inventory` : armes, puces et
  *   composants non équipés, par `template` et quantité), les habs, les équipements nommés et la date du relevé (`inventoryExport`) :
- *   ni identifiant, ni jeton.
+ *   ni identifiant, ni jeton. Plus le capital libre de chacun de ses poireaux à la dernière synchro (`leeks`, `leekCapitalExport`),
+ *   absent de `leek/get` public.
  * Réponse JSON, compressée si le client l'accepte.
  */
 export const EXPORT_TOKEN = defineSecret("EXPORT_TOKEN");
@@ -79,6 +80,14 @@ export function inventoryExport(d: Record<string, any>) {
   };
 }
 
+/** Capital libre d'un poireau à la dernière synchro (`leeks/{id}`), sans aucun autre champ. null : inconnu (synchro sans session). */
+export function leekCapitalExport(d: Record<string, any>) {
+  return {
+    id: Number(d.id), name: d.name ?? null, farmerId: Number(d.farmerId),
+    capital: typeof d.capital === "number" ? d.capital : null, syncedAt: millis(d.syncedAt),
+  };
+}
+
 const versionOf = (v: any) =>
   v && typeof v.commit === "string" ? { number: Number.isInteger(v.number) ? v.number : null, commit: v.commit, title: v.version ?? v.subject ?? null } : null;
 
@@ -107,7 +116,9 @@ export const exportFights = onRequest(
       const accounts = (await db.collection("accounts").where("ownerUid", "==", adminUid).get()).docs;
       const names = new Map(accounts.map((d) => [Number(d.get("farmerId")), String(d.get("name"))]));
       if (req.query.inventory) {
-        body = { accounts: accounts.map((d) => inventoryExport(d.data())) };
+        const farmerIds = accounts.map((d) => Number(d.get("farmerId"))).filter(Number.isFinite).slice(0, 30);
+        const leeks = farmerIds.length ? (await db.collection("leeks").where("farmerId", "in", farmerIds).get()).docs : [];
+        body = { accounts: accounts.map((d) => inventoryExport(d.data())), leeks: leeks.map((d) => leekCapitalExport(d.data())) };
       } else if (req.query.publications) {
         // Publications de l'administrateur seulement : celles des autres membres (déploiements par HQ) ne sortent pas.
         body = { publications: (await publicationsOf(adminUid)).sort((a, b) => (a.published_at ?? 0) - (b.published_at ?? 0)) };
